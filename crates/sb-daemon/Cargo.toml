@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 sb-ipc = { path = "../sb-ipc" }
+sb-pty = { path = "../sb-pty" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

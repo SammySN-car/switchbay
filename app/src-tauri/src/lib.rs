@@ -18,6 +18,11 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
 }
 
 /// Runs the desktop shell entry point.
+///
+/// NOTE (`04 §6` / daemon spawn): `U-01` must spawn `switchbayd.exe` with
+/// `DETACHED_PROCESS | CREATE_NO_WINDOW` and NEVER `CREATE_NEW_PROCESS_GROUP`
+/// (and `switchbayd` calls `SetConsoleCtrlHandler(NULL, FALSE)` on startup before
+/// any `ConPTY` spawn) so child panes inherit normal Ctrl+C processing.
 pub fn run() {
     if let Err(err) = create_builder().run(tauri::generate_context!()) {
         eprintln!("Switchbay Tauri host error: {err}");

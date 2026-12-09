@@ -165,6 +165,7 @@ The waiter thread (§1.2 step 12) reads the exit code, then waits up to 500 ms f
 
 ## 6. Ctrl+C and Ctrl+Break
 
+- **Startup Ctrl+C reset (normative):** `switchbayd` (and any host/test process spawning ConPTY children) MUST call `SetConsoleCtrlHandler(NULL, FALSE)` once at startup before any ConPTY spawn so an inherited `ignore Ctrl+C` flag (e.g. when launched by a parent created with `CREATE_NEW_PROCESS_GROUP` or detached from another runner) is never inherited by ConPTY children. The desktop UI must spawn `switchbayd.exe` without `CREATE_NEW_PROCESS_GROUP` (use `DETACHED_PROCESS | CREATE_NO_WINDOW`).
 - **Ctrl+C:** xterm.js emits `\x03`; the daemon writes the byte to the ConPTY input. With `ENABLE_PROCESSED_INPUT` (cooked mode) the host turns it into `CTRL_C_EVENT` for all processes on the console (measured: SIGINT in node, direct and through the npm shim, no batch prompt). TUIs in raw mode receive `0x03` as input and handle it themselves (Claude, Codex, Gemini, agy).
 - **Copy vs interrupt:** if the xterm.js selection is non-empty, Ctrl+C copies and sends nothing; otherwise it sends `\x03`. Ctrl+Shift+C always copies.
 - **Ctrl+Break:** `session.interrupt{kind:"ctrl_break"}` spawns `switchbay-ctrl.exe --pid <direct child pid> --event break` with `DETACHED_PROCESS | CREATE_NO_WINDOW` (no console of its own) and a 5 s timeout. Normative helper body (crate `sb-ctrl`):

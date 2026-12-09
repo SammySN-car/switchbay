@@ -299,12 +299,24 @@ pub struct ProbeSession {
     collected: Vec<u8>,
 }
 
+/// Clears any inherited `ignore Ctrl+C` flag (`SetConsoleCtrlHandler(NULL, FALSE)`) so
+/// processes subsequently spawned inside `ConPTY` inherit normal `CTRL_C_EVENT` delivery
+/// (`04 §6`). Safe and idempotent even when called without an attached console.
+pub fn reset_inherited_ctrl_c_ignore() {
+    // SAFETY: `SetConsoleCtrlHandler(None, false)` clears the process's inherited
+    // ignore-Ctrl+C flag in `kernelbase`/PEB without installing a callback pointer.
+    unsafe {
+        let _ = SetConsoleCtrlHandler(None, false);
+    }
+}
+
 impl ProbeSession {
     /// Spawns a child process attached to a real `ConPTY` following `04 §1.2`.
     ///
     /// # Errors
     /// Returns [`ProbeError`] if pipe, pseudoconsole, job, or process creation fails.
     pub fn spawn(cfg: &ProbeConfig) -> Result<Self, ProbeError> {
+        reset_inherited_ctrl_c_ignore();
         let dispatch = ConptyDispatch::load(cfg.conpty_dll.as_deref())?;
 
         let mut in_r = HANDLE::default();

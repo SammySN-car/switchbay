@@ -21,3 +21,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [06-state-machine.md §4.2, §4.6, and §8 V32](06-state-machine.md#46-needsyou-kinds)
 - **What we did:** Applied `§4.6` (`auth > permission > question`) only when the candidate `NeedsYou` claim has `source_priority >= 50` (a first-class/structured signal, e.g. `V36` where `Osc7501` `auth` outranks `Hook` `permission`) or `source_priority >= best_priority`.
 - **Why:** In `V32` (`3000 X NeedsYou{permission}; 4000 B NeedsYou{question}`), the spec states `NeedsYou{question}(B): bell (20) outranks heuristic (10)`, whereas unconditional `§4.6` across all priorities would let `Heuristic` (`permission`, priority `10`) override `Bell` (`question`, priority `20`), contradicting both `V32` and `§4.2` ("Hints never override a higher source"). Also added unit/YAML runner coverage in `crates/sb-state/tests/golden.rs` using `serde_json` + a zero-dependency §9 YAML subset parser instead of an unpinned YAML crate.
+
+### C-03 / VT-05 — Normative `SetConsoleCtrlHandler(NULL, FALSE)` startup reset before ConPTY spawn
+
+- **Spec reference:** [04-session-host.md §6](04-session-host.md#6-ctrlc-and-ctrlbreak)
+- **What we did:** Added a normative step in [04-session-host.md §6](04-session-host.md#6-ctrlc-and-ctrlbreak) requiring `SetConsoleCtrlHandler(NULL, FALSE)` at daemon startup and before ConPTY spawns (`sb_pty::reset_inherited_ctrl_c_ignore`), and prohibiting `CREATE_NEW_PROCESS_GROUP` when the UI spawns `switchbayd.exe`.
+- **Why:** When a parent runner launches the test suite or daemon with `CREATE_NEW_PROCESS_GROUP` or an inherited `ignore Ctrl+C` bit (such as Git Bash under a wrapper), ConPTY child processes inherit the flag and silently drop `CTRL_C_EVENT` (`SIGINT` never reaches Node). Calling `SetConsoleCtrlHandler(NULL, FALSE)` clears the inherited flag before spawning children.

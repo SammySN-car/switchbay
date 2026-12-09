@@ -555,3 +555,66 @@ fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn vt05_recovers_from_inherited_ctrl_c_ignore() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    if std::env::var_os("SB_VT05_INHERITED_CHILD").is_none() {
+        let exe = std::env::current_exe().expect("current test exe");
+        let output = std::process::Command::new(exe)
+            .args(["--exact", "vt05_recovers_from_inherited_ctrl_c_ignore"])
+            .env("SB_VT05_INHERITED_CHILD", "1")
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+            .output()
+            .expect("spawn CREATE_NEW_PROCESS_GROUP child");
+        assert!(
+            output.status.success(),
+            "child created with CREATE_NEW_PROCESS_GROUP failed VT-05 ({}): stdout={} stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let dir = unique_temp_dir("vt05-inherited-ignore");
+    let shim = repo_root().join("spikes/fake-agent/npm-prefix/fakeagent.cmd");
+    let sig_log = dir.join("sig.log");
+
+    let cmd = cmd_shim_command_line(
+        &shim,
+        &[
+            "sig".to_string(),
+            sig_log.to_string_lossy().into_owned(),
+            "cooked".to_string(),
+            "5".to_string(),
+        ],
+        false,
+    )
+    .expect("build shim cmd");
+
+    let mut session = ProbeSession::spawn(&ProbeConfig {
+        command_line: cmd,
+        conpty_flags: 2,
+        suspended: true,
+        new_group: false,
+        ..ProbeConfig::default()
+    })
+    .expect("spawn shim sig");
+
+    assert!(
+        session.wait_for_output(b"READY", Duration::from_secs(4)),
+        "shim child did not reach READY"
+    );
+    session.write_input(b"\x03").expect("send Ctrl+C");
+
+    let _res = session.close_and_collect(Duration::from_secs(5));
+    let sig_contents = std::fs::read_to_string(&sig_log).expect("read sig.log");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        sig_contents.contains("SIGINT"),
+        "expected SIGINT in log from CREATE_NEW_PROCESS_GROUP parent: {sig_contents}"
+    );
+}
