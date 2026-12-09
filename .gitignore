@@ -1,0 +1,13 @@
+/target/
+**/node_modules/
+app/dist/
+app/.svelte-kit/
+app/build/
+app/src-tauri/gen/
+app/src-tauri/target/
+**/*.rs.bk
+*.log
+.DS_Store
+Thumbs.db
+tmp/
+.env

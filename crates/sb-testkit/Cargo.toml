@@ -1,0 +1,51 @@
+[package]
+name = "sb-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fake-agent"
+path = "src/bin/fake_agent.rs"
+
+[[bin]]
+name = "fake-claude"
+path = "src/bin/fake_claude.rs"
+
+[[bin]]
+name = "fake-codex"
+path = "src/bin/fake_codex.rs"
+
+[[bin]]
+name = "fake-gemini"
+path = "src/bin/fake_gemini.rs"
+
+[[bin]]
+name = "fake-agy"
+path = "src/bin/fake_agy.rs"
+
+[[bin]]
+name = "conpty-probe"
+path = "src/bin/conpty_probe.rs"
+
+[[bin]]
+name = "fake-codex-app-server"
+path = "src/bin/fake_codex_app_server.rs"
+
+[dependencies]
+sb-protocol = { path = "../sb-protocol" }
+sb-ipc = { path = "../sb-ipc" }
+sb-pty = { path = "../sb-pty" }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+regex = { workspace = true }
+windows = { workspace = true }

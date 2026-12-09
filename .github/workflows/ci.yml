@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Format check
+        run: cargo fmt --check
+      - name: Build workspace
+        run: cargo build --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Cargo deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Workspace tests
+        run: cargo test --workspace
+      - name: Install UI dependencies
+        run: pnpm -C app install --frozen-lockfile
+      - name: UI lint and typecheck
+        run: |
+          pnpm -C app lint
+          pnpm -C app check
+      - name: UI unit tests
+        run: pnpm -C app test
+      - name: UI build
+        run: pnpm -C app build

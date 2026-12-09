@@ -1,0 +1,38 @@
+[package]
+name = "sb-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "switchbayd"
+path = "src/main.rs"
+
+[dependencies]
+sb-protocol = { path = "../sb-protocol" }
+sb-ipc = { path = "../sb-ipc" }
+sb-pty = { path = "../sb-pty" }
+sb-vt = { path = "../sb-vt" }
+sb-hookd = { path = "../sb-hookd" }
+sb-adapters = { path = "../sb-adapters" }
+sb-state = { path = "../sb-state" }
+sb-store = { path = "../sb-store" }
+sb-config = { path = "../sb-config" }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ulid = { workspace = true }
+base64 = { workspace = true }
+similar = { workspace = true }
+windows = { workspace = true }
