@@ -1,0 +1,9 @@
+name: "V49 gemini title done blocked inside hook grace"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 3000, input: claim, source: hook, state: working, detail: BeforeAgent }
+  - { t: 4000, input: claim, source: title, state: done }
+expect:
+  state: working
+  source: hook

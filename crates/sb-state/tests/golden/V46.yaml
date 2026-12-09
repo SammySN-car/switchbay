@@ -1,0 +1,14 @@
+name: "V46 agy status_cmd done unfocused"
+agent: agy
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 1500, input: claim, source: status_cmd, state: idle }
+  - { t: 4000, input: claim, source: status_cmd, state: working }
+  - { t: 4050, input: claim, source: osc7501, state: working }
+  - { t: 7000, input: claim, source: status_cmd, state: needsYou, needs_you_kind: permission, detail: tool_confirmation_pending }
+  - { t: 12000, input: claim, source: status_cmd, state: done }
+expect:
+  state: done
+  source: status_cmd
+  seen: false

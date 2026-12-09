@@ -1,0 +1,12 @@
+name: "V28 gemini hook done unfocused"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 800, input: claim, source: hook, state: idle, detail: SessionStart }
+  - { t: 3000, input: claim, source: hook, state: working, detail: BeforeAgent }
+  - { t: 6000, input: claim, source: hook, state: needsYou, needs_you_kind: permission, detail: Notification }
+  - { t: 9000, input: claim, source: hook, state: done, detail: AfterAgent }
+expect:
+  state: done
+  source: hook
+  seen: false

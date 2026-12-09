@@ -1,0 +1,11 @@
+name: "V35 exited is terminal"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 1000, input: claim, source: hook, state: working }
+  - { t: 2000, input: exited, code: 0 }
+  - { t: 2500, input: claim, source: hook, state: idle, detail: SessionEnd }
+expect:
+  state: exited
+  source: process

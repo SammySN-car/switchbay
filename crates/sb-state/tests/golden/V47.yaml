@@ -1,0 +1,12 @@
+name: "V47 gemini hook permission beats title permission"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 800, input: claim, source: hook, state: idle, detail: SessionStart }
+  - { t: 3000, input: claim, source: title, state: working }
+  - { t: 6000, input: claim, source: title, state: needsYou, needs_you_kind: permission }
+  - { t: 6300, input: claim, source: hook, state: needsYou, needs_you_kind: permission, detail: Notification }
+expect:
+  state: needsYou
+  needs_you_kind: permission
+  source: hook

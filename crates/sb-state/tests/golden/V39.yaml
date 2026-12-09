@@ -1,0 +1,10 @@
+name: "V39 daemon folder trust prediction before hook"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 2000, input: claim, source: daemon, state: needsYou, needs_you_kind: question, detail: "folder trust predicted" }
+expect:
+  state: needsYou
+  needs_you_kind: question
+  source: daemon

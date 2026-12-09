@@ -1,0 +1,9 @@
+name: "V02 claude hook idle"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 900, input: claim, source: hook, state: idle, detail: SessionStart }
+expect:
+  state: idle
+  source: hook

@@ -1,0 +1,11 @@
+name: "V36 lock keeps NeedsYou while kind precedence auth > permission picks auth"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 9000, input: claim, source: hook, state: needsYou, needs_you_kind: permission, lock: apr1 }
+  - { t: 9500, input: claim, source: osc7501, state: needsYou, needs_you_kind: auth }
+expect:
+  state: needsYou
+  needs_you_kind: auth
+  source: osc7501
+  locked: true

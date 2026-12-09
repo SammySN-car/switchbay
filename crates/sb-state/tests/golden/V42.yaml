@@ -1,0 +1,11 @@
+name: "V42 codex app_server allowed synthetic working"
+agent: codex
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 1000, input: claim, source: app_server, state: idle }
+  - { t: 3000, input: claim, source: app_server, state: working }
+  - { t: 5000, input: claim, source: app_server, state: needsYou, needs_you_kind: permission, lock: apr2 }
+  - { t: 6000, input: approval_resolved, lock: apr2, source: app_server, outcome: allowed }
+expect:
+  state: working
+  source: app_server

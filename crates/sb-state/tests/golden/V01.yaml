@@ -1,0 +1,8 @@
+name: "V01 claude run started"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+expect:
+  state: starting
+  source: process

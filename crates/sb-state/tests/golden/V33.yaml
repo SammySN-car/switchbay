@@ -1,0 +1,41 @@
+name: "V33 output activity refreshes working stale after 120s never unknown"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 1000, input: claim, source: hook, state: working }
+  - { t: 30000, input: activity }
+  - { t: 60000, input: activity }
+  - { t: 90000, input: activity }
+  - { t: 120000, input: activity }
+  - { t: 150000, input: activity }
+  - { t: 180000, input: activity }
+  - { t: 210000, input: activity }
+  - { t: 240000, input: activity }
+  - { t: 270000, input: activity }
+  - { t: 300000, input: activity }
+  - { t: 330000, input: activity }
+  - { t: 360000, input: activity }
+  - { t: 390000, input: activity }
+  - { t: 420000, input: activity }
+  - { t: 450000, input: activity }
+  - { t: 480000, input: activity }
+  - { t: 510000, input: activity }
+  - { t: 540000, input: activity }
+  - { t: 570000, input: activity }
+  - { t: 600000, input: activity }
+  - { t: 630000, input: activity }
+  - { t: 660000, input: activity }
+  - { t: 690000, input: activity }
+  - { t: 720000, input: activity }
+  - { t: 750000, input: activity }
+  - { t: 780000, input: activity }
+  - { t: 810000, input: activity }
+  - { t: 840000, input: activity }
+  - { t: 870000, input: activity }
+  - { t: 900000, input: activity }
+  - { t: 900000, input: tick }
+expect:
+  state: working
+  source: hook
+  stale: true

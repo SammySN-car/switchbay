@@ -1,0 +1,9 @@
+name: "V43 agy status_cmd idle"
+agent: agy
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 1500, input: claim, source: status_cmd, state: idle }
+expect:
+  state: idle
+  source: status_cmd

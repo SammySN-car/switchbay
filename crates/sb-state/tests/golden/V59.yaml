@@ -1,0 +1,12 @@
+name: "V59 agy title json running subagent keeps working"
+agent: agy
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: agy_title_json
+  json: "{\"agent_state\":\"idle\",\"subagents\":[{\"status\":\"running\"}]}"
+  was_working: true
+expect:
+  kind: claim
+  state: working
+  source: status_cmd
+  detail: "background: 1"

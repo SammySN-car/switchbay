@@ -1,0 +1,14 @@
+name: "V54 claude matching sessions file emits NeedsYou permission"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: claude_sessions
+  json: "{\"pid\":1234,\"sessionId\":\"s1\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\"}"
+  expected_pid: 1234
+  expected_sid: s1
+expect:
+  kind: claim
+  state: needsYou
+  needs_you_kind: permission
+  source: agents_json
+  detail: "permission prompt"

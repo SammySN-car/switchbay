@@ -1,0 +1,12 @@
+name: "V26 codex app_server cancelled_turn yields idle"
+agent: codex
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 1000, input: claim, source: app_server, state: idle }
+  - { t: 3000, input: claim, source: app_server, state: working }
+  - { t: 5000, input: claim, source: app_server, state: needsYou, needs_you_kind: permission, lock: apr2 }
+  - { t: 7000, input: approval_resolved, lock: apr2, source: app_server, outcome: cancelled_turn }
+expect:
+  state: idle
+  source: app_server
+  locked: false

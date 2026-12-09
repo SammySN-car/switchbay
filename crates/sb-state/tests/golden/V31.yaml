@@ -1,0 +1,9 @@
+name: "V31 generic heuristic expired past starting timeout degrades to unknown"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 1000, input: claim, source: heuristic, state: working }
+  - { t: 25000, input: tick }
+expect:
+  state: unknown
+  source: daemon

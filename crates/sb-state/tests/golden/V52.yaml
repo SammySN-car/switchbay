@@ -1,0 +1,13 @@
+name: "V52 claude osc7501 unpadded base64 msg"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: osc7501
+  payload: "state=blocked:kind=permission:msg=QmFzaDogbHM:app=claude-code"
+  seen_root: true
+expect:
+  kind: claim
+  state: needsYou
+  needs_you_kind: permission
+  source: osc7501
+  detail: "Bash: ls"

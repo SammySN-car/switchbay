@@ -1,0 +1,11 @@
+name: "V38 user_input marks error seen without clearing error"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 9000, input: claim, source: hook, state: error, error_kind: api }
+  - { t: 10000, input: user_input }
+expect:
+  state: error
+  error_kind: api
+  source: hook
+  seen: true

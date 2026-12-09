@@ -1,0 +1,12 @@
+name: "V56 gemini padded Action Required title emits NeedsYou permission"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: gemini_title
+  payload: "✋  Action Required (repo)          "
+  was_working: true
+expect:
+  kind: claim
+  state: needsYou
+  needs_you_kind: permission
+  source: title

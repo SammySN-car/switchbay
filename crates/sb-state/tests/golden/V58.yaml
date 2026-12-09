@@ -1,0 +1,12 @@
+name: "V58 gemini silent shell Working title"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: gemini_title
+  payload: "⏲  Working… (repo)"
+  was_working: true
+expect:
+  kind: claim
+  state: working
+  source: title
+  detail: "shell running silently"

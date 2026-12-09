@@ -1,0 +1,10 @@
+name: "V61 codex external serverRequest/resolved maps to answered_in_pane"
+agent: codex
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: codex_resolved
+  payload: "0"
+expect:
+  kind: approval_resolved
+  request_id: "0"
+  outcome: answered_in_pane

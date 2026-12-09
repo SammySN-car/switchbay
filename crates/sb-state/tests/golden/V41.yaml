@@ -1,0 +1,12 @@
+name: "V41 codex app_server answered_in_pane then working"
+agent: codex
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 1000, input: claim, source: app_server, state: idle }
+  - { t: 3000, input: claim, source: app_server, state: working }
+  - { t: 5000, input: claim, source: app_server, state: needsYou, needs_you_kind: permission, lock: apr2 }
+  - { t: 6500, input: approval_resolved, lock: apr2, source: app_server, outcome: answered_in_pane }
+  - { t: 6600, input: claim, source: app_server, state: working }
+expect:
+  state: working
+  source: app_server

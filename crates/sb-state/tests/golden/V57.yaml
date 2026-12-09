@@ -1,0 +1,10 @@
+name: "V57 gemini static title marks titleSignal unavailable"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: gemini_title
+  payload: "Gemini CLI (repo)"
+  was_working: true
+expect:
+  kind: capability_unavailable
+  detail: titleSignal

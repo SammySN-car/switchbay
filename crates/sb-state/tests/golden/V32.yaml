@@ -1,0 +1,11 @@
+name: "V32 generic bell outranks heuristic"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 1000, input: claim, source: heuristic, state: working }
+  - { t: 3000, input: claim, source: heuristic, state: needsYou, needs_you_kind: permission }
+  - { t: 4000, input: claim, source: bell, state: needsYou, needs_you_kind: question }
+expect:
+  state: needsYou
+  needs_you_kind: question
+  source: bell

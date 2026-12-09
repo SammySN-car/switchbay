@@ -1,0 +1,9 @@
+name: "V50 codex osc9 hint never overrides osc7501 >= 50"
+agent: codex
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 6000, input: claim, source: osc7501, state: working }
+  - { t: 9000, input: claim, source: osc9, state: needsYou, needs_you_kind: permission }
+expect:
+  state: working
+  source: osc7501

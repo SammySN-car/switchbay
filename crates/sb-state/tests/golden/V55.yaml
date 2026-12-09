@@ -1,0 +1,9 @@
+name: "V55 osc9 progress notification emits progress effect only"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: osc9
+  payload: 4;1;50
+expect:
+  kind: progress
+  progress: 50

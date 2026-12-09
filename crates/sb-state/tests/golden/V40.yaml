@@ -1,0 +1,10 @@
+name: "V40 hook idle supersedes daemon prediction"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 2000, input: claim, source: daemon, state: needsYou, needs_you_kind: question, detail: "folder trust predicted" }
+  - { t: 9000, input: claim, source: hook, state: idle, detail: SessionStart }
+expect:
+  state: idle
+  source: hook

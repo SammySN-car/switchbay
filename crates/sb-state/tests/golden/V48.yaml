@@ -1,0 +1,12 @@
+name: "V48 gemini title ready done overrides hook after grace"
+agent: gemini
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 800, input: claim, source: hook, state: idle }
+  - { t: 3000, input: claim, source: hook, state: working, detail: BeforeAgent }
+  - { t: 3300, input: claim, source: title, state: working }
+  - { t: 8000, input: claim, source: title, state: done }
+expect:
+  state: done
+  source: title
+  seen: false

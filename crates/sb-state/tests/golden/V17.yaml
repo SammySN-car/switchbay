@@ -1,0 +1,14 @@
+name: "V17 claude hook question unlocked holds priority over osc7501"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 900, input: claim, source: hook, state: idle, detail: SessionStart }
+  - { t: 5000, input: claim, source: hook, state: working, detail: UserPromptSubmit }
+  - { t: 5040, input: claim, source: osc7501, state: working }
+  - { t: 9000, input: claim, source: hook, state: needsYou, needs_you_kind: question, detail: AskUserQuestion }
+  - { t: 9200, input: claim, source: osc7501, state: needsYou, needs_you_kind: question }
+expect:
+  state: needsYou
+  needs_you_kind: question
+  source: hook

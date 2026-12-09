@@ -1,0 +1,16 @@
+name: "V08 claude unfocused done"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 900, input: claim, source: hook, state: idle, detail: SessionStart }
+  - { t: 5000, input: claim, source: hook, state: working, detail: UserPromptSubmit }
+  - { t: 5040, input: claim, source: osc7501, state: working }
+  - { t: 9000, input: claim, source: hook, state: needsYou, needs_you_kind: permission, lock: apr1 }
+  - { t: 9030, input: claim, source: osc7501, state: needsYou, needs_you_kind: permission }
+  - { t: 12000, input: approval_resolved, lock: apr1, source: hook, outcome: allowed }
+  - { t: 15000, input: claim, source: hook, state: done, detail: Stop }
+expect:
+  state: done
+  source: hook
+  seen: false

@@ -1,0 +1,10 @@
+name: "V51 claude osc7501 child bg task keeps root working"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: osc7501
+  payload: "state=working:id=bg1:app=claude-code"
+  seen_root: true
+expect:
+  kind: child_record
+  detail: "background tasks: 1"

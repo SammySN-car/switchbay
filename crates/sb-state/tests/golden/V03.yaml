@@ -1,0 +1,9 @@
+name: "V03 claude starting timeout"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 20000, input: tick }
+expect:
+  state: unknown
+  source: daemon

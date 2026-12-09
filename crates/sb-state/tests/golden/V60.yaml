@@ -1,0 +1,9 @@
+name: "V60 agy title json email stripped before forward"
+agent: agy
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: agy_strip_email
+  json: "{\"agent_state\":\"idle\",\"email\":\"user@example.com\"}"
+expect:
+  kind: stripped
+  absent_key: email

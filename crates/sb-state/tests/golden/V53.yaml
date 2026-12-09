@@ -1,0 +1,11 @@
+name: "V53 claude wrong pid sessions file disables sessionsFile"
+agent: claude
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+signal:
+  kind: claude_sessions
+  json: "{\"pid\":99999,\"sessionId\":\"s1\",\"status\":\"waiting\"}"
+  expected_pid: 1234
+  expected_sid: s1
+expect:
+  kind: capability_unavailable
+  detail: sessionsFile

@@ -1,0 +1,10 @@
+name: "V34 no output for 600s degrades working to unknown"
+agent: generic
+config: { override_grace_ms: 2000, starting_timeout_s: 20 }
+steps:
+  - { t: 0, input: run_started }
+  - { t: 1000, input: claim, source: hook, state: working }
+  - { t: 601001, input: tick }
+expect:
+  state: unknown
+  source: daemon
