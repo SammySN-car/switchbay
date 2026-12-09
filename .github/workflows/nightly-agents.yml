@@ -1,0 +1,69 @@
+name: Nightly Agent CLI & Codex Schema Drift
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  codex-schema-drift:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Probe latest CLIs (--help/--version + codex schema generation)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'agent-probe'
+          $npmPrefix = Join-Path $work 'npm'
+          $codexHome = Join-Path $work 'codex-home'
+          $claudeHome = Join-Path $work 'claude-home'
+          $geminiHome = Join-Path $work 'gemini-home'
+          $schemaOut = Join-Path $work 'codex-schema'
+          New-Item -ItemType Directory -Force $npmPrefix, $codexHome, $claudeHome, $geminiHome, $schemaOut | Out-Null
+
+          npm install --prefix $npmPrefix --no-audit --no-fund @openai/codex @google/gemini-cli @anthropic-ai/claude-code
+
+          $env:CODEX_HOME = $codexHome
+          $env:CLAUDE_CONFIG_DIR = $claudeHome
+          $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+          $env:GEMINI_CLI_HOME = $geminiHome
+
+          $codexVer = & "$npmPrefix\codex.cmd" --version 2>&1 | Out-String
+          $claudeVer = & "$npmPrefix\claude.cmd" --version 2>&1 | Out-String
+          $geminiVer = & "$npmPrefix\gemini.cmd" --version 2>&1 | Out-String
+
+          & "$npmPrefix\codex.cmd" app-server generate-json-schema --out $schemaOut
+
+          $diff = git diff --no-index -- crates/sb-codex-proto/schema $schemaOut
+          $driftDetected = $LASTEXITCODE -ne 0
+          "codex=$codexVer" | Out-File -FilePath (Join-Path $work 'summary.txt') -Encoding utf8
+          "claude=$claudeVer" | Add-Content -Path (Join-Path $work 'summary.txt') -Encoding utf8
+          "gemini=$geminiVer" | Add-Content -Path (Join-Path $work 'summary.txt') -Encoding utf8
+
+          if ($driftDetected) {
+            "drift=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "drift=false" >> $env:GITHUB_OUTPUT
+          }
+        id: probe
+
+      - name: Open agent-drift issue on schema mismatch
+        if: steps.probe.outputs.drift == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'chore: Codex app-server schema drift detected',
+              body: 'Nightly `codex app-server generate-json-schema` output differs from `crates/sb-codex-proto/schema/`. Re-run schema generation in a throwaway environment and review adapter mappings.',
+              labels: ['agent-drift']
+            });
