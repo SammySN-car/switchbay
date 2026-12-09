@@ -195,3 +195,56 @@ async fn retention_deletes_old_rows_and_preserves_latest_quota() {
     drop(store);
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
+
+#[test]
+#[ignore = "NFR-020 timing benchmark; run explicitly with --ignored --nocapture"]
+fn nfr020_batch_write_latency_under_5ms_p95() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let path = temp_db_path("nfr020");
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    let store = Store::open(&path).expect("open store");
+    let writer = store.writer();
+    let mut latencies_us = Vec::with_capacity(100);
+
+    rt.block_on(async {
+        seed_session(&writer, "ses_nfr020").await;
+        writer.flush().await.expect("flush seed");
+
+        for batch in 0..110_usize {
+            let start = Instant::now();
+            for row in 0..200_usize {
+                writer
+                    .send(WriteOp::AppendTimeline {
+                        session_id: "ses_nfr020".to_string(),
+                        run_id: None,
+                        at: i64::try_from(batch * 200 + row).unwrap_or(0),
+                        kind: TimelineEventKind::Note,
+                        source: "hook".to_string(),
+                        summary: "nfr020 batch item".to_string(),
+                        data_json: None,
+                    })
+                    .await
+                    .expect("enqueue timeline");
+            }
+            writer.flush().await.expect("flush batch");
+            if batch >= 10 {
+                latencies_us.push(u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX));
+            }
+        }
+        writer.shutdown().await.expect("shutdown writer");
+    });
+
+    latencies_us.sort_unstable();
+    let p50_ms = f64::from(u32::try_from(latencies_us[49]).unwrap_or(u32::MAX)) / 1000.0;
+    let p95_ms = f64::from(u32::try_from(latencies_us[94]).unwrap_or(u32::MAX)) / 1000.0;
+    let max_ms = f64::from(u32::try_from(latencies_us[99]).unwrap_or(u32::MAX)) / 1000.0;
+    println!("NFR-020 ignored test: p50={p50_ms:.3}ms p95={p95_ms:.3}ms max={max_ms:.3}ms");
+    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    assert!(
+        p95_ms <= 5.0,
+        "NFR-020 failed: p95 {p95_ms:.3}ms exceeded 5.0ms"
+    );
+}

@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use sb_config::RetentionConfig;
@@ -99,58 +99,17 @@ pub struct StoreWriter {
 
 impl StoreWriter {
     pub(crate) fn spawn(mut conn: Connection, redactor: Redactor) -> Self {
-        let (tx, mut rx) = mpsc::channel::<WriterCommand>(4096);
+        let (tx, rx) = mpsc::channel::<WriterCommand>(4096);
         std::thread::Builder::new()
             .name("sb-store-writer".to_string())
             .spawn(move || {
-                let mut batch: Vec<WriteOp> = Vec::with_capacity(MAX_BATCH_ROWS);
-                let mut batch_start: Option<Instant> = None;
-
-                while let Some(cmd) = recv_next(&mut rx, batch_start) {
-                    match cmd {
-                        Some(WriterCommand::Op(op)) => {
-                            if batch.is_empty() {
-                                batch_start = Some(Instant::now());
-                            }
-                            batch.push(*op);
-                            if batch.len() >= MAX_BATCH_ROWS {
-                                let _ = flush_batch(&mut conn, &redactor, &mut batch);
-                                batch_start = None;
-                            }
-                        }
-                        Some(WriterCommand::Flush(reply)) => {
-                            let res = flush_batch(&mut conn, &redactor, &mut batch);
-                            batch_start = None;
-                            let _ = reply.send(res);
-                        }
-                        Some(WriterCommand::Retention { now_ms, cfg, reply }) => {
-                            let res = flush_batch(&mut conn, &redactor, &mut batch)
-                                .and_then(|()| run_retention(&mut conn, now_ms, &cfg));
-                            batch_start = None;
-                            let _ = reply.send(res);
-                        }
-                        Some(WriterCommand::ClearHistory(reply)) => {
-                            let res = flush_batch(&mut conn, &redactor, &mut batch)
-                                .and_then(|()| clear_history(&mut conn));
-                            batch_start = None;
-                            let _ = reply.send(res);
-                        }
-                        Some(WriterCommand::Shutdown(reply)) => {
-                            let res = flush_batch(&mut conn, &redactor, &mut batch);
-                            let _ = reply.send(res);
-                            break;
-                        }
-                        None => {
-                            if !batch.is_empty() {
-                                let _ = flush_batch(&mut conn, &redactor, &mut batch);
-                                batch_start = None;
-                            }
-                        }
-                    }
-                }
-                if !batch.is_empty() {
-                    let _ = flush_batch(&mut conn, &redactor, &mut batch);
-                }
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                else {
+                    return;
+                };
+                rt.block_on(run_writer_loop(&mut conn, &redactor, rx));
             })
             .ok();
         Self { tx }
@@ -232,32 +191,102 @@ impl StoreWriter {
     }
 }
 
-#[allow(clippy::option_option)]
-fn recv_next(
-    rx: &mut mpsc::Receiver<WriterCommand>,
-    batch_start: Option<Instant>,
-) -> Option<Option<WriterCommand>> {
-    if let Some(started) = batch_start {
-        let remaining = MAX_BATCH_DELAY.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            return Some(None);
-        }
-        let step = remaining.min(Duration::from_millis(5));
-        match rx.try_recv() {
-            Ok(cmd) => Some(Some(cmd)),
-            Err(mpsc::error::TryRecvError::Empty) => {
-                std::thread::sleep(step);
-                match rx.try_recv() {
-                    Ok(cmd) => Some(Some(cmd)),
-                    Err(mpsc::error::TryRecvError::Empty) => Some(None),
-                    Err(mpsc::error::TryRecvError::Disconnected) => None,
+async fn run_writer_loop(
+    conn: &mut Connection,
+    redactor: &Redactor,
+    mut rx: mpsc::Receiver<WriterCommand>,
+) {
+    let mut batch: Vec<WriteOp> = Vec::with_capacity(MAX_BATCH_ROWS);
+    let mut deadline: Option<tokio::time::Instant> = None;
+
+    loop {
+        let next = match deadline {
+            Some(dl) => {
+                tokio::select! {
+                    biased;
+                    cmd = rx.recv() => cmd.map(Some),
+                    () = tokio::time::sleep_until(dl) => Some(None),
                 }
             }
-            Err(mpsc::error::TryRecvError::Disconnected) => None,
+            None => rx.recv().await.map(Some),
+        };
+
+        let Some(ev) = next else {
+            break;
+        };
+        if !handle_writer_event(conn, redactor, &mut rx, &mut batch, &mut deadline, ev) {
+            return;
         }
-    } else {
-        rx.blocking_recv().map(Some)
     }
+    if !batch.is_empty() {
+        let _ = flush_batch(conn, redactor, &mut batch);
+    }
+}
+
+fn handle_writer_event(
+    conn: &mut Connection,
+    redactor: &Redactor,
+    rx: &mut mpsc::Receiver<WriterCommand>,
+    batch: &mut Vec<WriteOp>,
+    deadline: &mut Option<tokio::time::Instant>,
+    ev: Option<WriterCommand>,
+) -> bool {
+    match ev {
+        Some(WriterCommand::Op(op)) => {
+            if batch.is_empty() {
+                *deadline = Some(tokio::time::Instant::now() + MAX_BATCH_DELAY);
+            }
+            batch.push(*op);
+            while batch.len() < MAX_BATCH_ROWS {
+                match rx.try_recv() {
+                    Ok(WriterCommand::Op(more)) => batch.push(*more),
+                    Ok(other) => {
+                        return handle_writer_event(
+                            conn,
+                            redactor,
+                            rx,
+                            batch,
+                            deadline,
+                            Some(other),
+                        );
+                    }
+                    Err(_) => break,
+                }
+            }
+            if batch.len() >= MAX_BATCH_ROWS {
+                let _ = flush_batch(conn, redactor, batch);
+                *deadline = None;
+            }
+        }
+        Some(WriterCommand::Flush(reply)) => {
+            let res = flush_batch(conn, redactor, batch);
+            *deadline = None;
+            let _ = reply.send(res);
+        }
+        Some(WriterCommand::Retention { now_ms, cfg, reply }) => {
+            let res =
+                flush_batch(conn, redactor, batch).and_then(|()| run_retention(conn, now_ms, &cfg));
+            *deadline = None;
+            let _ = reply.send(res);
+        }
+        Some(WriterCommand::ClearHistory(reply)) => {
+            let res = flush_batch(conn, redactor, batch).and_then(|()| clear_history(conn));
+            *deadline = None;
+            let _ = reply.send(res);
+        }
+        Some(WriterCommand::Shutdown(reply)) => {
+            let res = flush_batch(conn, redactor, batch);
+            let _ = reply.send(res);
+            return false;
+        }
+        None => {
+            if !batch.is_empty() {
+                let _ = flush_batch(conn, redactor, batch);
+            }
+            *deadline = None;
+        }
+    }
+    true
 }
 
 fn flush_batch(
@@ -302,7 +331,7 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             updated_at,
             last_activity_at,
         } => {
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "INSERT INTO sessions (
                    session_id, name, agent, preset_id, profile_id, cwd, repo_root,
                    worktree_path, worktree_name, worktree_created_by_agent, agent_session_id,
@@ -321,27 +350,27 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                    live = excluded.live,
                    updated_at = excluded.updated_at,
                    last_activity_at = excluded.last_activity_at",
-                params![
-                    session_id,
-                    name,
-                    agent,
-                    preset_id,
-                    profile_id,
-                    cwd,
-                    repo_root,
-                    worktree_path,
-                    worktree_name,
-                    i32::from(worktree_created_by_agent),
-                    agent_session_id,
-                    launch_options_json,
-                    state,
-                    state_json,
-                    i32::from(live),
-                    created_at,
-                    updated_at,
-                    last_activity_at,
-                ],
             )?;
+            stmt.execute(params![
+                session_id,
+                name,
+                agent,
+                preset_id,
+                profile_id,
+                cwd,
+                repo_root,
+                worktree_path,
+                worktree_name,
+                i32::from(worktree_created_by_agent),
+                agent_session_id,
+                launch_options_json,
+                state,
+                state_json,
+                i32::from(live),
+                created_at,
+                updated_at,
+                last_activity_at,
+            ])?;
         }
         WriteOp::AppendTimeline {
             session_id,
@@ -355,11 +384,19 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             let clean_summary = redactor.redact_truncated(&summary, 300);
             let clean_data = data_json.map(|d| redactor.redact(&d));
             let kind_str = timeline_kind_str(kind);
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "INSERT INTO timeline_events (session_id, run_id, at, kind, source, summary, data_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![session_id, run_id, at, kind_str, source, clean_summary, clean_data],
             )?;
+            stmt.execute(params![
+                session_id,
+                run_id,
+                at,
+                kind_str,
+                source,
+                clean_summary,
+                clean_data
+            ])?;
         }
         WriteOp::InsertStateClaim {
             session_id,
@@ -374,22 +411,22 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             accepted,
         } => {
             let clean_detail = detail.map(|d| redactor.redact_truncated(&d, 200));
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "INSERT INTO state_claims (session_id, run_id, at, source, state, kind, detail, lock_id, expires_at, accepted)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    session_id,
-                    run_id,
-                    at,
-                    source,
-                    state,
-                    kind,
-                    clean_detail,
-                    lock_id,
-                    expires_at,
-                    i32::from(accepted),
-                ],
             )?;
+            stmt.execute(params![
+                session_id,
+                run_id,
+                at,
+                source,
+                state,
+                kind,
+                clean_detail,
+                lock_id,
+                expires_at,
+                i32::from(accepted),
+            ])?;
         }
         WriteOp::InsertQuotaSample {
             agent,
@@ -404,40 +441,40 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             cost_usd,
             tokens_json,
         } => {
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "INSERT INTO quota_samples (agent, profile_id, session_id, at, source, window_id, used_percent, resets_at, window_minutes, cost_usd, tokens_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    agent,
-                    profile_id,
-                    session_id,
-                    at,
-                    source,
-                    window_id,
-                    used_percent,
-                    resets_at,
-                    window_minutes,
-                    cost_usd,
-                    tokens_json,
-                ],
             )?;
+            stmt.execute(params![
+                agent,
+                profile_id,
+                session_id,
+                at,
+                source,
+                window_id,
+                used_percent,
+                resets_at,
+                window_minutes,
+                cost_usd,
+                tokens_json,
+            ])?;
         }
         WriteOp::SetUiState {
             key,
             value_json,
             updated_at,
         } => {
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "INSERT INTO ui_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-                params![key, value_json, updated_at],
             )?;
+            stmt.execute(params![key, value_json, updated_at])?;
         }
         WriteOp::MarkLiveSessionsExited { at, state_json } => {
-            conn.execute(
+            let mut stmt = conn.prepare_cached(
                 "UPDATE sessions SET live = 0, state = 'exited', state_json = ?2, updated_at = ?1 WHERE live = 1",
-                params![at, state_json],
             )?;
+            stmt.execute(params![at, state_json])?;
         }
     }
     Ok(())

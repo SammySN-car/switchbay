@@ -1,14 +1,18 @@
-use regex::Regex;
+use regex::{Regex, RegexSet};
 
 /// Redacts secrets from stored and displayed strings per [`12 §5.2`](../../../docs/12-security-privacy.md#52-redaction-crate-sb-storeredact-applied-before-display-and-storage).
 #[derive(Debug, Clone)]
 pub struct Redactor {
+    set: RegexSet,
     rules: Vec<(Regex, String)>,
 }
 
 impl Default for Redactor {
     fn default() -> Self {
-        Self::new(&[]).unwrap_or_else(|_| Self { rules: Vec::new() })
+        Self::new(&[]).unwrap_or_else(|_| Self {
+            set: RegexSet::empty(),
+            rules: Vec::new(),
+        })
     }
 }
 
@@ -45,21 +49,30 @@ impl Redactor {
             ),
         ];
 
+        let mut all_pats = Vec::with_capacity(builtins.len() + user_patterns.len());
         let mut rules = Vec::with_capacity(builtins.len() + user_patterns.len());
         for (pat, rep) in builtins {
+            all_pats.push((*pat).to_string());
             rules.push((Regex::new(pat)?, (*rep).to_string()));
         }
         for pat in user_patterns {
+            all_pats.push(pat.clone());
             rules.push((Regex::new(pat)?, "«redacted:custom»".to_string()));
         }
-        Ok(Self { rules })
+        let set = RegexSet::new(all_pats)?;
+        Ok(Self { set, rules })
     }
 
     /// Replaces matching secrets in `input` with `«redacted:<kind>»`.
     #[must_use]
     pub fn redact(&self, input: &str) -> String {
+        let matches = self.set.matches(input);
+        if !matches.matched_any() {
+            return input.to_string();
+        }
         let mut out = input.to_string();
-        for (re, rep) in &self.rules {
+        for idx in matches {
+            let (re, rep) = &self.rules[idx];
             if re.is_match(&out) {
                 out = re.replace_all(&out, rep.as_str()).into_owned();
             }

@@ -4,6 +4,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### F-04 — NFR-020 batch write latency benchmark uses `std::time::Instant` (`harness = false` bench + `#[test] #[ignore]`) without `criterion`
+
+- **Spec reference:** [14-implementation-plan.md §4.1 F-04](14-implementation-plan.md#41-foundation-f) (`NFR-020 bench`)
+- **What we did:** Added `crates/sb-store/benches/nfr020_write_latency.rs` (`harness = false`) and `nfr020_batch_write_latency_under_5ms_p95` (`#[test] #[ignore]`) measuring WAL-mode 200-row batch flush latency (`p50`/`p95`/`p99`/`max` against the `<= 5 ms` p95 target) with `std::time::Instant` instead of pulling `criterion`.
+- **Why:** `criterion` is not in the pinned dependency table of [13-repo-build-release.md §3](13-repo-build-release.md#3-pinned-dependencies) or `Cargo.lock`; native `Instant` timing in a `[[bench]]` binary plus an ignored test runs fully offline with zero extra dependencies.
+
 ### X-01 — Checked-in `sb-codex-proto` types generated from `codex-cli 0.174.0` JSON schemas (no unpinned `typify` build-script dependency)
 
 - **Spec reference:** [05-agent-adapters.md §3.5 G](05-agent-adapters.md#35-app-server-client) ("for pinned 0.174.0 → crate `sb-codex-proto` via `typify` at build time")
