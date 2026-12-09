@@ -16,11 +16,18 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "Switchbay"
 path = "src/main.rs"
 
+[[test]]
+name = "ui_daemon_tests"
+harness = false
+
 [build-dependencies]
 tauri-build = { workspace = true }
 
 [dependencies]
+bytes = { workspace = true }
 sb-ipc = { path = "../../crates/sb-ipc" }
+sb-protocol = { path = "../../crates/sb-protocol" }
+tokio = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-updater = { workspace = true }
 tauri-plugin-notification = { workspace = true }

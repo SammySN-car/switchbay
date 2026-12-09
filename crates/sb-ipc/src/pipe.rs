@@ -26,7 +26,7 @@ use windows::Win32::Foundation::HANDLE;
 use crate::frame::{Frame, FrameError, read_frame, write_frame};
 use crate::security::{
     OwnedSecurityAttributes, SecurityError, constant_time_eq, current_user_sid,
-    inspect_handle_dacl_sddl, user_pipe_sddl, verify_pipe_server_identity,
+    inspect_handle_dacl_sddl, user_pipe_sddl, verify_pipe_server_exact,
 };
 
 /// Default client hello deadline (`03 §3`: 5 s).
@@ -480,6 +480,21 @@ impl IpcClient {
         expected_bin_dir: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, IpcError> {
+        Self::connect_verified(pipe_name, None, expected_bin_dir, None, timeout).await
+    }
+
+    /// Opens `pipe_name` and verifies peer SID, optional exact PID, `expected_bin_dir`, and
+    /// optional exact server executable path (`03 §1`, `U-01`) BEFORE sending any frame.
+    ///
+    /// # Errors
+    /// Returns [`IpcError`] on timeout, connection failure, or server identity mismatch.
+    pub async fn connect_verified(
+        pipe_name: &str,
+        expected_pid: Option<u32>,
+        expected_bin_dir: Option<&Path>,
+        expected_exe: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<Self, IpcError> {
         use std::os::windows::io::AsRawHandle;
 
         let deadline = Instant::now() + timeout;
@@ -503,8 +518,13 @@ impl IpcClient {
         };
 
         let my_sid = current_user_sid()?;
-        let _server_pid =
-            verify_pipe_server_identity(HANDLE(client.as_raw_handle()), expected_bin_dir, &my_sid)?;
+        let _server_pid = verify_pipe_server_exact(
+            HANDLE(client.as_raw_handle()),
+            expected_pid,
+            expected_bin_dir,
+            expected_exe,
+            &my_sid,
+        )?;
 
         Ok(Self {
             pipe: client,
@@ -617,5 +637,20 @@ impl IpcClient {
     /// Returns [`IpcError`] on frame decode or I/O failure.
     pub async fn recv_frame(&mut self) -> Result<Option<Frame>, IpcError> {
         Ok(read_frame(&mut self.pipe, &mut self.read_buf).await?)
+    }
+
+    /// Splits the authenticated client into `(read_half, write_half, residual_buf, next_id)`
+    /// for concurrent UI multiplexing (`U-01`).
+    #[must_use]
+    pub fn into_split(
+        self,
+    ) -> (
+        tokio::io::ReadHalf<NamedPipeClient>,
+        WriteHalf<NamedPipeClient>,
+        bytes::BytesMut,
+        AtomicI64,
+    ) {
+        let (r, w) = split(self.pipe);
+        (r, w, self.read_buf, self.next_id)
     }
 }

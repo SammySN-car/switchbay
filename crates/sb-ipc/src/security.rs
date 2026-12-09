@@ -230,20 +230,41 @@ pub fn verify_pipe_server_identity(
     expected_bin_dir: Option<&Path>,
     expected_sid: &str,
 ) -> Result<u32, SecurityError> {
+    verify_pipe_server_exact(pipe_handle, None, expected_bin_dir, None, expected_sid)
+}
+
+/// Anti-squatting identity check verifying peer SID, optional exact PID, `expected_bin_dir`,
+/// and optional exact server image path (`03 §1`, `U-01`).
+///
+/// # Errors
+/// Returns [`SecurityError`] if identity lookup, SID, PID, or exe path check fails.
+pub fn verify_pipe_server_exact(
+    pipe_handle: HANDLE,
+    expected_pid: Option<u32>,
+    expected_bin_dir: Option<&Path>,
+    expected_exe: Option<&Path>,
+    owner_sid_expected: &str,
+) -> Result<u32, SecurityError> {
     let mut server_pid = 0_u32;
     // SAFETY: `pipe_handle` is a connected Win32 named pipe client handle.
     unsafe { GetNamedPipeServerProcessId(pipe_handle, &raw mut server_pid) }?;
+
+    if let Some(pid) = expected_pid
+        && server_pid != pid
+    {
+        return Err(SecurityError::Win32Code(5, "server_pid_mismatch"));
+    }
 
     // SAFETY: Opening server PID with query-limited permission only.
     let proc_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, server_pid) }?;
     let proc_guard = OwnedHandle(proc_handle);
 
     let owner_sid = process_user_sid(proc_guard.0)?;
-    if !owner_sid.eq_ignore_ascii_case(expected_sid) {
+    if !owner_sid.eq_ignore_ascii_case(owner_sid_expected) {
         return Err(SecurityError::Win32Code(5, "server_sid_mismatch"));
     }
 
-    if let Some(bin_dir) = expected_bin_dir {
+    if expected_bin_dir.is_some() || expected_exe.is_some() {
         let mut path_buf = vec![0_u16; 4096];
         let mut path_len = u32::try_from(path_buf.len()).unwrap_or(4096);
         // SAFETY: `path_buf` has `path_len` u16 elements.
@@ -258,9 +279,17 @@ pub fn verify_pipe_server_identity(
         let n = usize::try_from(path_len).unwrap_or(0);
         let exe_path = std::path::PathBuf::from(String::from_utf16_lossy(&path_buf[..n]));
         let canon_exe = std::fs::canonicalize(&exe_path)?;
-        let canon_bin = std::fs::canonicalize(bin_dir)?;
-        if !canon_exe.starts_with(&canon_bin) {
-            return Err(SecurityError::Win32Code(5, "squatter_outside_bin_dir"));
+        if let Some(bin_dir) = expected_bin_dir {
+            let canon_bin = std::fs::canonicalize(bin_dir)?;
+            if !canon_exe.starts_with(&canon_bin) {
+                return Err(SecurityError::Win32Code(5, "squatter_outside_bin_dir"));
+            }
+        }
+        if let Some(want_exe) = expected_exe {
+            let canon_want = std::fs::canonicalize(want_exe)?;
+            if canon_exe != canon_want {
+                return Err(SecurityError::Win32Code(5, "server_exe_mismatch"));
+            }
         }
     }
 
