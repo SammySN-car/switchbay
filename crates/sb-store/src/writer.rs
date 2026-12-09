@@ -77,6 +77,31 @@ pub enum WriteOp {
         at: i64,
         state_json: String,
     },
+    UpsertRun {
+        run_id: String,
+        session_id: String,
+        kind: String,
+        agent_version: Option<String>,
+        program: String,
+        args_json: String,
+        pid: Option<u32>,
+        started_at: i64,
+        ended_at: Option<i64>,
+        exit_code: Option<i32>,
+        end_reason: Option<String>,
+        hook_port: Option<u16>,
+        capabilities_json: String,
+    },
+    InsertStateTransition {
+        session_id: String,
+        run_id: String,
+        at: i64,
+        from_state: String,
+        to_state: String,
+        to_kind: Option<String>,
+        source: String,
+        reason: String,
+    },
 }
 
 enum WriterCommand {
@@ -485,6 +510,69 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                 "UPDATE sessions SET live = 0, state = 'exited', state_json = ?2, updated_at = ?1 WHERE live = 1",
             )?;
             stmt.execute(params![at, state_json])?;
+        }
+        WriteOp::UpsertRun {
+            run_id,
+            session_id,
+            kind,
+            agent_version,
+            program,
+            args_json,
+            pid,
+            started_at,
+            ended_at,
+            exit_code,
+            end_reason,
+            hook_port,
+            capabilities_json,
+        } => {
+            let mut stmt = conn.prepare_cached(
+                "INSERT INTO runs (
+                    run_id, session_id, kind, agent_version, program, args_json, pid,
+                    started_at, ended_at, exit_code, end_reason, hook_port, capabilities_json
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(run_id) DO UPDATE SET
+                    pid = excluded.pid,
+                    ended_at = excluded.ended_at,
+                    exit_code = excluded.exit_code,
+                    end_reason = excluded.end_reason,
+                    hook_port = excluded.hook_port,
+                    capabilities_json = excluded.capabilities_json",
+            )?;
+            stmt.execute(params![
+                run_id,
+                session_id,
+                kind,
+                agent_version,
+                program,
+                args_json,
+                pid.map(i64::from),
+                started_at,
+                ended_at,
+                exit_code,
+                end_reason,
+                hook_port.map(i64::from),
+                capabilities_json,
+            ])?;
+        }
+        WriteOp::InsertStateTransition {
+            session_id,
+            run_id,
+            at,
+            from_state,
+            to_state,
+            to_kind,
+            source,
+            reason,
+        } => {
+            let mut stmt = conn.prepare_cached(
+                "INSERT INTO state_transitions (
+                    session_id, run_id, at, from_state, to_state, to_kind, source, reason
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            stmt.execute(params![
+                session_id, run_id, at, from_state, to_state, to_kind, source, reason,
+            ])?;
         }
     }
     Ok(())

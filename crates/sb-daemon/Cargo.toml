@@ -18,6 +18,7 @@ sb-config = { path = "../sb-config" }
 sb-ipc = { path = "../sb-ipc" }
 sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
+sb-state = { path = "../sb-state" }
 sb-store = { path = "../sb-store" }
 tokio = { workspace = true }
 thiserror = { workspace = true }
