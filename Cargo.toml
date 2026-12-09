@@ -37,11 +37,13 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 vt100 = "0.18.1"
 vte = "0.15.0"
 windows = { version = "0.101.0", features = [
+  "Win32_Foundation",
   "Win32_System_JobObjects",
   "Win32_System_Console",
   "Win32_System_Threading",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
   "Win32_System_Pipes",
   "Win32_Storage_FileSystem",
   "Win32_System_Environment",
