@@ -51,7 +51,9 @@ windows = { version = "0.101.0", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
+  "Win32_Networking_WinSock",
 ] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 hyper = "1.13.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
