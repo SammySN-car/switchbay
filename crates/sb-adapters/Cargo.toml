@@ -7,3 +7,10 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+regex = { workspace = true }
+sb-config = { path = "../sb-config" }
+sb-protocol = { path = "../sb-protocol" }
+sb-state = { path = "../sb-state" }
+thiserror = { workspace = true }

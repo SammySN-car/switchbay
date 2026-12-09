@@ -1,0 +1,7 @@
+Allow tool old_question? [y/N]
+line 1 after prompt
+line 2 after prompt
+line 3 after prompt
+line 4 after prompt
+line 5 after prompt
+line 6 after prompt

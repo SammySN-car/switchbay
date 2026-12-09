@@ -42,6 +42,7 @@ const FORBIDDEN_ARG_PREFIXES: &[&str] = &[
     "--safe-mode",
     "--acp",
     "--experimental-acp",
+    "--auto",
 ];
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -695,7 +696,8 @@ fn validate_env_map(prefix: &str, env: &BTreeMap<String, String>) -> Result<(), 
     Ok(())
 }
 
-fn is_forbidden_arg(arg: &str) -> bool {
+#[must_use]
+pub fn is_forbidden_arg(arg: &str) -> bool {
     let lower = arg.to_ascii_lowercase();
     FORBIDDEN_ARG_PREFIXES
         .iter()

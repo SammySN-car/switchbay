@@ -1,0 +1,4 @@
+OpenCode v2.4.1
+Running step 3/5...
+Analyzing crate sb-daemon
+Allow tool `bash` to run `cargo test`? [y/N]
