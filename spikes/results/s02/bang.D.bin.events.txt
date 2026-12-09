@@ -1,0 +1,14 @@
+    10.4ms CreatePseudoConsole ok flags=0x7
+    19.1ms CreateProcessW ok pid=9956 suspended=False assignWindowUs=247.8
+    29.4ms read 4 bytes: \e[6n
+    30.6ms wrote auto-reply: \e[1;1R
+    30.7ms read 16 bytes: \e[?9001h\e[?1004h
+    30.8ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    68.1ms read 35 bytes: ARGV ["!","hi!","!PATH!","a!b!c"]\r\n
+   126.3ms child exited code=0 (0x0)
+   499.7ms job msg NEW_PROCESS:9956
+   499.7ms job msg EXIT_PROCESS:9956
+   499.7ms job msg ACTIVE_PROCESS_ZERO:0
+   500.5ms ClosePseudoConsole returned
+   500.7ms read 16 bytes: \e[?9001l\e[?1004l
+   503.3ms reader EOF

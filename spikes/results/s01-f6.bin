@@ -1,0 +1,22 @@
+[?9001h[?1004h]7501;state=working;kind=x[?25l[2J[m[H<<A-osc7501-bel>><</A-osc7501-bel>>
+]0;C:\Program Files\nodejs\node.exe[?25h]7501;state=blocked;kind=permission;msg=Allow%20Bash?\<<B-osc7501-st>><</B-osc7501-st>>
+]7501;?\<<C-osc7501-query>><</C-osc7501-query>>
+]9;Build finished<<D-osc9>><</D-osc9>>
+]9;Needs approval\<<E-osc9-st>><</E-osc9-st>>
+]777;notify;Claude Code;Permission needed<<F-osc777>><</F-osc777>>
+<<G-osc0>><</G-osc0>>
+]0;title-zero<<H-osc2>><</H-osc2>>
+]0;title-two]7;file://host/C:/x\<<I-osc7-cwd>><</I-osc7-cwd>>
+<<J-osc133>>]133;A\<</J-osc133>>
+]9;café ✓ 🚀<<K-osc-utf8>><</K-osc-utf8>>
+<<L-da1>><</L-da1>>
+<<M-da2>><</M-da2>>
+<<N-dsr5>><</N-dsr5>>
+<<O-cpr>><</O-cpr>>
+<<P-osc10q>><</P-osc10q>>
+<<Q-osc11q-bel>><</Q-osc11q-bel>>
+<<R-decrqm2026>><</R-decrqm2026>>
+[>q<<S-xtversion>><</S-xtversion>>
+<<T-c1-osc>>9;c1-osc<</T-c1-osc>>
+<<END>>
+[?9001l[?1004l

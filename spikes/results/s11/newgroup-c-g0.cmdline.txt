@@ -1,0 +1,1 @@
+"C:\Program Files\nodejs\node.exe" "C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\fake-agent.js" sig "C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s11\newgroup-c-g0.agent.log" cooked 5

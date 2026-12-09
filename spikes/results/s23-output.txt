@@ -1,0 +1,33 @@
+### replies (onData) per configuration
+{"query":"DA1 CSI c","baseline":"\\e[?1;2c","spec":"-","final":"-"}
+{"query":"DA1 CSI 0 c","baseline":"\\e[?1;2c","spec":"-","final":"-"}
+{"query":"DA2 CSI > c","baseline":"\\e[>0;276;0c","spec":"-","final":"-"}
+{"query":"DA3 CSI = c","baseline":"-","spec":"-","final":"-"}
+{"query":"DSR CSI 5 n","baseline":"\\e[0n","spec":"-","final":"-"}
+{"query":"CPR CSI 6 n","baseline":"\\e[1;1R","spec":"-","final":"-"}
+{"query":"DECXCPR CSI ? 6 n","baseline":"\\e[?1;1R","spec":"-","final":"-"}
+{"query":"colour scheme CSI ? 996 n","baseline":"<colorSchemeQuery event: browser replies CSI ?997;Nn>","spec":"-","final":"-"}
+{"query":"DECRQM CSI ? 2004 $ p","baseline":"\\e[?2004;2$y","spec":"-","final":"-"}
+{"query":"DECRQM ANSI CSI 4 $ p","baseline":"\\e[4;2$y","spec":"-","final":"-"}
+{"query":"XTVERSION CSI > q","baseline":"\\eP>|xterm.js(6.0.0)\\e\\","spec":"-","final":"-"}
+{"query":"XTVERSION CSI > 0 q","baseline":"\\eP>|xterm.js(6.0.0)\\e\\","spec":"-","final":"-"}
+{"query":"CSI 14 t","baseline":"<windowsOptionsReport event 0: browser replies CSI 4/6;h;w t>","spec":"-","final":"-"}
+{"query":"CSI 16 t","baseline":"<windowsOptionsReport event 1: browser replies CSI 4/6;h;w t>","spec":"-","final":"-"}
+{"query":"CSI 18 t","baseline":"\\e[8;24;80t","spec":"-","final":"-"}
+{"query":"kitty CSI ? u","baseline":"\\e[?0u","spec":"\\e[?0u","final":"-"}
+{"query":"DECRQSS DCS $ q m","baseline":"\\eP1$r0m\\e\\","spec":"\\eP1$r0m\\e\\","final":"-"}
+{"query":"XTGETTCAP DCS + q","baseline":"-","spec":"-","final":"-"}
+{"query":"OSC 4;1;?","baseline":" <onColor REPORT x1: browser replies OSC>","spec":"-","final":"-"}
+{"query":"OSC 10;?","baseline":" <onColor REPORT x1: browser replies OSC>","spec":"-","final":"-"}
+{"query":"OSC 11;? BEL","baseline":" <onColor REPORT x1: browser replies OSC>","spec":"-","final":"-"}
+{"query":"OSC 12;?","baseline":" <onColor REPORT x1: browser replies OSC>","spec":"-","final":"-"}
+{"query":"OSC 7501;?","baseline":"-","spec":"-","final":"-"}
+{"query":"ESC Z (DECID)","baseline":"-","spec":"-","final":"-"}
+{"query":"ENQ 0x05","baseline":"-","spec":"-","final":"-"}
+{"query":"DECSET 2031 then theme change","baseline":"<mode 2031 ON: browser would emit CSI ?997;Nn on every theme change>","spec":"<mode 2031 ON: browser would emit CSI ?997;Nn on every theme change>","final":"-"}
+### side effects that must survive suppressReplies()
+{"check":"OSC 10 set still applies","result":"colorEvents=[{\"type\":1,\"index\":256,\"color\":[255,0,0]}]","onData":"-"}
+{"check":"OSC 2 title still applies","result":"title=hello","onData":"-"}
+{"check":"CSI 22;0 t / 23;0 t title stack (expect a)","result":"title=a","onData":"-"}
+{"check":"CSI ? 1049 h alt screen still applies","result":"buffer=alternate","onData":"-"}
+{"check":"CSI ? 2004 h bracketed paste still applies","result":"bracketedPaste=true","onData":"-"}

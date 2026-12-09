@@ -1,0 +1,17 @@
+     9.9ms CreatePseudoConsole ok flags=0x7
+    37.1ms CreateProcessW ok pid=8444 suspended=False assignWindowUs=241.6
+    48.2ms read 4 bytes: \e[6n
+    49.5ms wrote auto-reply: \e[1;1R
+    49.6ms read 16 bytes: \e[?9001h\e[?1004h
+    49.7ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    69.4ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   109.3ms read 35 bytes: ARGV ["!","hi!","!PATH!","a!b!c"]\r\n
+   181.1ms child exited code=0 (0x0)
+   542.6ms job msg NEW_PROCESS:8444
+   542.6ms job msg NEW_PROCESS:6808
+   542.6ms job msg EXIT_PROCESS:6808
+   542.6ms job msg EXIT_PROCESS:8444
+   542.6ms job msg ACTIVE_PROCESS_ZERO:0
+   543.5ms ClosePseudoConsole returned
+   543.6ms read 16 bytes: \e[?9001l\e[?1004l
+   546.6ms reader EOF

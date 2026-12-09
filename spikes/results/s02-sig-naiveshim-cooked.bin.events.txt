@@ -1,0 +1,19 @@
+    10.2ms CreatePseudoConsole ok flags=0x7
+    29.0ms CreateProcessW ok pid=13140 suspended=False assignWindowUs=283.9
+    40.2ms read 4 bytes: \e[6n
+    41.5ms wrote auto-reply: \e[1;1R
+    41.6ms read 16 bytes: \e[?9001h\e[?1004h
+    41.8ms read 41 bytes: \e[m\e]0;C:\Windows\System32\cmd.exe\a\e[?25h
+   110.8ms read 17 bytes: READY pid=24608\r\n
+   112.7ms wrote send-on READY: \x03
+   128.2ms read 12 bytes: GOT SIGINT\r\n
+  4124.4ms read 27 bytes: Terminate batch job (Y/N)? 
+  9057.0ms TIMEOUT -> TerminateJobObject
+  9059.3ms child exited code=1 (0x1)
+  9428.3ms job msg NEW_PROCESS:13140
+  9428.3ms job msg NEW_PROCESS:24608
+  9428.3ms job msg EXIT_PROCESS:24608
+  9428.3ms job msg ACTIVE_PROCESS_ZERO:0
+  9429.0ms ClosePseudoConsole returned
+  9429.1ms read 16 bytes: \e[?9001l\e[?1004l
+  9432.3ms reader EOF

@@ -1,0 +1,17 @@
+     8.6ms CreatePseudoConsole ok flags=0x7
+    33.5ms CreateProcessW ok pid=22224 suspended=False assignWindowUs=290.5
+    44.5ms read 4 bytes: \e[6n
+    45.7ms wrote auto-reply: \e[1;1R
+    45.8ms read 16 bytes: \e[?9001h\e[?1004h
+    45.8ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    68.5ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   105.4ms read 57 bytes: ARGV ["caf\xc3\xa9","\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e","\xf0\x9f\x9a\x80 rocket","\xc4\xb0stanbul \xc3\x9f"]\r\n
+   177.8ms child exited code=0 (0x0)
+   542.9ms job msg NEW_PROCESS:22224
+   542.9ms job msg NEW_PROCESS:17396
+   542.9ms job msg EXIT_PROCESS:17396
+   542.9ms job msg EXIT_PROCESS:22224
+   542.9ms job msg ACTIVE_PROCESS_ZERO:0
+   543.8ms ClosePseudoConsole returned
+   543.9ms read 16 bytes: \e[?9001l\e[?1004l
+   546.6ms reader EOF

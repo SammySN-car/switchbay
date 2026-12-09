@@ -1,0 +1,4 @@
+{"t":2,"pid":15288,"ev":"rawmode","raw":false,"isTTY":true}
+{"t":2,"pid":15288,"ev":"ready","ppid":28468}
+{"t":412,"pid":15288,"ev":"SIGBREAK"}
+{"t":5007,"pid":15288,"ev":"exit"}

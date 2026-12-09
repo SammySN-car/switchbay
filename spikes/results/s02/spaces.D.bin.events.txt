@@ -1,0 +1,14 @@
+    14.2ms CreatePseudoConsole ok flags=0x7
+    25.8ms CreateProcessW ok pid=23048 suspended=False assignWindowUs=241.6
+    35.8ms read 4 bytes: \e[6n
+    37.1ms wrote auto-reply: \e[1;1R
+    37.3ms read 16 bytes: \e[?9001h\e[?1004h
+    37.4ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    74.2ms read 60 bytes: ARGV ["a b","  lead and trail  ","C:\\Program Files\\x y"]\r\n
+   130.4ms child exited code=0 (0x0)
+   489.8ms job msg NEW_PROCESS:23048
+   489.9ms job msg EXIT_PROCESS:23048
+   489.9ms job msg ACTIVE_PROCESS_ZERO:0
+   490.6ms ClosePseudoConsole returned
+   490.8ms read 16 bytes: \e[?9001l\e[?1004l
+   493.7ms reader EOF

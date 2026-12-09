@@ -1,0 +1,14 @@
+    10.0ms CreatePseudoConsole ok flags=0x7
+    18.3ms CreateProcessW ok pid=21500 suspended=False assignWindowUs=287.8
+    28.8ms read 4 bytes: \e[6n
+    30.0ms wrote auto-reply: \e[1;1R
+    30.1ms read 16 bytes: \e[?9001h\e[?1004h
+    30.2ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    67.2ms read 63 bytes: ARGV ["C:\\dir\\","a\\\\b","\\\\server\\share\\","trail\\\\"]\r\n
+   129.2ms child exited code=0 (0x0)
+   489.3ms job msg NEW_PROCESS:21500
+   489.3ms job msg EXIT_PROCESS:21500
+   489.3ms job msg ACTIVE_PROCESS_ZERO:0
+   490.2ms ClosePseudoConsole returned
+   490.3ms read 16 bytes: \e[?9001l\e[?1004l
+   492.7ms reader EOF

@@ -1,0 +1,15 @@
+     9.2ms CreatePseudoConsole ok flags=0x7
+    17.7ms CreateProcessW ok pid=12108 suspended=False assignWindowUs=246.6
+    27.3ms read 4 bytes: \e[6n
+    28.5ms wrote auto-reply: \e[1;1R
+    28.6ms read 16 bytes: \e[?9001h\e[?1004h
+    28.8ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    66.8ms read 17 bytes: READY pid=12108\r\n
+   427.7ms read 12 bytes: GOT SIGINT\r\n
+  5081.7ms child exited code=0 (0x0)
+  5459.2ms job msg NEW_PROCESS:12108
+  5459.2ms job msg EXIT_PROCESS:12108
+  5459.2ms job msg ACTIVE_PROCESS_ZERO:0
+  5459.8ms ClosePseudoConsole returned
+  5459.9ms read 16 bytes: \e[?9001l\e[?1004l
+  5462.2ms reader EOF

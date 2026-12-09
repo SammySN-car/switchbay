@@ -1,0 +1,18 @@
+    14.0ms CreatePseudoConsole ok flags=0x7
+    42.1ms CreateProcessW ok pid=25416 suspended=False assignWindowUs=340.4
+    52.5ms read 4 bytes: \e[6n
+    53.6ms wrote auto-reply: \e[1;1R
+    53.8ms read 16 bytes: \e[?9001h\e[?1004h
+    53.8ms read 41 bytes: \e[m\e]0;C:\Windows\System32\cmd.exe\a\e[?25h
+    69.1ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   116.8ms read 17 bytes: READY pid=16768\r\n
+   481.7ms read 12 bytes: GOT SIGINT\r\n
+  5130.3ms child exited code=0 (0x0)
+  5500.6ms job msg NEW_PROCESS:25416
+  5500.6ms job msg NEW_PROCESS:16768
+  5500.6ms job msg EXIT_PROCESS:16768
+  5500.6ms job msg EXIT_PROCESS:25416
+  5500.6ms job msg ACTIVE_PROCESS_ZERO:0
+  5501.4ms ClosePseudoConsole returned
+  5501.4ms read 16 bytes: \e[?9001l\e[?1004l
+  5503.9ms reader EOF

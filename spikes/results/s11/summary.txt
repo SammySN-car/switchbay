@@ -1,0 +1,9 @@
+direct-break-g0                agent=[rawmode,ready,SIGBREAK,exit] helperExit=0x00000000 AttachConsole(9248)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_BREAK,0)=True err=0
+direct-c-g0                    agent=[rawmode,ready,SIGINT,exit] helperExit=0x00000000 AttachConsole(12108)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_C,0)=True err=0
+direct-break-gpid              agent=[rawmode,ready,exit] helperExit=0x00000000 AttachConsole(29568)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_BREAK,29568)=False err=87
+newgroup-break-gpid            agent=[rawmode,ready,SIGBREAK,exit] helperExit=0x00000000 AttachConsole(15288)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_BREAK,15288)=True err=0
+newgroup-break-g0              agent=[rawmode,ready,SIGBREAK,exit] helperExit=0x00000000 AttachConsole(29312)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_BREAK,0)=True err=0
+newgroup-c-g0                  agent=[rawmode,ready,exit] helperExit=0x00000000 AttachConsole(5176)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_C,0)=True err=0
+shim-break-g0                  agent=[rawmode,ready,SIGBREAK,exit] helperExit=0x00000000 AttachConsole(9676)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_BREAK,0)=True err=0
+shim-c-g0                      agent=[rawmode,ready,SIGINT,exit] helperExit=0x00000000 AttachConsole(16768)=True err=187 ; GenerateConsoleCtrlEvent(CTRL_C,0)=True err=0
+direct-break-g0-nullhandler    agent=[rawmode,ready,SIGBREAK,exit] helperExit=0xC000013A AttachConsole(18856)=True err=187

@@ -1,0 +1,14 @@
+    14.9ms CreatePseudoConsole ok flags=0x7
+    26.7ms CreateProcessW ok pid=2164 suspended=False assignWindowUs=294.7
+    36.2ms read 4 bytes: \e[6n
+    37.4ms wrote auto-reply: \e[1;1R
+    37.6ms read 16 bytes: \e[?9001h\e[?1004h
+    37.6ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    79.8ms read 78 bytes: ARGV ["a&b","a|b","a<b>c","x && echo PWNED","(paren)","semi;colon,comma=eq"]\r\n
+   137.5ms child exited code=0 (0x0)
+   506.0ms job msg NEW_PROCESS:2164
+   506.0ms job msg EXIT_PROCESS:2164
+   506.0ms job msg ACTIVE_PROCESS_ZERO:0
+   507.1ms ClosePseudoConsole returned
+   507.2ms read 16 bytes: \e[?9001l\e[?1004l
+   510.6ms reader EOF

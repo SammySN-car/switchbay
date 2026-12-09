@@ -1,0 +1,17 @@
+     8.1ms CreatePseudoConsole ok flags=0x7
+    31.7ms CreateProcessW ok pid=11792 suspended=False assignWindowUs=255.5
+    41.8ms read 4 bytes: \e[6n
+    43.0ms wrote auto-reply: \e[1;1R
+    43.1ms read 16 bytes: \e[?9001h\e[?1004h
+    43.1ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    59.5ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   106.3ms read 57 bytes: ARGV ["C:\\dir\" a\\\\b \\\\server\\share\"","trail\\"]\r\n
+   178.0ms child exited code=0 (0x0)
+   535.1ms job msg NEW_PROCESS:11792
+   535.1ms job msg NEW_PROCESS:3156
+   535.1ms job msg EXIT_PROCESS:3156
+   535.1ms job msg EXIT_PROCESS:11792
+   535.1ms job msg ACTIVE_PROCESS_ZERO:0
+   536.3ms ClosePseudoConsole returned
+   536.5ms read 16 bytes: \e[?9001l\e[?1004l
+   539.7ms reader EOF

@@ -1,0 +1,17 @@
+     9.8ms CreatePseudoConsole ok flags=0x7
+    27.6ms CreateProcessW ok pid=23456 suspended=False assignWindowUs=247.0
+    38.7ms read 4 bytes: \e[6n
+    40.2ms wrote auto-reply: \e[1;1R
+    40.3ms read 16 bytes: \e[?9001h\e[?1004h
+    40.4ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    54.4ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   103.8ms read 15 bytes: ARGV ["a\tb"]\r\n
+   171.7ms child exited code=0 (0x0)
+   529.8ms job msg NEW_PROCESS:23456
+   529.9ms job msg NEW_PROCESS:13260
+   529.9ms job msg EXIT_PROCESS:13260
+   529.9ms job msg EXIT_PROCESS:23456
+   529.9ms job msg ACTIVE_PROCESS_ZERO:0
+   530.7ms ClosePseudoConsole returned
+   531.0ms read 16 bytes: \e[?9001l\e[?1004l
+   533.7ms reader EOF

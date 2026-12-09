@@ -1,0 +1,1 @@
+"C:\Program Files\nodejs\node.exe" C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\node_modules\fake-agent\bin\fake-agent.js argv C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s02\percent.D.log 100% %PATH% %NOPE_SB% %% %~dp0 "50% off %USERNAME%"

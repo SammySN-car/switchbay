@@ -1,0 +1,10 @@
+{"t":2,"pid":16140,"ev":"rawmode","raw":true,"isTTY":true}
+{"t":3,"pid":16140,"ev":"ready","ppid":3892}
+{"t":400,"pid":16140,"ev":"stdin","hex":"616263"}
+{"t":560,"pid":16140,"ev":"stdin","hex":"1b5b3f36323b323263"}
+{"t":1148,"pid":16140,"ev":"stdin","hex":"1b5b353b3552"}
+{"t":1451,"pid":16140,"ev":"stdin","hex":"2472306d1b5c"}
+{"t":1611,"pid":16140,"ev":"stdin","hex":"1b5b3230307e70617374651b5b3230317e"}
+{"t":1753,"pid":16140,"ev":"stdin","hex":"7879"}
+{"t":1911,"pid":16140,"ev":"stdin","hex":"5a"}
+{"t":4009,"pid":16140,"ev":"exit"}

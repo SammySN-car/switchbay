@@ -1,0 +1,43 @@
+    11.9ms CreatePseudoConsole ok flags=0x7
+    23.4ms CreateProcessW ok pid=26916 suspended=False assignWindowUs=364.7
+    34.5ms read 4 bytes: \e[6n
+    35.8ms wrote auto-reply: \e[1;1R
+    35.9ms read 16 bytes: \e[?9001h\e[?1004h
+    36.0ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    84.1ms read 6 bytes: [T1-0]
+    98.7ms read 26 bytes: \e]7501;state=working;n=0\e\
+   114.1ms read 8 bytes: [T2-0]\r\n
+   214.6ms read 6 bytes: [T1-1]
+   230.4ms read 26 bytes: \e]7501;state=working;n=1\e\
+   249.6ms read 8 bytes: [T2-1]\r\n
+   343.0ms read 6 bytes: [T1-2]
+   347.6ms read 26 bytes: \e]7501;state=working;n=2\e\
+   384.3ms read 8 bytes: [T2-2]\r\n
+   476.4ms read 6 bytes: [T1-3]
+   481.7ms read 26 bytes: \e]7501;state=working;n=3\e\
+   516.0ms read 8 bytes: [T2-3]\r\n
+   602.6ms read 6 bytes: [T1-4]
+   618.1ms read 26 bytes: \e]7501;state=working;n=4\e\
+   646.3ms read 8 bytes: [T2-4]\r\n
+   727.9ms read 6 bytes: [T1-5]
+   743.1ms read 26 bytes: \e]7501;state=working;n=5\e\
+   757.5ms read 8 bytes: [T2-5]\r\n
+   868.8ms read 6 bytes: [T1-6]
+   892.3ms read 26 bytes: \e]7501;state=working;n=6\e\
+   915.6ms read 8 bytes: [T2-6]\r\n
+  1020.4ms read 6 bytes: [T1-7]
+  1050.9ms read 26 bytes: \e]7501;state=working;n=7\e\
+  1085.0ms read 8 bytes: [T2-7]\r\n
+  1192.6ms read 6 bytes: [T1-8]
+  1227.2ms read 26 bytes: \e]7501;state=working;n=8\e\
+  1268.6ms read 8 bytes: [T2-8]\r\n
+  1383.9ms read 6 bytes: [T1-9]
+  1437.1ms read 26 bytes: \e]7501;state=working;n=9\e\
+  1496.2ms read 8 bytes: [T2-9]\r\n
+  2120.8ms child exited code=0 (0x0)
+  2481.4ms job msg NEW_PROCESS:26916
+  2481.5ms job msg EXIT_PROCESS:26916
+  2481.5ms job msg ACTIVE_PROCESS_ZERO:0
+  2482.4ms ClosePseudoConsole returned
+  2482.5ms read 16 bytes: \e[?9001l\e[?1004l
+  2486.4ms reader EOF

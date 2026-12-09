@@ -1,0 +1,20 @@
+
+mode=post flags=7 settleMs=150 delayUs=0 launches=200 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=24.5 max=215.6
+mode=suspended flags=7 settleMs=150 delayUs=0 launches=200 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=22.6 max=226.7
+mode=post flags=0 settleMs=150 delayUs=0 launches=200 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=24.1 max=217.4
+mode=suspended flags=0 settleMs=150 delayUs=0 launches=200 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=22.3 max=205.3
+mode=post flags=7 settleMs=300 delayUs=1000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=1053.5 max=1246.7
+mode=post flags=7 settleMs=300 delayUs=2000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=2058.5 max=2350.0
+mode=post flags=7 settleMs=300 delayUs=5000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=5062.8 max=5241.3
+mode=post flags=7 settleMs=300 delayUs=10000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=10061.3 max=10239.8
+mode=post flags=7 settleMs=300 delayUs=20000 launches=50 escapedGrandchildren=49 launchesWithoutGrandchildSeen=0 assignWindowUs avg=20064.7 max=20309.9
+mode=post flags=7 settleMs=300 delayUs=50000 launches=50 escapedGrandchildren=50 launchesWithoutGrandchildSeen=0 assignWindowUs avg=50074.3 max=50502.4
+mode=post flags=0 settleMs=300 delayUs=1000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=1051.7 max=1238.5
+mode=post flags=0 settleMs=300 delayUs=2000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=2058.8 max=2249.8
+mode=post flags=0 settleMs=300 delayUs=5000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=5059.6 max=5236.0
+mode=post flags=0 settleMs=300 delayUs=10000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=10061.1 max=10287.0
+mode=post flags=0 settleMs=300 delayUs=20000 launches=50 escapedGrandchildren=50 launchesWithoutGrandchildSeen=0 assignWindowUs avg=20064.3 max=20288.1
+mode=post flags=0 settleMs=300 delayUs=50000 launches=50 escapedGrandchildren=50 launchesWithoutGrandchildSeen=0 assignWindowUs avg=50068.0 max=50297.5
+mode=suspended flags=7 settleMs=300 delayUs=50000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=50039.4 max=50264.0
+mode=suspended flags=0 settleMs=300 delayUs=50000 launches=50 escapedGrandchildren=0 launchesWithoutGrandchildSeen=0 assignWindowUs avg=50039.2 max=50251.1
+DONE

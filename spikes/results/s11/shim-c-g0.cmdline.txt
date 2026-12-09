@@ -1,0 +1,1 @@
+C:\Windows\System32\cmd.exe /d /v:off /s /c ""C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "sig" "C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s11\shim-c-g0.agent.log" "cooked" "5""

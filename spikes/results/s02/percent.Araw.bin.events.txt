@@ -1,0 +1,17 @@
+    14.7ms CreatePseudoConsole ok flags=0x7
+    40.6ms CreateProcessW ok pid=2180 suspended=False assignWindowUs=277.6
+    51.5ms read 4 bytes: \e[6n
+    52.8ms wrote auto-reply: \e[1;1R
+    52.9ms read 16 bytes: \e[?9001h\e[?1004h
+    53.0ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    67.2ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   123.2ms read 2050 bytes: ARGV ["100%","C:\\Program Files\\PowerShell\\7;C:\\Program Files\\Common Files\\Oracle\\Java\\javapath;C:\\Python313\\Scripts\\;C:\\Python313\\;C:\\Program Files\\Python312\\Scripts\\;C:\\Program Files\\Python312\\;C:\\windows\\system32;C:\\windows;C:\\windows\\System32\\Wbem;C:\\windows\\System32\\WindowsPowerShell\\v1.0\\;C:\\windows\\System32\\OpenSSH\\;C:\\Program Files (x86)\\NVIDIA Corporatio...(2050B)
+   184.0ms child exited code=0 (0x0)
+   551.8ms job msg NEW_PROCESS:2180
+   551.8ms job msg NEW_PROCESS:29296
+   551.8ms job msg EXIT_PROCESS:29296
+   551.8ms job msg EXIT_PROCESS:2180
+   551.8ms job msg ACTIVE_PROCESS_ZERO:0
+   553.0ms ClosePseudoConsole returned
+   553.1ms read 16 bytes: \e[?9001l\e[?1004l
+   556.2ms reader EOF

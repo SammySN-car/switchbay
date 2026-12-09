@@ -1,0 +1,44 @@
+     9.7ms CreatePseudoConsole ok flags=0xf
+    16.8ms CreateProcessW ok pid=13352 suspended=False assignWindowUs=281.6
+    27.7ms read 4 bytes: \e[6n
+    28.9ms wrote auto-reply: \e[1;1R
+    29.0ms read 16 bytes: \e[?9001h\e[?1004h
+    29.1ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+   375.4ms read 28 bytes: \e]7501;state=working;kind=x\a
+   375.4ms read 37 bytes: <<A-osc7501-bel>><</A-osc7501-bel>>\r\n
+   450.4ms read 56 bytes: \e]7501;state=blocked;kind=permission;msg=Allow%20Bash?\e\
+   450.4ms read 35 bytes: <<B-osc7501-st>><</B-osc7501-st>>\r\n
+   523.9ms read 10 bytes: \e]7501;?\e\
+   523.9ms read 41 bytes: <<C-osc7501-query>><</C-osc7501-query>>\r\n
+   589.0ms read 19 bytes: \e]9;Build finished\a
+   589.0ms read 23 bytes: <<D-osc9>><</D-osc9>>\r\n
+   656.4ms read 20 bytes: \e]9;Needs approval\e\
+   656.5ms read 29 bytes: <<E-osc9-st>><</E-osc9-st>>\r\n
+   732.1ms read 43 bytes: \e]777;notify;Claude Code;Permission needed\a
+   732.2ms read 27 bytes: <<F-osc777>><</F-osc777>>\r\n
+   807.5ms read 38 bytes: <<G-osc0>><</G-osc0>>\r\n\e]0;title-zero\a
+   870.0ms read 37 bytes: <<H-osc2>><</H-osc2>>\r\n\e]0;title-two\a
+   931.9ms read 22 bytes: \e]7;file://host/C:/x\e\
+   932.0ms read 31 bytes: <<I-osc7-cwd>><</I-osc7-cwd>>\r\n
+   994.8ms read 21 bytes: <<J-osc133>>\e]133;A\e\
+   994.8ms read 15 bytes: <</J-osc133>>\r\n
+  1066.9ms read 19 bytes: \e]9;caf\xc3\xa9 \xe2\x9c\x93 \xf0\x9f\x9a\x80\a
+  1067.0ms read 31 bytes: <<K-osc-utf8>><</K-osc-utf8>>\r\n
+  1131.1ms read 21 bytes: <<L-da1>><</L-da1>>\r\n
+  1192.4ms read 21 bytes: <<M-da2>><</M-da2>>\r\n
+  1256.0ms read 23 bytes: <<N-dsr5>><</N-dsr5>>\r\n
+  1321.5ms read 21 bytes: <<O-cpr>><</O-cpr>>\r\n
+  1383.9ms read 27 bytes: <<P-osc10q>><</P-osc10q>>\r\n
+  1450.1ms read 35 bytes: <<Q-osc11q-bel>><</Q-osc11q-bel>>\r\n
+  1519.3ms read 35 bytes: <<R-decrqm2026>><</R-decrqm2026>>\r\n
+  1580.5ms read 4 bytes: \e[>q
+  1580.7ms read 33 bytes: <<S-xtversion>><</S-xtversion>>\r\n
+  1641.7ms read 35 bytes: <<T-c1-osc>>9;c1-osc<</T-c1-osc>>\r\n
+  1715.2ms read 9 bytes: <<END>>\r\n
+  3225.2ms child exited code=0 (0x0)
+  3585.7ms job msg NEW_PROCESS:13352
+  3585.7ms job msg EXIT_PROCESS:13352
+  3585.7ms job msg ACTIVE_PROCESS_ZERO:0
+  3586.6ms ClosePseudoConsole returned
+  3586.7ms read 16 bytes: \e[?9001l\e[?1004l
+  3590.0ms reader EOF

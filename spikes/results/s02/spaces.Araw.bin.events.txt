@@ -1,0 +1,17 @@
+    10.4ms CreatePseudoConsole ok flags=0x7
+    29.3ms CreateProcessW ok pid=17856 suspended=False assignWindowUs=239.3
+    40.2ms read 4 bytes: \e[6n
+    41.4ms wrote auto-reply: \e[1;1R
+    41.6ms read 16 bytes: \e[?9001h\e[?1004h
+    41.6ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    61.2ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   102.5ms read 60 bytes: ARGV ["a b","  lead and trail  ","C:\\Program Files\\x y"]\r\n
+   161.9ms child exited code=0 (0x0)
+   528.2ms job msg NEW_PROCESS:17856
+   528.2ms job msg NEW_PROCESS:10600
+   528.2ms job msg EXIT_PROCESS:10600
+   528.2ms job msg EXIT_PROCESS:17856
+   528.2ms job msg ACTIVE_PROCESS_ZERO:0
+   529.2ms ClosePseudoConsole returned
+   529.3ms read 16 bytes: \e[?9001l\e[?1004l
+   532.0ms reader EOF

@@ -1,0 +1,8 @@
+own console window before: 0
+FreeConsole=True err=6
+AttachConsole(29312)=True err=187
+GetConsoleProcessList=2 [16656 29312 ] consoleWindow=9111304
+SetConsoleCtrlHandler(NULL,TRUE)=True
+SetConsoleCtrlHandler(swallowAll,TRUE)=True
+GenerateConsoleCtrlEvent(CTRL_BREAK,0)=True err=0
+FreeConsole=True

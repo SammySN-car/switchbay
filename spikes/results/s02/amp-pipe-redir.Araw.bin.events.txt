@@ -1,0 +1,17 @@
+     9.9ms CreatePseudoConsole ok flags=0x7
+    32.7ms CreateProcessW ok pid=8612 suspended=False assignWindowUs=249.7
+    43.3ms read 4 bytes: \e[6n
+    44.5ms wrote auto-reply: \e[1;1R
+    44.6ms read 16 bytes: \e[?9001h\e[?1004h
+    44.7ms read 41 bytes: \e[m\e]0;C:\WINDOWS\System32\cmd.exe\a\e[?25h
+    62.7ms read 33 bytes: \e]0;C:\WINDOWS\system32\cmd.exe \a
+   101.6ms read 78 bytes: ARGV ["a&b","a|b","a<b>c","x && echo PWNED","(paren)","semi;colon,comma=eq"]\r\n
+   168.2ms child exited code=0 (0x0)
+   535.4ms job msg NEW_PROCESS:8612
+   535.4ms job msg NEW_PROCESS:21672
+   535.4ms job msg EXIT_PROCESS:21672
+   535.4ms job msg EXIT_PROCESS:8612
+   535.4ms job msg ACTIVE_PROCESS_ZERO:0
+   536.3ms ClosePseudoConsole returned
+   536.3ms read 16 bytes: \e[?9001l\e[?1004l
+   539.2ms reader EOF

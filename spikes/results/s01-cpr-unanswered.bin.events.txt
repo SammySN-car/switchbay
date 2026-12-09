@@ -1,0 +1,8 @@
+     9.4ms CreatePseudoConsole ok flags=0x7
+    37.2ms CreateProcessW ok pid=11972 suspended=False assignWindowUs=268.1
+    46.6ms read 4 bytes: \e[6n
+  4059.5ms TIMEOUT -> TerminateJobObject
+  4061.0ms child exited code=1 (0x1)
+  4425.5ms job msg NEW_PROCESS:11972
+  4425.5ms job msg ACTIVE_PROCESS_ZERO:0
+  4426.5ms ClosePseudoConsole returned

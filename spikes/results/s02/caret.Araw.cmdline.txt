@@ -1,0 +1,1 @@
+"C:\WINDOWS\System32\cmd.exe" /d /v:off /s /c ""C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "argv" "C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s02\caret.Araw.log" "^" "a^b" "^^" "a^&b""

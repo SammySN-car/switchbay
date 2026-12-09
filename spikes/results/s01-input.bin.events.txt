@@ -1,0 +1,32 @@
+    15.5ms CreatePseudoConsole ok flags=0x7
+    21.8ms CreateProcessW ok pid=16140 suspended=False assignWindowUs=208.2
+    36.2ms read 4 bytes: \e[6n
+    37.5ms wrote auto-reply: \e[1;1R
+    37.6ms read 16 bytes: \e[?9001h\e[?1004h
+    37.6ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    78.5ms read 17 bytes: READY pid=16140\r\n
+   474.3ms wrote send-at: abc
+   475.6ms read 17 bytes: GOT DATA 616263\r\n
+   633.8ms wrote send-at: \e[?62;22c
+   634.9ms read 29 bytes: GOT DATA 1b5b3f36323b323263\r\n
+   777.7ms wrote send-at: \e]7501;?:states=idle\e\
+   936.2ms wrote send-at: \e]7501;?:states=idle\a
+  1078.8ms wrote send-at: \e]11;rgb:1111/1111/1111\e\
+  1222.2ms wrote send-at: \e[5;5R
+  1223.0ms read 23 bytes: GOT DATA 1b5b353b3552\r\n
+  1382.2ms wrote send-at: \e[I
+  1525.5ms wrote send-at: $r0m\e\
+  1526.5ms read 23 bytes: GOT DATA 2472306d1b5c\r\n
+  1684.1ms wrote send-at: \e[200~paste\e[201~
+  1686.1ms read 45 bytes: GOT DATA 1b5b3230307e70617374651b5b3230317e\r\n
+  1827.8ms wrote send-at: x\xc2\x9dy
+  1828.7ms read 15 bytes: GOT DATA 7879\r\n
+  1985.4ms wrote send-at: Z
+  1986.3ms read 13 bytes: GOT DATA 5a\r\n
+  4090.6ms child exited code=0 (0x0)
+  4464.0ms job msg NEW_PROCESS:16140
+  4464.0ms job msg EXIT_PROCESS:16140
+  4464.0ms job msg ACTIVE_PROCESS_ZERO:0
+  4464.8ms ClosePseudoConsole returned
+  4464.9ms read 16 bytes: \e[?9001l\e[?1004l
+  4467.9ms reader EOF

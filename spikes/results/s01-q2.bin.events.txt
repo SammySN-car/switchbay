@@ -1,0 +1,53 @@
+     9.0ms CreatePseudoConsole ok flags=0x7
+    19.1ms CreateProcessW ok pid=18184 suspended=False assignWindowUs=293.4
+    31.0ms read 4 bytes: \e[6n
+    32.4ms wrote auto-reply: \e[1;1R
+    32.6ms read 16 bytes: \e[?9001h\e[?1004h
+    32.6ms read 46 bytes: \e[m\e]0;C:\Program Files\nodejs\node.exe\a\e[?25h
+    75.7ms read 8 bytes: <a-osc4>
+   117.9ms read 9 bytes: \e]4;1;?\e\
+   166.4ms read 11 bytes: </a-osc4>\r\n
+   253.9ms read 9 bytes: <b-osc12>
+   342.2ms read 12 bytes: </b-osc12>\r\n
+   426.8ms read 11 bytes: <c-decxcpr>
+   524.4ms read 14 bytes: </c-decxcpr>\r\n
+   616.6ms read 10 bytes: <d-csi14t>
+   656.0ms read 5 bytes: \e[14t
+   705.8ms read 13 bytes: </d-csi14t>\r\n
+   788.0ms read 10 bytes: <e-csi18t>
+   876.9ms read 13 bytes: </e-csi18t>\r\n
+   971.4ms read 9 bytes: <f-kitty>
+  1021.9ms read 4 bytes: \e[?u
+  1077.7ms read 12 bytes: </f-kitty>\r\n
+  1172.8ms read 13 bytes: <g-xtgettcap>
+  1273.8ms read 16 bytes: </g-xtgettcap>\r\n
+  1365.5ms read 7 bytes: <h-da3>
+  1455.7ms read 10 bytes: </h-da3>\r\n
+  1553.4ms read 11 bytes: <i-decrqm1>
+  1639.7ms read 14 bytes: </i-decrqm1>\r\n
+  1724.4ms read 14 bytes: <j-decrqm2004>
+  1817.6ms read 17 bytes: </j-decrqm2004>\r\n
+  1899.2ms read 10 bytes: <k-osc52q>
+  2004.8ms read 13 bytes: </k-osc52q>\r\n
+  2087.7ms read 16 bytes: <l-osc7501q-bel>
+  2140.3ms read 9 bytes: \e]7501;?\a
+  2193.0ms read 19 bytes: </l-osc7501q-bel>\r\n
+  2284.9ms read 11 bytes: <m-osc1337>
+  2337.9ms read 25 bytes: \e]1337;SetUserVar=a=Yg==\a
+  2379.9ms read 14 bytes: </m-osc1337>\r\n
+  2472.4ms read 8 bytes: <n-osc8>
+  2517.6ms read 35 bytes: \e]8;id=15136-1;https://x.test\e\link
+  2559.2ms read 18 bytes: \e]8;;\e\</n-osc8>\r\n
+  2639.7ms read 7 bytes: <o-bel>
+  2687.5ms read 1 bytes: \a
+  2734.6ms read 10 bytes: </o-bel>\r\n
+  2818.1ms read 10 bytes: <p-osc9-4>
+  2859.9ms read 11 bytes: \e]9;4;1;50\a
+  2906.5ms read 13 bytes: </p-osc9-4>\r\n
+  4206.5ms child exited code=0 (0x0)
+  4563.8ms job msg NEW_PROCESS:18184
+  4563.9ms job msg EXIT_PROCESS:18184
+  4563.9ms job msg ACTIVE_PROCESS_ZERO:0
+  4564.6ms ClosePseudoConsole returned
+  4564.7ms read 16 bytes: \e[?9001l\e[?1004l
+  4567.8ms reader EOF
