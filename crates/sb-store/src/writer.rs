@@ -115,6 +115,16 @@ impl StoreWriter {
         Self { tx }
     }
 
+    /// Enqueues a write operation without awaiting (`try_send`).
+    ///
+    /// # Errors
+    /// Returns [`StoreError::ChannelClosed`] if the writer channel is full or closed.
+    pub fn try_send(&self, op: WriteOp) -> Result<(), StoreError> {
+        self.tx
+            .try_send(WriterCommand::Op(Box::new(op)))
+            .map_err(|_| StoreError::ChannelClosed)
+    }
+
     /// Enqueues a write operation for batched persistence.
     ///
     /// # Errors
