@@ -1,0 +1,4238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProtocolSchemaBundle",
+  "description": "Root bundle containing every Switchbay IPC type for JSON Schema and TypeScript generation.",
+  "type": "object",
+  "properties": {
+    "agentId": {
+      "$ref": "#/$defs/AgentId"
+    },
+    "agentInfo": {
+      "$ref": "#/$defs/AgentInfo"
+    },
+    "agentsListResult": {
+      "$ref": "#/$defs/AgentsListResult"
+    },
+    "agentsUpdated": {
+      "$ref": "#/$defs/AgentsUpdatedNotification"
+    },
+    "approval": {
+      "$ref": "#/$defs/Approval"
+    },
+    "approvalEvent": {
+      "$ref": "#/$defs/ApprovalEventNotification"
+    },
+    "approvalHistoryParams": {
+      "$ref": "#/$defs/ApprovalHistoryParams"
+    },
+    "approvalListParams": {
+      "$ref": "#/$defs/ApprovalListParams"
+    },
+    "approvalListResult": {
+      "$ref": "#/$defs/ApprovalListResult"
+    },
+    "approvalRespondParams": {
+      "$ref": "#/$defs/ApprovalRespondParams"
+    },
+    "approvalRespondResult": {
+      "$ref": "#/$defs/ApprovalRespondResult"
+    },
+    "configResult": {
+      "$ref": "#/$defs/ConfigResult"
+    },
+    "configSetParams": {
+      "$ref": "#/$defs/ConfigSetParams"
+    },
+    "daemonHelloParams": {
+      "$ref": "#/$defs/DaemonHelloParams"
+    },
+    "daemonHelloResult": {
+      "$ref": "#/$defs/DaemonHelloResult"
+    },
+    "daemonInfoResult": {
+      "$ref": "#/$defs/DaemonInfoResult"
+    },
+    "daemonNotice": {
+      "$ref": "#/$defs/DaemonNoticeNotification"
+    },
+    "daemonShutdownParams": {
+      "$ref": "#/$defs/DaemonShutdownParams"
+    },
+    "daemonShutdownResult": {
+      "$ref": "#/$defs/DaemonShutdownResult"
+    },
+    "daemonSubscribeParams": {
+      "$ref": "#/$defs/DaemonSubscribeParams"
+    },
+    "daemonSubscribeResult": {
+      "$ref": "#/$defs/DaemonSubscribeResult"
+    },
+    "daemonSynced": {
+      "$ref": "#/$defs/DaemonSyncedNotification"
+    },
+    "diagCollectParams": {
+      "$ref": "#/$defs/DiagCollectParams"
+    },
+    "diagCollectResult": {
+      "$ref": "#/$defs/DiagCollectResult"
+    },
+    "emptyParams": {
+      "$ref": "#/$defs/EmptyParams"
+    },
+    "emptyResult": {
+      "$ref": "#/$defs/EmptyResult"
+    },
+    "errorKind": {
+      "$ref": "#/$defs/ErrorKind"
+    },
+    "footprintBaselineParams": {
+      "$ref": "#/$defs/FootprintBaselineParams"
+    },
+    "footprintCheckParams": {
+      "$ref": "#/$defs/FootprintCheckParams"
+    },
+    "footprintCompleted": {
+      "$ref": "#/$defs/FootprintCompletedNotification"
+    },
+    "footprintListParams": {
+      "$ref": "#/$defs/FootprintListParams"
+    },
+    "footprintListResult": {
+      "$ref": "#/$defs/FootprintListResult"
+    },
+    "footprintResult": {
+      "$ref": "#/$defs/FootprintResult"
+    },
+    "handoff": {
+      "$ref": "#/$defs/Handoff"
+    },
+    "handoffChainParams": {
+      "$ref": "#/$defs/HandoffChainParams"
+    },
+    "handoffChainResult": {
+      "$ref": "#/$defs/HandoffChainResult"
+    },
+    "handoffGetResult": {
+      "$ref": "#/$defs/HandoffGetResult"
+    },
+    "handoffIdParams": {
+      "$ref": "#/$defs/HandoffIdParams"
+    },
+    "handoffLaunchParams": {
+      "$ref": "#/$defs/HandoffLaunchParams"
+    },
+    "handoffLaunchResult": {
+      "$ref": "#/$defs/HandoffLaunchResult"
+    },
+    "handoffListParams": {
+      "$ref": "#/$defs/HandoffListParams"
+    },
+    "handoffListResult": {
+      "$ref": "#/$defs/HandoffListResult"
+    },
+    "handoffPrepareParams": {
+      "$ref": "#/$defs/HandoffPrepareParams"
+    },
+    "handoffPreviewResult": {
+      "$ref": "#/$defs/HandoffPreviewResult"
+    },
+    "handoffRequestSummaryParams": {
+      "$ref": "#/$defs/HandoffRequestSummaryParams"
+    },
+    "handoffResult": {
+      "$ref": "#/$defs/HandoffResult"
+    },
+    "handoffResumeSourceParams": {
+      "$ref": "#/$defs/HandoffResumeSourceParams"
+    },
+    "handoffResumeSourceResult": {
+      "$ref": "#/$defs/HandoffResumeSourceResult"
+    },
+    "handoffUpdateParams": {
+      "$ref": "#/$defs/HandoffUpdateParams"
+    },
+    "handoffUpdated": {
+      "$ref": "#/$defs/HandoffUpdatedNotification"
+    },
+    "inventoryGetParams": {
+      "$ref": "#/$defs/InventoryGetParams"
+    },
+    "inventoryGetResult": {
+      "$ref": "#/$defs/InventoryGetResult"
+    },
+    "inventoryScanParams": {
+      "$ref": "#/$defs/InventoryScanParams"
+    },
+    "inventorySnapshot": {
+      "$ref": "#/$defs/InventorySnapshot"
+    },
+    "inventoryUpdated": {
+      "$ref": "#/$defs/InventoryUpdatedNotification"
+    },
+    "jsonRpcError": {
+      "$ref": "#/$defs/JsonRpcError"
+    },
+    "jsonRpcNotification": {
+      "$ref": "#/$defs/JsonRpcNotification"
+    },
+    "jsonRpcRequest": {
+      "$ref": "#/$defs/JsonRpcRequest"
+    },
+    "jsonRpcResponse": {
+      "$ref": "#/$defs/JsonRpcResponse"
+    },
+    "needsYouKind": {
+      "$ref": "#/$defs/NeedsYouKind"
+    },
+    "operationResult": {
+      "$ref": "#/$defs/OperationResult"
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "profileCreateParams": {
+      "$ref": "#/$defs/ProfileCreateParams"
+    },
+    "profileDeleteParams": {
+      "$ref": "#/$defs/ProfileDeleteParams"
+    },
+    "profileListResult": {
+      "$ref": "#/$defs/ProfileListResult"
+    },
+    "profileResult": {
+      "$ref": "#/$defs/ProfileResult"
+    },
+    "profileUpdateParams": {
+      "$ref": "#/$defs/ProfileUpdateParams"
+    },
+    "quotaEntry": {
+      "$ref": "#/$defs/QuotaEntry"
+    },
+    "quotaGetResult": {
+      "$ref": "#/$defs/QuotaGetResult"
+    },
+    "quotaUpdated": {
+      "$ref": "#/$defs/QuotaUpdatedNotification"
+    },
+    "rpcErrorKind": {
+      "$ref": "#/$defs/RpcErrorKind"
+    },
+    "sessionCapabilities": {
+      "$ref": "#/$defs/SessionCapabilities"
+    },
+    "sessionEvent": {
+      "$ref": "#/$defs/SessionEventNotification"
+    },
+    "sessionExitInfo": {
+      "$ref": "#/$defs/SessionExitInfo"
+    },
+    "sessionExited": {
+      "$ref": "#/$defs/SessionExitedNotification"
+    },
+    "sessionGetParams": {
+      "$ref": "#/$defs/SessionGetParams"
+    },
+    "sessionGetResult": {
+      "$ref": "#/$defs/SessionGetResult"
+    },
+    "sessionInterruptParams": {
+      "$ref": "#/$defs/SessionInterruptParams"
+    },
+    "sessionKillParams": {
+      "$ref": "#/$defs/SessionKillParams"
+    },
+    "sessionLaunchParams": {
+      "$ref": "#/$defs/SessionLaunchParams"
+    },
+    "sessionLaunchResult": {
+      "$ref": "#/$defs/SessionLaunchResult"
+    },
+    "sessionListParams": {
+      "$ref": "#/$defs/SessionListParams"
+    },
+    "sessionListResult": {
+      "$ref": "#/$defs/SessionListResult"
+    },
+    "sessionMarkSeenParams": {
+      "$ref": "#/$defs/SessionMarkSeenParams"
+    },
+    "sessionMarkSeenResult": {
+      "$ref": "#/$defs/SessionMarkSeenResult"
+    },
+    "sessionRemoveParams": {
+      "$ref": "#/$defs/SessionRemoveParams"
+    },
+    "sessionRemoved": {
+      "$ref": "#/$defs/SessionRemovedNotification"
+    },
+    "sessionRenameParams": {
+      "$ref": "#/$defs/SessionRenameParams"
+    },
+    "sessionResumeParams": {
+      "$ref": "#/$defs/SessionResumeParams"
+    },
+    "sessionSendTextParams": {
+      "$ref": "#/$defs/SessionSendTextParams"
+    },
+    "sessionSendTextResult": {
+      "$ref": "#/$defs/SessionSendTextResult"
+    },
+    "sessionStateChanged": {
+      "$ref": "#/$defs/SessionStateChangedNotification"
+    },
+    "sessionStopParams": {
+      "$ref": "#/$defs/SessionStopParams"
+    },
+    "sessionStopResult": {
+      "$ref": "#/$defs/SessionStopResult"
+    },
+    "sessionSummary": {
+      "$ref": "#/$defs/SessionSummary"
+    },
+    "sessionTimelineParams": {
+      "$ref": "#/$defs/SessionTimelineParams"
+    },
+    "sessionTimelineResult": {
+      "$ref": "#/$defs/SessionTimelineResult"
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "stateClaimRecord": {
+      "$ref": "#/$defs/StateClaimRecord"
+    },
+    "stateInfo": {
+      "$ref": "#/$defs/StateInfo"
+    },
+    "stateName": {
+      "$ref": "#/$defs/StateName"
+    },
+    "termAttachParams": {
+      "$ref": "#/$defs/TermAttachParams"
+    },
+    "termAttachResult": {
+      "$ref": "#/$defs/TermAttachResult"
+    },
+    "termClosed": {
+      "$ref": "#/$defs/TermClosedNotification"
+    },
+    "termDetachParams": {
+      "$ref": "#/$defs/TermDetachParams"
+    },
+    "termResizeParams": {
+      "$ref": "#/$defs/TermResizeParams"
+    },
+    "termSnapshotDone": {
+      "$ref": "#/$defs/TermSnapshotDoneNotification"
+    },
+    "termSnapshotTextParams": {
+      "$ref": "#/$defs/TermSnapshotTextParams"
+    },
+    "termSnapshotTextResult": {
+      "$ref": "#/$defs/TermSnapshotTextResult"
+    },
+    "termTitleChanged": {
+      "$ref": "#/$defs/TermTitleChangedNotification"
+    },
+    "timelineAppended": {
+      "$ref": "#/$defs/TimelineAppendedNotification"
+    },
+    "timelineEvent": {
+      "$ref": "#/$defs/TimelineEvent"
+    },
+    "uiFocusParams": {
+      "$ref": "#/$defs/UiFocusParams"
+    },
+    "uiStateGetParams": {
+      "$ref": "#/$defs/UiStateGetParams"
+    },
+    "uiStateGetResult": {
+      "$ref": "#/$defs/UiStateGetResult"
+    },
+    "uiStateSetParams": {
+      "$ref": "#/$defs/UiStateSetParams"
+    },
+    "worktreeInfo": {
+      "$ref": "#/$defs/WorktreeInfo"
+    },
+    "worktreeListParams": {
+      "$ref": "#/$defs/WorktreeListParams"
+    },
+    "worktreeListResult": {
+      "$ref": "#/$defs/WorktreeListResult"
+    }
+  },
+  "required": [
+    "emptyParams",
+    "emptyResult",
+    "rpcErrorKind",
+    "jsonRpcError",
+    "jsonRpcRequest",
+    "jsonRpcResponse",
+    "jsonRpcNotification",
+    "agentId",
+    "source",
+    "stateName",
+    "needsYouKind",
+    "errorKind",
+    "stateInfo",
+    "stateClaimRecord",
+    "sessionCapabilities",
+    "worktreeInfo",
+    "sessionExitInfo",
+    "sessionSummary",
+    "timelineEvent",
+    "approval",
+    "quotaEntry",
+    "handoff",
+    "profile",
+    "agentInfo",
+    "inventorySnapshot",
+    "footprintResult",
+    "daemonHelloParams",
+    "daemonHelloResult",
+    "daemonInfoResult",
+    "daemonSubscribeParams",
+    "daemonSubscribeResult",
+    "daemonShutdownParams",
+    "daemonShutdownResult",
+    "agentsListResult",
+    "sessionLaunchParams",
+    "sessionLaunchResult",
+    "sessionResumeParams",
+    "sessionListParams",
+    "sessionListResult",
+    "sessionGetParams",
+    "sessionGetResult",
+    "sessionInterruptParams",
+    "sessionStopParams",
+    "sessionStopResult",
+    "sessionKillParams",
+    "sessionRenameParams",
+    "sessionRemoveParams",
+    "sessionMarkSeenParams",
+    "sessionMarkSeenResult",
+    "sessionSendTextParams",
+    "sessionSendTextResult",
+    "sessionTimelineParams",
+    "sessionTimelineResult",
+    "termAttachParams",
+    "termAttachResult",
+    "termDetachParams",
+    "termResizeParams",
+    "termSnapshotTextParams",
+    "termSnapshotTextResult",
+    "approvalListParams",
+    "approvalHistoryParams",
+    "approvalListResult",
+    "approvalRespondParams",
+    "approvalRespondResult",
+    "quotaGetResult",
+    "handoffPrepareParams",
+    "handoffPreviewResult",
+    "handoffRequestSummaryParams",
+    "handoffResult",
+    "handoffUpdateParams",
+    "handoffLaunchParams",
+    "handoffLaunchResult",
+    "handoffIdParams",
+    "handoffListParams",
+    "handoffListResult",
+    "handoffGetResult",
+    "handoffChainParams",
+    "handoffChainResult",
+    "handoffResumeSourceParams",
+    "handoffResumeSourceResult",
+    "inventoryScanParams",
+    "inventoryGetParams",
+    "inventoryGetResult",
+    "profileListResult",
+    "profileCreateParams",
+    "profileUpdateParams",
+    "profileResult",
+    "profileDeleteParams",
+    "worktreeListParams",
+    "worktreeListResult",
+    "footprintBaselineParams",
+    "footprintCheckParams",
+    "footprintListParams",
+    "footprintListResult",
+    "operationResult",
+    "configResult",
+    "configSetParams",
+    "uiFocusParams",
+    "uiStateGetParams",
+    "uiStateGetResult",
+    "uiStateSetParams",
+    "diagCollectParams",
+    "diagCollectResult",
+    "daemonSynced",
+    "daemonNotice",
+    "agentsUpdated",
+    "sessionEvent",
+    "sessionStateChanged",
+    "sessionExited",
+    "sessionRemoved",
+    "timelineAppended",
+    "approvalEvent",
+    "quotaUpdated",
+    "handoffUpdated",
+    "inventoryUpdated",
+    "footprintCompleted",
+    "termSnapshotDone",
+    "termClosed",
+    "termTitleChanged"
+  ],
+  "$defs": {
+    "AgentId": {
+      "description": "Stable agent identifiers ([`03 §5`](../../../docs/03-ipc-protocol.md#5-shared-types-normative-typescript-notation)).",
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex",
+        "gemini",
+        "agy",
+        "generic"
+      ]
+    },
+    "AgentInfo": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CapabilityStatus"
+          }
+        },
+        "capabilityText": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minVersion": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supported": {
+          "$ref": "#/$defs/AgentSupport"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "displayName",
+        "minVersion",
+        "supported",
+        "capabilities",
+        "capabilityText"
+      ]
+    },
+    "AgentKind": {
+      "type": "string",
+      "enum": [
+        "exe",
+        "cmd_shim",
+        "bat_shim"
+      ]
+    },
+    "AgentSupport": {
+      "type": "string",
+      "enum": [
+        "yes",
+        "degraded",
+        "no",
+        "not_installed"
+      ]
+    },
+    "AgentsListResult": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          }
+        }
+      },
+      "required": [
+        "agents"
+      ]
+    },
+    "AgentsUpdatedNotification": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          }
+        }
+      },
+      "required": [
+        "agents"
+      ]
+    },
+    "Approval": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "approvalId": {
+          "type": "string"
+        },
+        "channel": {
+          "$ref": "#/$defs/ApprovalChannel"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "input": true,
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApprovalOption"
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolvedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "resolvedBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalResolvedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ApprovalStatus"
+        },
+        "suggestions": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "toolName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "sessionId",
+        "agent",
+        "channel",
+        "kind",
+        "options",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ApprovalCapability": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "alert",
+        "none"
+      ]
+    },
+    "ApprovalChannel": {
+      "type": "string",
+      "enum": [
+        "claude_hook",
+        "codex_app_server",
+        "alert_only"
+      ]
+    },
+    "ApprovalEventNotification": {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        }
+      },
+      "required": [
+        "approval"
+      ]
+    },
+    "ApprovalHistoryParams": {
+      "type": "object",
+      "properties": {
+        "beforeCreatedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ApprovalKind": {
+      "type": "string",
+      "enum": [
+        "command",
+        "file_change",
+        "permissions",
+        "mcp_tool",
+        "tool",
+        "question",
+        "auth"
+      ]
+    },
+    "ApprovalListParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ApprovalListResult": {
+      "type": "object",
+      "properties": {
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Approval"
+          }
+        }
+      },
+      "required": [
+        "approvals"
+      ]
+    },
+    "ApprovalOption": {
+      "type": "string",
+      "enum": [
+        "allow_once",
+        "allow_session",
+        "deny",
+        "deny_with_message",
+        "cancel_turn",
+        "answer_in_pane"
+      ]
+    },
+    "ApprovalResolvedBy": {
+      "type": "string",
+      "enum": [
+        "inbox",
+        "pane",
+        "timeout",
+        "agent",
+        "daemon"
+      ]
+    },
+    "ApprovalRespondParams": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "gestureAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "option": {
+          "$ref": "#/$defs/ApprovalOption"
+        },
+        "suggestionIndex": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "approvalId",
+        "option",
+        "gestureAt"
+      ]
+    },
+    "ApprovalRespondResult": {
+      "type": "object",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        }
+      },
+      "required": [
+        "approval"
+      ]
+    },
+    "ApprovalStatus": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "allowed",
+        "allowed_session",
+        "denied",
+        "cancelled_turn",
+        "timeout_native",
+        "answered_in_pane",
+        "expired",
+        "withdrawn"
+      ]
+    },
+    "CapabilityStatus": {
+      "type": "string",
+      "enum": [
+        "yes",
+        "no",
+        "degraded",
+        "pending_check"
+      ]
+    },
+    "ClientKind": {
+      "type": "string",
+      "enum": [
+        "ui",
+        "cli",
+        "test"
+      ]
+    },
+    "CodexMode": {
+      "type": "string",
+      "enum": [
+        "app_server",
+        "tui"
+      ]
+    },
+    "CodexTransport": {
+      "type": "string",
+      "enum": [
+        "unix",
+        "ws",
+        "none"
+      ]
+    },
+    "ConfigResult": {
+      "type": "object",
+      "properties": {
+        "config": true,
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "config"
+      ]
+    },
+    "ConfigSetParams": {
+      "type": "object",
+      "properties": {
+        "patch": true
+      },
+      "required": [
+        "patch"
+      ]
+    },
+    "ConptyHostKind": {
+      "type": "string",
+      "enum": [
+        "openconsole",
+        "inbox"
+      ]
+    },
+    "DaemonHelloParams": {
+      "type": "object",
+      "properties": {
+        "clientKind": {
+          "$ref": "#/$defs/ClientKind"
+        },
+        "clientName": {
+          "type": "string"
+        },
+        "clientVersion": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "protocolVersion": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "clientName",
+        "clientVersion",
+        "clientKind",
+        "token",
+        "pid"
+      ]
+    },
+    "DaemonHelloResult": {
+      "type": "object",
+      "properties": {
+        "daemonPid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "daemonVersion": {
+          "type": "string"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "protocolVersion": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "daemonVersion",
+        "daemonPid",
+        "startedAt",
+        "features"
+      ]
+    },
+    "DaemonInfoResult": {
+      "type": "object",
+      "properties": {
+        "clients": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "daemonVersion": {
+          "type": "string"
+        },
+        "dataDir": {
+          "type": "string"
+        },
+        "dbPath": {
+          "type": "string"
+        },
+        "liveSessions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "logDir": {
+          "type": "string"
+        },
+        "pendingUpgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "protocolVersion": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "daemonVersion",
+        "protocolVersion",
+        "pid",
+        "startedAt",
+        "dataDir",
+        "logDir",
+        "dbPath",
+        "liveSessions",
+        "clients"
+      ]
+    },
+    "DaemonNoticeNotification": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/NoticeLevel"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "level",
+        "code",
+        "message"
+      ]
+    },
+    "DaemonShutdownParams": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/ShutdownReason"
+        }
+      },
+      "required": [
+        "force",
+        "reason"
+      ]
+    },
+    "DaemonShutdownResult": {
+      "type": "object",
+      "properties": {
+        "stoppedSessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "stoppedSessions"
+      ]
+    },
+    "DaemonSubscribeParams": {
+      "type": "object",
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "topics"
+      ]
+    },
+    "DaemonSubscribeResult": {
+      "type": "object",
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "topics"
+      ]
+    },
+    "DaemonSyncedNotification": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic"
+      ]
+    },
+    "DiagCollectParams": {
+      "type": "object",
+      "properties": {
+        "includeConfig": {
+          "type": "boolean"
+        },
+        "includeLogs": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "includeLogs",
+        "includeConfig"
+      ]
+    },
+    "DiagCollectResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "EmptyParams": {
+      "type": "object"
+    },
+    "EmptyResult": {
+      "type": "object"
+    },
+    "ErrorKind": {
+      "description": "Error classification when `state == StateName::Error`.",
+      "type": "string",
+      "enum": [
+        "rate_limit",
+        "auth",
+        "billing",
+        "api",
+        "max_output_tokens",
+        "agent_crash",
+        "pty",
+        "internal",
+        "unknown"
+      ]
+    },
+    "FootprintAttribution": {
+      "type": "string",
+      "enum": [
+        "switchbay",
+        "agent_or_user",
+        "excluded"
+      ]
+    },
+    "FootprintBaselineParams": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "FootprintChange": {
+      "type": "object",
+      "properties": {
+        "attribution": {
+          "$ref": "#/$defs/FootprintAttribution"
+        },
+        "change": {
+          "$ref": "#/$defs/FootprintChangeKind"
+        },
+        "fingerprints": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FootprintFingerprint"
+          }
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "change",
+        "attribution"
+      ]
+    },
+    "FootprintChangeKind": {
+      "type": "string",
+      "enum": [
+        "added",
+        "modified",
+        "removed"
+      ]
+    },
+    "FootprintCheckParams": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "FootprintCompletedNotification": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FootprintKind"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FootprintResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "kind"
+      ]
+    },
+    "FootprintFingerprint": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "text"
+      ]
+    },
+    "FootprintKind": {
+      "type": "string",
+      "enum": [
+        "baseline",
+        "check"
+      ]
+    },
+    "FootprintListParams": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    },
+    "FootprintListResult": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FootprintResult"
+          }
+        }
+      },
+      "required": [
+        "results"
+      ]
+    },
+    "FootprintResult": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "baselineAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FootprintChange"
+          }
+        },
+        "checkId": {
+          "type": "string"
+        },
+        "filesChecked": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/FootprintVerdict"
+        }
+      },
+      "required": [
+        "checkId",
+        "profileId",
+        "at",
+        "baselineAt",
+        "verdict",
+        "filesChecked",
+        "changes"
+      ]
+    },
+    "FootprintVerdict": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "no_baseline"
+      ]
+    },
+    "Handoff": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "dirtyCount": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handoffId": {
+          "type": "string"
+        },
+        "headCommit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "launchPrompt": {
+          "type": "string"
+        },
+        "launchedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "packageDir": {
+          "type": "string"
+        },
+        "parentHandoffId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/HandoffReason"
+        },
+        "sourceAgent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "sourceAgentSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HandoffStatus"
+        },
+        "summaryCaptured": {
+          "type": "boolean"
+        },
+        "summaryRequested": {
+          "type": "boolean"
+        },
+        "targetAgent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "targetPresetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetProfileId": {
+          "type": "string"
+        },
+        "targetSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoffId",
+        "sourceSessionId",
+        "sourceAgent",
+        "targetAgent",
+        "targetProfileId",
+        "reason",
+        "status",
+        "worktreePath",
+        "dirtyCount",
+        "packageDir",
+        "launchPrompt",
+        "summaryRequested",
+        "summaryCaptured",
+        "createdAt"
+      ]
+    },
+    "HandoffChainEdge": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "from": {
+          "type": "string"
+        },
+        "handoffId": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/HandoffReason"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoffId",
+        "from",
+        "to",
+        "reason",
+        "at"
+      ]
+    },
+    "HandoffChainNode": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/StateInfo"
+        }
+      },
+      "required": [
+        "sessionId",
+        "agent",
+        "profileId",
+        "name",
+        "state"
+      ]
+    },
+    "HandoffChainParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "HandoffChainResult": {
+      "type": "object",
+      "properties": {
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HandoffChainEdge"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HandoffChainNode"
+          }
+        }
+      },
+      "required": [
+        "nodes",
+        "edges"
+      ]
+    },
+    "HandoffGetResult": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/Handoff"
+        },
+        "packageMarkdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "handoff"
+      ]
+    },
+    "HandoffIdParams": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoffId"
+      ]
+    },
+    "HandoffLastMessageSource": {
+      "type": "string",
+      "enum": [
+        "stop_hook",
+        "app_server",
+        "after_agent_hook",
+        "none"
+      ]
+    },
+    "HandoffLaunchParams": {
+      "type": "object",
+      "properties": {
+        "confirmDirty": {
+          "type": "boolean"
+        },
+        "handoffId": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/TermSize"
+        }
+      },
+      "required": [
+        "handoffId",
+        "confirmDirty",
+        "size"
+      ]
+    },
+    "HandoffLaunchResult": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/Handoff"
+        },
+        "targetSession": {
+          "$ref": "#/$defs/SessionSummary"
+        }
+      },
+      "required": [
+        "handoff",
+        "targetSession"
+      ]
+    },
+    "HandoffListParams": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "status": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/HandoffStatus"
+          }
+        }
+      }
+    },
+    "HandoffListResult": {
+      "type": "object",
+      "properties": {
+        "handoffs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Handoff"
+          }
+        }
+      },
+      "required": [
+        "handoffs"
+      ]
+    },
+    "HandoffPrepareParams": {
+      "type": "object",
+      "properties": {
+        "parentHandoffId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/HandoffReason"
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "targetAgent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "targetPresetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetProfileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sourceSessionId",
+        "targetAgent",
+        "reason"
+      ]
+    },
+    "HandoffPreviewResult": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/Handoff"
+        },
+        "preview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoff",
+        "preview"
+      ]
+    },
+    "HandoffReason": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "limit_hit",
+        "task_done",
+        "resume_back"
+      ]
+    },
+    "HandoffRequestSummaryParams": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string"
+        },
+        "promptText": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoffId",
+        "promptText"
+      ]
+    },
+    "HandoffResult": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/Handoff"
+        }
+      },
+      "required": [
+        "handoff"
+      ]
+    },
+    "HandoffResumeSourceParams": {
+      "type": "object",
+      "properties": {
+        "createReturnPackage": {
+          "type": "boolean"
+        },
+        "handoffId": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/TermSize"
+        }
+      },
+      "required": [
+        "handoffId",
+        "createReturnPackage",
+        "size"
+      ]
+    },
+    "HandoffResumeSourceResult": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handoff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/SessionSummary"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "HandoffStatus": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "awaiting_summary",
+        "ready",
+        "launching",
+        "launched",
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "HandoffUpdateParams": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string"
+        },
+        "includeSummary": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "launchPrompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetProfileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "handoffId"
+      ]
+    },
+    "HandoffUpdatedNotification": {
+      "type": "object",
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/Handoff"
+        }
+      },
+      "required": [
+        "handoff"
+      ]
+    },
+    "HooksCapability": {
+      "type": "string",
+      "enum": [
+        "active",
+        "pending",
+        "degraded",
+        "blocked",
+        "disabled",
+        "n/a"
+      ]
+    },
+    "InterruptKind": {
+      "type": "string",
+      "enum": [
+        "ctrl_c",
+        "ctrl_break"
+      ]
+    },
+    "InventoryError": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "message"
+      ]
+    },
+    "InventoryGetParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repoPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "InventoryGetResult": {
+      "type": "object",
+      "properties": {
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InventorySnapshot"
+          }
+        }
+      },
+      "required": [
+        "snapshots"
+      ]
+    },
+    "InventoryItem": {
+      "type": "object",
+      "properties": {
+        "details": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/InventoryItemKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/InventoryScope"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "scope",
+        "origin"
+      ]
+    },
+    "InventoryItemKind": {
+      "type": "string",
+      "enum": [
+        "plugin",
+        "extension",
+        "mcp_server",
+        "skill",
+        "hook",
+        "instruction_file",
+        "subagent",
+        "command"
+      ]
+    },
+    "InventoryScanParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "includeHealthChecks": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repoPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "InventoryScope": {
+      "type": "string",
+      "enum": [
+        "user",
+        "project",
+        "local",
+        "plugin",
+        "managed",
+        "system",
+        "extension"
+      ]
+    },
+    "InventorySnapshot": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InventoryError"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InventoryItem"
+          }
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "repoPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "takenAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "agent",
+        "profileId",
+        "takenAt",
+        "items",
+        "errors"
+      ]
+    },
+    "InventoryUpdatedNotification": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/InventorySnapshot"
+        }
+      },
+      "required": [
+        "operationId",
+        "snapshot"
+      ]
+    },
+    "JsonRpcError": {
+      "description": "JSON-RPC 2.0 error object.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "data": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "JsonRpcNotification": {
+      "description": "JSON-RPC 2.0 notification envelope (no `id`).",
+      "type": "object",
+      "properties": {
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ]
+    },
+    "JsonRpcRequest": {
+      "description": "JSON-RPC 2.0 request envelope.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "default": null
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method"
+      ]
+    },
+    "JsonRpcResponse": {
+      "description": "JSON-RPC 2.0 response envelope.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonRpcError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "result": true
+      },
+      "required": [
+        "jsonrpc",
+        "id"
+      ]
+    },
+    "LaunchMode": {
+      "type": "string",
+      "enum": [
+        "direct",
+        "node_direct",
+        "cmd"
+      ]
+    },
+    "NeedsYouKind": {
+      "description": "Kind of user attention needed when `state == StateName::NeedsYou`.",
+      "type": "string",
+      "enum": [
+        "permission",
+        "question",
+        "auth"
+      ]
+    },
+    "NoticeLevel": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warn",
+        "error"
+      ]
+    },
+    "OperationResult": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ]
+    },
+    "Osc7501Capability": {
+      "type": "string",
+      "enum": [
+        "active",
+        "query_seen",
+        "not_seen"
+      ]
+    },
+    "PendingUpgrade": {
+      "type": "object",
+      "properties": {
+        "installedVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "installedVersion"
+      ]
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "claudeConfigDir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "geminiCliHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profileId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profileId",
+        "name",
+        "color",
+        "isDefault",
+        "createdAt"
+      ]
+    },
+    "ProfileCreateParams": {
+      "type": "object",
+      "properties": {
+        "claudeConfigDir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createDirs": {
+          "type": "boolean"
+        },
+        "geminiCliHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keepEnv": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "createDirs"
+      ]
+    },
+    "ProfileDeleteParams": {
+      "type": "object",
+      "properties": {
+        "confirmPaths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "deleteDirs": {
+          "type": "boolean"
+        },
+        "profileId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profileId",
+        "deleteDirs"
+      ]
+    },
+    "ProfileListResult": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Profile"
+          }
+        }
+      },
+      "required": [
+        "profiles"
+      ]
+    },
+    "ProfileResult": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "required": [
+        "profile"
+      ]
+    },
+    "ProfileUpdateParams": {
+      "type": "object",
+      "properties": {
+        "claudeConfigDir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codexHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geminiCliHome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keepEnv": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profileId"
+      ]
+    },
+    "QuotaCapability": {
+      "type": "string",
+      "enum": [
+        "vendor",
+        "none"
+      ]
+    },
+    "QuotaEntry": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "observedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "planType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "sessionCostUsd": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SessionCostUsd"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/QuotaSource"
+        },
+        "status": {
+          "$ref": "#/$defs/QuotaStatus"
+        },
+        "tokens": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SessionTokens"
+          }
+        },
+        "unknownReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuotaWindow"
+          }
+        }
+      },
+      "required": [
+        "agent",
+        "profileId",
+        "status",
+        "windows",
+        "source"
+      ]
+    },
+    "QuotaGetResult": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuotaEntry"
+          }
+        }
+      },
+      "required": [
+        "entries"
+      ]
+    },
+    "QuotaSource": {
+      "type": "string",
+      "enum": [
+        "claude_statusline",
+        "codex_app_server",
+        "agy_title",
+        "agy_usage",
+        "none"
+      ]
+    },
+    "QuotaStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "warn",
+        "limit",
+        "unknown"
+      ]
+    },
+    "QuotaUpdatedNotification": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/QuotaEntry"
+        }
+      },
+      "required": [
+        "entry"
+      ]
+    },
+    "QuotaWindow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "limitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "resetsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "usedPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "usedUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "windowMinutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "usedPercent"
+      ]
+    },
+    "RpcErrorKind": {
+      "description": "Normative JSON-RPC error codes ([`03 §4.1`](../../../docs/03-ipc-protocol.md#41-error-codes-normative)).",
+      "type": "string",
+      "enum": [
+        "ParseError",
+        "InvalidRequest",
+        "MethodNotFound",
+        "InvalidParams",
+        "InternalError",
+        "Unauthorized",
+        "VersionMismatch",
+        "NotSubscribed",
+        "SessionNotFound",
+        "SessionNotRunning",
+        "AgentNotFound",
+        "LaunchFailed",
+        "InvalidCwd",
+        "SessionsLive",
+        "ForbiddenArgument",
+        "UnsafeArgumentForShim",
+        "NotResumable",
+        "ApprovalNotFound",
+        "ApprovalAlreadyResolved",
+        "ApprovalOptionUnsupported",
+        "ApprovalChannelClosed",
+        "HandoffNotFound",
+        "HandoffInvalidState",
+        "DirtyTreeNotConfirmed",
+        "TargetAgentUnavailable",
+        "WorktreeMissing",
+        "ProfileNotFound",
+        "ProfileInUse",
+        "ProfilePathInvalid",
+        "OperationBusy",
+        "ConfigInvalid",
+        "StreamNotFound",
+        "AttachLimit",
+        "Timeout",
+        "Unavailable"
+      ]
+    },
+    "SelfCheckStatus": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fallback",
+        "pending_check"
+      ]
+    },
+    "SendTextVia": {
+      "type": "string",
+      "enum": [
+        "pty",
+        "app_server"
+      ]
+    },
+    "SessionCapabilities": {
+      "description": "Runtime capabilities of a live or historical session.",
+      "type": "object",
+      "properties": {
+        "approvals": {
+          "$ref": "#/$defs/ApprovalCapability"
+        },
+        "codexMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodexMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "codexTransport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodexTransport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conptyHost": {
+          "$ref": "#/$defs/ConptyHostKind"
+        },
+        "handoffLastMessage": {
+          "$ref": "#/$defs/HandoffLastMessageSource"
+        },
+        "hooks": {
+          "$ref": "#/$defs/HooksCapability"
+        },
+        "launchMode": {
+          "$ref": "#/$defs/LaunchMode"
+        },
+        "osc7501": {
+          "$ref": "#/$defs/Osc7501Capability"
+        },
+        "quota": {
+          "$ref": "#/$defs/QuotaCapability"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "selfChecks": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SelfCheckStatus"
+          }
+        },
+        "statusCmd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatusCmdCapability"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "statusSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Source"
+          }
+        },
+        "titleSignal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TitleSignalCapability"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "statusSources",
+        "approvals",
+        "quota",
+        "resume",
+        "handoffLastMessage",
+        "hooks",
+        "osc7501",
+        "conptyHost",
+        "launchMode",
+        "selfChecks"
+      ]
+    },
+    "SessionCostUsd": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "usd": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "sessionId",
+        "usd"
+      ]
+    },
+    "SessionEventNotification": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionSummary"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionExitInfo": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/SessionExitReason"
+        }
+      },
+      "required": [
+        "reason",
+        "at"
+      ]
+    },
+    "SessionExitReason": {
+      "type": "string",
+      "enum": [
+        "exited",
+        "killed",
+        "daemon_lost",
+        "os_shutdown",
+        "launch_failed"
+      ]
+    },
+    "SessionExitedNotification": {
+      "type": "object",
+      "properties": {
+        "exit": {
+          "$ref": "#/$defs/SessionExitInfo"
+        },
+        "resumable": {
+          "type": "boolean"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "runId",
+        "exit",
+        "resumable"
+      ]
+    },
+    "SessionGetParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionGetResult": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionSummary"
+        },
+        "stateHistory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StateClaimRecord"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "stateHistory"
+      ]
+    },
+    "SessionInterruptParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/InterruptKind"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "kind"
+      ]
+    },
+    "SessionKillParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionLaunchParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "codexConfigProfile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "extraArgs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "initialPrompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "$ref": "#/$defs/TermSize"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "cwd",
+        "size"
+      ]
+    },
+    "SessionLaunchResult": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionSummary"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionListFilter": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "live": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumableAfterLoss": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "SessionListParams": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionListFilter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SessionListResult": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionSummary"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "SessionMarkSeenParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionMarkSeenResult": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/StateInfo"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "SessionRemoveParams": {
+      "type": "object",
+      "properties": {
+        "killIfLive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "purge": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionRemovedNotification": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionRenameParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "name"
+      ]
+    },
+    "SessionResumeParams": {
+      "type": "object",
+      "properties": {
+        "initialPrompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/TermSize"
+        }
+      },
+      "required": [
+        "sessionId",
+        "size"
+      ]
+    },
+    "SessionSendTextParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "submit": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SendTextVia"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "text",
+        "submit"
+      ]
+    },
+    "SessionSendTextResult": {
+      "type": "object",
+      "properties": {
+        "via": {
+          "$ref": "#/$defs/SendTextVia"
+        }
+      },
+      "required": [
+        "via"
+      ]
+    },
+    "SessionStateChangedNotification": {
+      "type": "object",
+      "properties": {
+        "claim": {
+          "$ref": "#/$defs/StateClaimRecord"
+        },
+        "previous": {
+          "$ref": "#/$defs/StateInfo"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/StateInfo"
+        }
+      },
+      "required": [
+        "sessionId",
+        "state",
+        "previous",
+        "claim"
+      ]
+    },
+    "SessionStopParams": {
+      "type": "object",
+      "properties": {
+        "graceMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionStopResult": {
+      "type": "object",
+      "properties": {
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "killed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "killed"
+      ]
+    },
+    "SessionSummary": {
+      "description": "Summary representation of a Switchbay session.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "agentSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agentVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capabilities": {
+          "$ref": "#/$defs/SessionCapabilities"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "currentRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "dirtyCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionExitInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headCommit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastActivityAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pendingApprovals": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profileId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumable": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/StateInfo"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "name",
+        "agent",
+        "profileId",
+        "cwd",
+        "state",
+        "createdAt",
+        "lastActivityAt",
+        "resumable",
+        "live",
+        "capabilities",
+        "pendingApprovals"
+      ]
+    },
+    "SessionTimelineParams": {
+      "type": "object",
+      "properties": {
+        "beforeEventId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "kinds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SessionTimelineResult": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimelineEvent"
+          }
+        },
+        "hasMore": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "hasMore"
+      ]
+    },
+    "SessionTokens": {
+      "type": "object",
+      "properties": {
+        "cached": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "input": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "input",
+        "output",
+        "cached"
+      ]
+    },
+    "ShutdownReason": {
+      "type": "string",
+      "enum": [
+        "user",
+        "upgrade",
+        "test"
+      ]
+    },
+    "Source": {
+      "description": "Signal source / provenance for state claims and timeline events.",
+      "type": "string",
+      "enum": [
+        "hook",
+        "app_server",
+        "status_cmd",
+        "agents_json",
+        "title",
+        "osc7501",
+        "osc9",
+        "osc777",
+        "bell",
+        "heuristic",
+        "process",
+        "user",
+        "daemon"
+      ]
+    },
+    "StateClaimRecord": {
+      "description": "Historical state claim record for provenance tooltips.",
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needsYouKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsYouKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "state": {
+          "$ref": "#/$defs/StateName"
+        }
+      },
+      "required": [
+        "state",
+        "source",
+        "at",
+        "accepted"
+      ]
+    },
+    "StateInfo": {
+      "description": "Effective state of a session.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errorKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "needsYouKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsYouKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seen": {
+          "type": "boolean"
+        },
+        "since": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "stale": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/StateName"
+        }
+      },
+      "required": [
+        "state",
+        "source",
+        "since",
+        "seen"
+      ]
+    },
+    "StateName": {
+      "description": "Session state machine states.",
+      "type": "string",
+      "enum": [
+        "starting",
+        "working",
+        "needsYou",
+        "idle",
+        "done",
+        "error",
+        "unknown",
+        "exited"
+      ]
+    },
+    "StatusCmdCapability": {
+      "type": "string",
+      "enum": [
+        "active",
+        "inactive",
+        "pending"
+      ]
+    },
+    "TermAttachMode": {
+      "type": "string",
+      "enum": [
+        "live",
+        "thumbnail"
+      ]
+    },
+    "TermAttachParams": {
+      "type": "object",
+      "properties": {
+        "fromSeq": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TermAttachMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resize": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TermSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "TermAttachResult": {
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "outputSeq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "snapshotSeq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "streamId",
+        "snapshotSeq",
+        "outputSeq",
+        "cols",
+        "rows"
+      ]
+    },
+    "TermClosedNotification": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/TermClosedReason"
+        },
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "streamId",
+        "reason"
+      ]
+    },
+    "TermClosedReason": {
+      "type": "string",
+      "enum": [
+        "exited",
+        "removed",
+        "detached"
+      ]
+    },
+    "TermCursor": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "row",
+        "col"
+      ]
+    },
+    "TermDetachParams": {
+      "type": "object",
+      "properties": {
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "streamId"
+      ]
+    },
+    "TermResizeParams": {
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "streamId",
+        "cols",
+        "rows"
+      ]
+    },
+    "TermSize": {
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ]
+    },
+    "TermSnapshotDoneNotification": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "streamId",
+        "seq"
+      ]
+    },
+    "TermSnapshotTextParams": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "TermSnapshotTextResult": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/TermCursor"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "cursor"
+      ]
+    },
+    "TermTitleChangedNotification": {
+      "type": "object",
+      "properties": {
+        "streamId": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "streamId",
+        "title"
+      ]
+    },
+    "TimelineAppendedNotification": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimelineEvent"
+          }
+        }
+      },
+      "required": [
+        "events"
+      ]
+    },
+    "TimelineEvent": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "eventId": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/TimelineEventKind"
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "at",
+        "kind",
+        "source",
+        "summary"
+      ]
+    },
+    "TimelineEventKind": {
+      "type": "string",
+      "enum": [
+        "session_start",
+        "session_end",
+        "prompt",
+        "tool_request",
+        "tool_done",
+        "tool_failed",
+        "approval_requested",
+        "approval_resolved",
+        "stop",
+        "stop_failure",
+        "notification",
+        "state",
+        "quota",
+        "handoff",
+        "osc",
+        "process",
+        "note"
+      ]
+    },
+    "TitleSignalCapability": {
+      "type": "string",
+      "enum": [
+        "active",
+        "unavailable",
+        "pending"
+      ]
+    },
+    "UiFocusParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "windowForeground": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "windowForeground"
+      ]
+    },
+    "UiStateGetParams": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "UiStateGetResult": {
+      "type": "object",
+      "properties": {
+        "value": true
+      }
+    },
+    "UiStateSetParams": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "key",
+        "value"
+      ]
+    },
+    "WorktreeCreatedBy": {
+      "type": "string",
+      "enum": [
+        "agent_flag",
+        "existing",
+        "none"
+      ]
+    },
+    "WorktreeEntry": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirtyCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "head": {
+          "type": "string"
+        },
+        "isMain": {
+          "type": "boolean"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prunable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "head",
+        "isMain",
+        "locked",
+        "prunable"
+      ]
+    },
+    "WorktreeInfo": {
+      "type": "object",
+      "properties": {
+        "createdBy": {
+          "$ref": "#/$defs/WorktreeCreatedBy"
+        },
+        "isMain": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "createdBy",
+        "isMain"
+      ]
+    },
+    "WorktreeListParams": {
+      "type": "object",
+      "properties": {
+        "repoPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repoPath"
+      ]
+    },
+    "WorktreeListResult": {
+      "type": "object",
+      "properties": {
+        "worktrees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorktreeEntry"
+          }
+        }
+      },
+      "required": [
+        "worktrees"
+      ]
+    },
+    "WorktreeSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "new"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "existing"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "path"
+          ]
+        }
+      ]
+    }
+  }
+}
