@@ -31,11 +31,8 @@ pedantic = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "fs"] }
-tokio-util = "0.7.20"
 bytes = "1.12.2"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
-vt100 = "0.18.1"
-vte = "0.15.0"
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_System_JobObjects",
@@ -54,8 +51,6 @@ windows = { version = "0.101.0", features = [
   "Win32_Networking_WinSock",
 ] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-hyper = "1.13.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -66,17 +61,11 @@ ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 tracing-appender = "0.2.5"
-uuid = { version = "1.29.3", features = ["v4"] }
-ulid = "3.0.0"
 thiserror = "2.0.21"
 anyhow = "1.0.105"
 directories = "6.0.0"
 base64 = "0.23.1"
 regex = "1.13.2"
-semver = "1.0.28"
-clap = { version = "4.6.10", features = ["derive"] }
-similar = "3.2.1"
-async-trait = "0.1"
 # UI shell
 tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-build = "2.8.0"
@@ -87,9 +76,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-window-state = "2.5.1"
-tauri-plugin-shell = "2.6.0"
 # dev
-insta = { version = "1.49.0", features = ["yaml"] }
 proptest = "1.12.0"
 
 [profile.release]

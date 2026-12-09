@@ -11,6 +11,3 @@ workspace = true
 [[bin]]
 name = "switchbay-ctrl"
 path = "src/main.rs"
-
-[dependencies]
-windows = { workspace = true }

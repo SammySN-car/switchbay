@@ -7,20 +7,3 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
-
-[dependencies]
-sb-protocol = { path = "../sb-protocol" }
-sb-codex-proto = { path = "../sb-codex-proto" }
-sb-state = { path = "../sb-state" }
-sb-pty = { path = "../sb-pty" }
-sb-vt = { path = "../sb-vt" }
-async-trait = { workspace = true }
-tokio = { workspace = true }
-tokio-tungstenite = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-semver = { workspace = true }
-regex = { workspace = true }
-thiserror = { workspace = true }
-tracing = { workspace = true }
-uuid = { workspace = true }
