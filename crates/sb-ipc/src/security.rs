@@ -11,8 +11,8 @@ use thiserror::Error;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SetNamedSecurityInfoW,
 };
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Security::{
@@ -20,7 +20,11 @@ use windows::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 #[derive(Debug, Error)]
@@ -101,10 +105,153 @@ pub fn user_dir_sddl(sid: &str) -> String {
     format!("D:P(A;OICI;FA;;;{sid})")
 }
 
-/// Builds the file / pipe SDDL string `D:P(A;;FA;;;<sid>)` (or `GA`).
+/// Builds the file SDDL string `D:P(A;;FA;;;<sid>)`.
 #[must_use]
 pub fn user_file_sddl(sid: &str) -> String {
     format!("D:P(A;;FA;;;{sid})")
+}
+
+/// Builds the named-pipe SDDL string `D:P(A;;GA;;;<sid>)` (`03 §1`).
+#[must_use]
+pub fn user_pipe_sddl(sid: &str) -> String {
+    format!("D:P(A;;GA;;;{sid})")
+}
+
+/// Compares two byte slices in constant time.
+#[must_use]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Queries the DACL SDDL string of a live kernel handle (such as a Windows named pipe).
+///
+/// # Errors
+/// Returns [`SecurityError`] if `GetSecurityInfo` or SDDL conversion fails.
+pub fn inspect_handle_dacl_sddl(handle: HANDLE) -> Result<String, SecurityError> {
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `handle` is a valid kernel handle; `sd` is allocated by `GetSecurityInfo` and freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            Some(&raw mut sd),
+        )
+    };
+    if err.0 != 0 {
+        return Err(SecurityError::Win32Code(err.0, "GetSecurityInfo"));
+    }
+    let _sd_guard = LocalAllocGuard(sd.0);
+
+    let mut sddl_pwstr = PWSTR::null();
+    // SAFETY: `sd` is valid for `_sd_guard`; `sddl_pwstr` is freed via `LocalAllocGuard`.
+    unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &raw mut sddl_pwstr,
+            None,
+        )
+    }?;
+    let _sddl_guard = LocalAllocGuard(sddl_pwstr.0.cast());
+    // SAFETY: Guaranteed valid NUL-terminated UTF-16 string on success.
+    let s = unsafe { sddl_pwstr.to_string() }.map_err(|_| SecurityError::Win32Code(87, "utf16"))?;
+    Ok(s)
+}
+
+/// Queries a process token's user SID by handle.
+fn process_user_sid(proc_handle: HANDLE) -> Result<String, SecurityError> {
+    let mut token = HANDLE::default();
+    // SAFETY: `proc_handle` is valid for `OpenProcessToken`.
+    unsafe { OpenProcessToken(proc_handle, TOKEN_QUERY, &raw mut token) }?;
+    let token = OwnedHandle(token);
+
+    let mut needed = 0_u32;
+    // SAFETY: Length query with `None` buffer.
+    let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &raw mut needed) };
+    let byte_len = usize::try_from(needed).unwrap_or(128);
+    let words = byte_len.div_ceil(size_of::<TOKEN_USER>()).max(1);
+    let mut buf = vec![TOKEN_USER::default(); words];
+    let buf_bytes = u32::try_from(words * size_of::<TOKEN_USER>()).unwrap_or(needed);
+    // SAFETY: `buf` is aligned and sized for `TOKEN_USER`.
+    unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            buf_bytes,
+            &raw mut needed,
+        )
+    }?;
+    let user_sid: PSID = buf[0].User.Sid;
+    let mut sid_pwstr = PWSTR::null();
+    // SAFETY: `user_sid` points inside `buf`.
+    unsafe { ConvertSidToStringSidW(user_sid, &raw mut sid_pwstr) }?;
+    let _guard = LocalAllocGuard(sid_pwstr.0.cast());
+    // SAFETY: Guaranteed valid NUL-terminated UTF-16 string.
+    let s = unsafe { sid_pwstr.to_string() }.map_err(|_| SecurityError::Win32Code(87, "utf16"))?;
+    Ok(s)
+}
+
+/// Anti-squatting identity check on a connected client pipe handle (`03 §1`, `IPC-05`).
+///
+/// Verifies (a) server image path starts with `expected_bin_dir` (when provided) and
+/// (b) server token user SID matches `expected_sid`.
+///
+/// # Errors
+/// Returns [`SecurityError`] if identity lookup or validation fails.
+pub fn verify_pipe_server_identity(
+    pipe_handle: HANDLE,
+    expected_bin_dir: Option<&Path>,
+    expected_sid: &str,
+) -> Result<u32, SecurityError> {
+    let mut server_pid = 0_u32;
+    // SAFETY: `pipe_handle` is a connected Win32 named pipe client handle.
+    unsafe { GetNamedPipeServerProcessId(pipe_handle, &raw mut server_pid) }?;
+
+    // SAFETY: Opening server PID with query-limited permission only.
+    let proc_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, server_pid) }?;
+    let proc_guard = OwnedHandle(proc_handle);
+
+    let owner_sid = process_user_sid(proc_guard.0)?;
+    if !owner_sid.eq_ignore_ascii_case(expected_sid) {
+        return Err(SecurityError::Win32Code(5, "server_sid_mismatch"));
+    }
+
+    if let Some(bin_dir) = expected_bin_dir {
+        let mut path_buf = vec![0_u16; 4096];
+        let mut path_len = u32::try_from(path_buf.len()).unwrap_or(4096);
+        // SAFETY: `path_buf` has `path_len` u16 elements.
+        unsafe {
+            QueryFullProcessImageNameW(
+                proc_guard.0,
+                PROCESS_NAME_FORMAT(0),
+                PWSTR(path_buf.as_mut_ptr()),
+                &raw mut path_len,
+            )
+        }?;
+        let n = usize::try_from(path_len).unwrap_or(0);
+        let exe_path = std::path::PathBuf::from(String::from_utf16_lossy(&path_buf[..n]));
+        let canon_exe = std::fs::canonicalize(&exe_path)?;
+        let canon_bin = std::fs::canonicalize(bin_dir)?;
+        if !canon_exe.starts_with(&canon_bin) {
+            return Err(SecurityError::Win32Code(5, "squatter_outside_bin_dir"));
+        }
+    }
+
+    Ok(server_pid)
 }
 
 /// Creates `path` (and missing parents) and applies protected user-only DACL `D:P(A;OICI;FA;;;<sid>)`.
