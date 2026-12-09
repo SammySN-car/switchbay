@@ -183,6 +183,12 @@ impl NamedPipeServerListener {
         &self.sddl
     }
 
+    /// Returns a shared atomic counter tracking active connected clients (`C-02` idle exit).
+    #[must_use]
+    pub fn active_clients_counter(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.active_clients)
+    }
+
     /// Runs the accept loop until `shutdown_rx` signals, serving each client concurrently.
     ///
     /// # Errors

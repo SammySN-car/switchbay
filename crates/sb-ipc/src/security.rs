@@ -8,7 +8,10 @@ use std::path::Path;
 use std::ptr;
 
 use thiserror::Error;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, HLOCAL,
+    LocalFree,
+};
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, GetSecurityInfo,
@@ -18,11 +21,19 @@ use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BC
 use windows::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegGetValueW,
+    RegOpenKeyExW, RegSetValueExW,
+};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_FORMAT,
+    CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
@@ -37,6 +48,8 @@ pub enum SecurityError {
     Win32Code(u32, &'static str),
     #[error("CSPRNG failed with NTSTATUS {0:#x}")]
     Rng(i32),
+    #[error("daemon single-instance mutex already held")]
+    AlreadyRunning,
 }
 
 struct OwnedHandle(HANDLE);
@@ -439,6 +452,265 @@ impl Drop for OwnedSecurityAttributes {
 
 fn to_wide_null(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Guard owning a Win32 named mutex handle (`Local\Switchbay.Daemon.<SID>`).
+pub struct DaemonMutex(HANDLE);
+
+impl Drop for DaemonMutex {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: `self.0` was created by `CreateMutexW`.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+/// Acquires the single-instance named mutex `name`, returning [`SecurityError::AlreadyRunning`] if held.
+///
+/// # Errors
+/// Returns [`SecurityError::AlreadyRunning`] when `ERROR_ALREADY_EXISTS` is set, or [`SecurityError::Win32`].
+pub fn acquire_daemon_mutex(name: &str) -> Result<DaemonMutex, SecurityError> {
+    let wide = to_wide_null(OsStr::new(name));
+    // SAFETY: `wide` is NUL-terminated; `CreateMutexW` returns a valid handle on success.
+    let handle = unsafe { CreateMutexW(None, false, PCWSTR(wide.as_ptr())) }?;
+    // SAFETY: Reading last-error immediately after `CreateMutexW` on this thread.
+    let last_err = unsafe { GetLastError() };
+    if last_err == ERROR_ALREADY_EXISTS {
+        drop(DaemonMutex(handle));
+        return Err(SecurityError::AlreadyRunning);
+    }
+    Ok(DaemonMutex(handle))
+}
+
+/// Returns `true` if the current process runs with an elevated UAC token (`02 §5`, exit code 4).
+///
+/// # Errors
+/// Returns [`SecurityError`] if querying `TokenElevation` fails.
+pub fn is_current_process_elevated() -> Result<bool, SecurityError> {
+    let mut token = HANDLE::default();
+    // SAFETY: `GetCurrentProcess()` pseudo-handle is valid.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }?;
+    let token = OwnedHandle(token);
+
+    let mut elev = TOKEN_ELEVATION::default();
+    let mut needed = 0_u32;
+    let size = u32::try_from(size_of::<TOKEN_ELEVATION>()).unwrap_or(4);
+    // SAFETY: `elev` is properly aligned and `size` matches `TOKEN_ELEVATION`.
+    unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevation,
+            Some((&raw mut elev).cast()),
+            size,
+            &raw mut needed,
+        )
+    }?;
+    Ok(elev.TokenIsElevated != 0)
+}
+
+struct RegKeyGuard(HKEY);
+
+impl Drop for RegKeyGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: `self.0` was opened by `RegCreateKeyExW`/`RegOpenKeyExW`.
+            let _ = unsafe { RegCloseKey(self.0) };
+        }
+    }
+}
+
+/// Sets or removes a `REG_SZ` value under `HKEY_CURRENT_USER\<subkey>` (`02 §5.1`).
+///
+/// # Errors
+/// Returns [`SecurityError::Win32Code`] if registry operations fail unexpectedly.
+pub fn sync_hkcu_run_value(
+    subkey: &str,
+    value_name: &str,
+    command: Option<&str>,
+) -> Result<(), SecurityError> {
+    let subkey_w = to_wide_null(OsStr::new(subkey));
+    let val_w = to_wide_null(OsStr::new(value_name));
+
+    if let Some(cmd) = command {
+        let mut hkey = HKEY::default();
+        // SAFETY: Output `hkey` receives the opened/created key under `HKEY_CURRENT_USER`.
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey_w.as_ptr()),
+                Some(0),
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &raw mut hkey,
+                None,
+            )
+        };
+        if status.is_err() {
+            return Err(SecurityError::Win32Code(status.0, "RegCreateKeyExW"));
+        }
+        let key_guard = RegKeyGuard(hkey);
+        let cmd_w = to_wide_null(OsStr::new(cmd));
+        // SAFETY: `cmd_w` is valid UTF-16 with NUL terminator; converting slice to bytes is aligned-safe for `u8`.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(cmd_w.as_ptr().cast::<u8>(), cmd_w.len() * size_of::<u16>())
+        };
+        // SAFETY: `key_guard.0` is opened with `KEY_WRITE`.
+        let set_status = unsafe {
+            RegSetValueExW(
+                key_guard.0,
+                PCWSTR(val_w.as_ptr()),
+                Some(0),
+                REG_SZ,
+                Some(bytes),
+            )
+        };
+        if set_status.is_err() {
+            return Err(SecurityError::Win32Code(set_status.0, "RegSetValueExW"));
+        }
+        return Ok(());
+    }
+
+    let mut hkey = HKEY::default();
+    // SAFETY: Opening key under `HKEY_CURRENT_USER` to remove `value_name`.
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            Some(0),
+            KEY_SET_VALUE,
+            &raw mut hkey,
+        )
+    };
+    if open_status == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    if open_status.is_err() {
+        return Err(SecurityError::Win32Code(open_status.0, "RegOpenKeyExW"));
+    }
+    let key_guard = RegKeyGuard(hkey);
+    // SAFETY: `key_guard.0` has `KEY_SET_VALUE`.
+    let del_status = unsafe { RegDeleteValueW(key_guard.0, PCWSTR(val_w.as_ptr())) };
+    if del_status.is_err() && del_status != ERROR_FILE_NOT_FOUND {
+        return Err(SecurityError::Win32Code(del_status.0, "RegDeleteValueW"));
+    }
+    Ok(())
+}
+
+/// Reads a `REG_SZ` string from `HKEY_CURRENT_USER\<subkey>\<value_name>`, or `None` if absent.
+///
+/// # Errors
+/// Returns [`SecurityError::Win32Code`] if reading fails with an error other than not-found.
+pub fn read_hkcu_run_value(
+    subkey: &str,
+    value_name: &str,
+) -> Result<Option<String>, SecurityError> {
+    let subkey_w = to_wide_null(OsStr::new(subkey));
+    let val_w = to_wide_null(OsStr::new(value_name));
+    let mut bytes_len = 0_u32;
+    // SAFETY: First query gets required byte size for `REG_SZ` data.
+    let probe = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            PCWSTR(val_w.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&raw mut bytes_len),
+        )
+    };
+    if probe == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if probe.is_err() {
+        return Err(SecurityError::Win32Code(probe.0, "RegGetValueW(probe)"));
+    }
+    let words = usize::try_from(bytes_len).unwrap_or(0).div_ceil(2).max(1);
+    let mut buf = vec![0_u16; words];
+    // SAFETY: `buf` holds at least `bytes_len` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            PCWSTR(val_w.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&raw mut bytes_len),
+        )
+    };
+    if status.is_err() {
+        return Err(SecurityError::Win32Code(status.0, "RegGetValueW"));
+    }
+    let str_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Ok(Some(String::from_utf16_lossy(&buf[..str_len])))
+}
+
+/// Deletes an empty registry subkey under `HKEY_CURRENT_USER` (intended for test cleanup).
+///
+/// # Errors
+/// Returns [`SecurityError::Win32Code`] on unexpected registry failure.
+pub fn delete_hkcu_subkey(subkey: &str) -> Result<(), SecurityError> {
+    let subkey_w = to_wide_null(OsStr::new(subkey));
+    // SAFETY: `subkey_w` is NUL-terminated.
+    let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(subkey_w.as_ptr())) };
+    if status.is_err() && status != ERROR_FILE_NOT_FOUND {
+        return Err(SecurityError::Win32Code(status.0, "RegDeleteKeyW"));
+    }
+    Ok(())
+}
+
+/// Enumerates `(pid, executable_path)` for active Windows processes (`02 §6`).
+///
+/// # Errors
+/// Returns [`SecurityError`] if `CreateToolhelp32Snapshot` fails.
+pub fn running_process_images() -> Result<Vec<(u32, std::path::PathBuf)>, SecurityError> {
+    // SAFETY: Process snapshot requires no special privilege and is closed via `OwnedHandle`.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
+    let snap_guard = OwnedHandle(snap);
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(568),
+        ..PROCESSENTRY32W::default()
+    };
+    let mut out = Vec::new();
+    // SAFETY: `entry.dwSize` initialized; iterating snapshot safely.
+    if unsafe { Process32FirstW(snap_guard.0, &raw mut entry) }.is_ok() {
+        loop {
+            let pid = entry.th32ProcessID;
+            // SAFETY: Query-limited open ignores system/protected processes gracefully on failure.
+            if let Ok(proc_h) =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            {
+                let proc_guard = OwnedHandle(proc_h);
+                let mut buf = vec![0_u16; 4096];
+                let mut len = u32::try_from(buf.len()).unwrap_or(4096);
+                // SAFETY: `buf` holds `len` UTF-16 units.
+                if unsafe {
+                    QueryFullProcessImageNameW(
+                        proc_guard.0,
+                        PROCESS_NAME_FORMAT(0),
+                        PWSTR(buf.as_mut_ptr()),
+                        &raw mut len,
+                    )
+                }
+                .is_ok()
+                {
+                    let n = usize::try_from(len).unwrap_or(0);
+                    let path = String::from_utf16_lossy(&buf[..n]);
+                    out.push((pid, std::path::PathBuf::from(path)));
+                }
+            }
+            // SAFETY: Advances iterator until `ERROR_NO_MORE_FILES`.
+            if unsafe { Process32NextW(snap_guard.0, &raw mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Computes lowercase hex SHA-256 of `data` (FIPS 180-4).

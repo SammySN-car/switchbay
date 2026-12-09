@@ -14,8 +14,12 @@ name = "switchbayd"
 path = "src/main.rs"
 
 [dependencies]
+sb-config = { path = "../sb-config" }
 sb-ipc = { path = "../sb-ipc" }
+sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
+sb-store = { path = "../sb-store" }
+tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

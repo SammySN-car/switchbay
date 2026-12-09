@@ -30,7 +30,7 @@ unwrap_used = "deny"
 pedantic = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "fs"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "fs", "signal"] }
 bytes = "1.12.2"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 windows = { version = "0.101.0", features = [
@@ -48,6 +48,7 @@ windows = { version = "0.101.0", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
   "Win32_Networking_WinSock",
 ] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
