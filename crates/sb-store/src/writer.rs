@@ -1,0 +1,466 @@
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, params};
+use sb_config::RetentionConfig;
+use sb_protocol::TimelineEventKind;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::StoreError;
+use crate::redact::Redactor;
+use crate::retention::{clear_history, run_retention};
+
+const MAX_BATCH_ROWS: usize = 200;
+const MAX_BATCH_DELAY: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Clone)]
+pub enum WriteOp {
+    UpsertSession {
+        session_id: String,
+        name: String,
+        agent: String,
+        preset_id: Option<String>,
+        profile_id: String,
+        cwd: String,
+        repo_root: Option<String>,
+        worktree_path: Option<String>,
+        worktree_name: Option<String>,
+        worktree_created_by_agent: bool,
+        agent_session_id: Option<String>,
+        launch_options_json: String,
+        state: String,
+        state_json: String,
+        live: bool,
+        created_at: i64,
+        updated_at: i64,
+        last_activity_at: Option<i64>,
+    },
+    AppendTimeline {
+        session_id: String,
+        run_id: Option<String>,
+        at: i64,
+        kind: TimelineEventKind,
+        source: String,
+        summary: String,
+        data_json: Option<String>,
+    },
+    InsertStateClaim {
+        session_id: String,
+        run_id: String,
+        at: i64,
+        source: String,
+        state: String,
+        kind: Option<String>,
+        detail: Option<String>,
+        lock_id: Option<String>,
+        expires_at: Option<i64>,
+        accepted: bool,
+    },
+    InsertQuotaSample {
+        agent: String,
+        profile_id: String,
+        session_id: Option<String>,
+        at: i64,
+        source: String,
+        window_id: String,
+        used_percent: Option<f64>,
+        resets_at: Option<i64>,
+        window_minutes: Option<u32>,
+        cost_usd: Option<f64>,
+        tokens_json: Option<String>,
+    },
+    SetUiState {
+        key: String,
+        value_json: String,
+        updated_at: i64,
+    },
+    MarkLiveSessionsExited {
+        at: i64,
+        state_json: String,
+    },
+}
+
+enum WriterCommand {
+    Op(Box<WriteOp>),
+    Flush(oneshot::Sender<Result<(), StoreError>>),
+    Retention {
+        now_ms: i64,
+        cfg: RetentionConfig,
+        reply: oneshot::Sender<Result<usize, StoreError>>,
+    },
+    ClearHistory(oneshot::Sender<Result<(), StoreError>>),
+    Shutdown(oneshot::Sender<Result<(), StoreError>>),
+}
+
+/// Async handle to the single SQLite writer thread (`200` rows or `50 ms` batching).
+#[derive(Clone)]
+pub struct StoreWriter {
+    tx: mpsc::Sender<WriterCommand>,
+}
+
+impl StoreWriter {
+    pub(crate) fn spawn(mut conn: Connection, redactor: Redactor) -> Self {
+        let (tx, mut rx) = mpsc::channel::<WriterCommand>(4096);
+        std::thread::Builder::new()
+            .name("sb-store-writer".to_string())
+            .spawn(move || {
+                let mut batch: Vec<WriteOp> = Vec::with_capacity(MAX_BATCH_ROWS);
+                let mut batch_start: Option<Instant> = None;
+
+                while let Some(cmd) = recv_next(&mut rx, batch_start) {
+                    match cmd {
+                        Some(WriterCommand::Op(op)) => {
+                            if batch.is_empty() {
+                                batch_start = Some(Instant::now());
+                            }
+                            batch.push(*op);
+                            if batch.len() >= MAX_BATCH_ROWS {
+                                let _ = flush_batch(&mut conn, &redactor, &mut batch);
+                                batch_start = None;
+                            }
+                        }
+                        Some(WriterCommand::Flush(reply)) => {
+                            let res = flush_batch(&mut conn, &redactor, &mut batch);
+                            batch_start = None;
+                            let _ = reply.send(res);
+                        }
+                        Some(WriterCommand::Retention { now_ms, cfg, reply }) => {
+                            let res = flush_batch(&mut conn, &redactor, &mut batch)
+                                .and_then(|()| run_retention(&mut conn, now_ms, &cfg));
+                            batch_start = None;
+                            let _ = reply.send(res);
+                        }
+                        Some(WriterCommand::ClearHistory(reply)) => {
+                            let res = flush_batch(&mut conn, &redactor, &mut batch)
+                                .and_then(|()| clear_history(&mut conn));
+                            batch_start = None;
+                            let _ = reply.send(res);
+                        }
+                        Some(WriterCommand::Shutdown(reply)) => {
+                            let res = flush_batch(&mut conn, &redactor, &mut batch);
+                            let _ = reply.send(res);
+                            break;
+                        }
+                        None => {
+                            if !batch.is_empty() {
+                                let _ = flush_batch(&mut conn, &redactor, &mut batch);
+                                batch_start = None;
+                            }
+                        }
+                    }
+                }
+                if !batch.is_empty() {
+                    let _ = flush_batch(&mut conn, &redactor, &mut batch);
+                }
+            })
+            .ok();
+        Self { tx }
+    }
+
+    /// Enqueues a write operation for batched persistence.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::ChannelClosed`] if the writer thread has stopped.
+    pub async fn send(&self, op: WriteOp) -> Result<(), StoreError> {
+        self.tx
+            .send(WriterCommand::Op(Box::new(op)))
+            .await
+            .map_err(|_| StoreError::ChannelClosed)
+    }
+
+    /// Flushes all pending batched writes and awaits commit completion.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the writer fails or is closed.
+    pub async fn flush(&self) -> Result<(), StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(WriterCommand::Flush(reply_tx))
+            .await
+            .map_err(|_| StoreError::ChannelClosed)?;
+        reply_rx.await.map_err(|_| StoreError::ChannelClosed)?
+    }
+
+    /// Runs the retention policy synchronously inside the writer transaction queue.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] on SQL or channel error.
+    pub async fn run_retention(
+        &self,
+        now_ms: i64,
+        cfg: RetentionConfig,
+    ) -> Result<usize, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(WriterCommand::Retention {
+                now_ms,
+                cfg,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::ChannelClosed)?;
+        reply_rx.await.map_err(|_| StoreError::ChannelClosed)?
+    }
+
+    /// Clears history tables and runs `VACUUM`.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] on SQL or channel error.
+    pub async fn clear_history(&self) -> Result<(), StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(WriterCommand::ClearHistory(reply_tx))
+            .await
+            .map_err(|_| StoreError::ChannelClosed)?;
+        reply_rx.await.map_err(|_| StoreError::ChannelClosed)?
+    }
+
+    /// Flushes pending writes and stops the writer thread.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] on flush failure.
+    pub async fn shutdown(&self) -> Result<(), StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(WriterCommand::Shutdown(reply_tx))
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
+        reply_rx.await.map_err(|_| StoreError::ChannelClosed)?
+    }
+}
+
+#[allow(clippy::option_option)]
+fn recv_next(
+    rx: &mut mpsc::Receiver<WriterCommand>,
+    batch_start: Option<Instant>,
+) -> Option<Option<WriterCommand>> {
+    if let Some(started) = batch_start {
+        let remaining = MAX_BATCH_DELAY.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Some(None);
+        }
+        let step = remaining.min(Duration::from_millis(5));
+        match rx.try_recv() {
+            Ok(cmd) => Some(Some(cmd)),
+            Err(mpsc::error::TryRecvError::Empty) => {
+                std::thread::sleep(step);
+                match rx.try_recv() {
+                    Ok(cmd) => Some(Some(cmd)),
+                    Err(mpsc::error::TryRecvError::Empty) => Some(None),
+                    Err(mpsc::error::TryRecvError::Disconnected) => None,
+                }
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => None,
+        }
+    } else {
+        rx.blocking_recv().map(Some)
+    }
+}
+
+fn flush_batch(
+    conn: &mut Connection,
+    redactor: &Redactor,
+    batch: &mut Vec<WriteOp>,
+) -> Result<(), StoreError> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    for op in batch.drain(..) {
+        if let Err(err) = apply_op(&tx, redactor, op) {
+            tracing::error!(error = %err, "sqlite batch write failed");
+            return Err(err);
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), StoreError> {
+    match op {
+        WriteOp::UpsertSession {
+            session_id,
+            name,
+            agent,
+            preset_id,
+            profile_id,
+            cwd,
+            repo_root,
+            worktree_path,
+            worktree_name,
+            worktree_created_by_agent,
+            agent_session_id,
+            launch_options_json,
+            state,
+            state_json,
+            live,
+            created_at,
+            updated_at,
+            last_activity_at,
+        } => {
+            conn.execute(
+                "INSERT INTO sessions (
+                   session_id, name, agent, preset_id, profile_id, cwd, repo_root,
+                   worktree_path, worktree_name, worktree_created_by_agent, agent_session_id,
+                   launch_options, state, state_json, live, created_at, updated_at, last_activity_at
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                   name = excluded.name,
+                   cwd = excluded.cwd,
+                   repo_root = excluded.repo_root,
+                   worktree_path = excluded.worktree_path,
+                   worktree_name = excluded.worktree_name,
+                   agent_session_id = excluded.agent_session_id,
+                   launch_options = excluded.launch_options,
+                   state = excluded.state,
+                   state_json = excluded.state_json,
+                   live = excluded.live,
+                   updated_at = excluded.updated_at,
+                   last_activity_at = excluded.last_activity_at",
+                params![
+                    session_id,
+                    name,
+                    agent,
+                    preset_id,
+                    profile_id,
+                    cwd,
+                    repo_root,
+                    worktree_path,
+                    worktree_name,
+                    i32::from(worktree_created_by_agent),
+                    agent_session_id,
+                    launch_options_json,
+                    state,
+                    state_json,
+                    i32::from(live),
+                    created_at,
+                    updated_at,
+                    last_activity_at,
+                ],
+            )?;
+        }
+        WriteOp::AppendTimeline {
+            session_id,
+            run_id,
+            at,
+            kind,
+            source,
+            summary,
+            data_json,
+        } => {
+            let clean_summary = redactor.redact_truncated(&summary, 300);
+            let clean_data = data_json.map(|d| redactor.redact(&d));
+            let kind_str = timeline_kind_str(kind);
+            conn.execute(
+                "INSERT INTO timeline_events (session_id, run_id, at, kind, source, summary, data_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![session_id, run_id, at, kind_str, source, clean_summary, clean_data],
+            )?;
+        }
+        WriteOp::InsertStateClaim {
+            session_id,
+            run_id,
+            at,
+            source,
+            state,
+            kind,
+            detail,
+            lock_id,
+            expires_at,
+            accepted,
+        } => {
+            let clean_detail = detail.map(|d| redactor.redact_truncated(&d, 200));
+            conn.execute(
+                "INSERT INTO state_claims (session_id, run_id, at, source, state, kind, detail, lock_id, expires_at, accepted)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    session_id,
+                    run_id,
+                    at,
+                    source,
+                    state,
+                    kind,
+                    clean_detail,
+                    lock_id,
+                    expires_at,
+                    i32::from(accepted),
+                ],
+            )?;
+        }
+        WriteOp::InsertQuotaSample {
+            agent,
+            profile_id,
+            session_id,
+            at,
+            source,
+            window_id,
+            used_percent,
+            resets_at,
+            window_minutes,
+            cost_usd,
+            tokens_json,
+        } => {
+            conn.execute(
+                "INSERT INTO quota_samples (agent, profile_id, session_id, at, source, window_id, used_percent, resets_at, window_minutes, cost_usd, tokens_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    agent,
+                    profile_id,
+                    session_id,
+                    at,
+                    source,
+                    window_id,
+                    used_percent,
+                    resets_at,
+                    window_minutes,
+                    cost_usd,
+                    tokens_json,
+                ],
+            )?;
+        }
+        WriteOp::SetUiState {
+            key,
+            value_json,
+            updated_at,
+        } => {
+            conn.execute(
+                "INSERT INTO ui_state (key, value_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![key, value_json, updated_at],
+            )?;
+        }
+        WriteOp::MarkLiveSessionsExited { at, state_json } => {
+            conn.execute(
+                "UPDATE sessions SET live = 0, state = 'exited', state_json = ?2, updated_at = ?1 WHERE live = 1",
+                params![at, state_json],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn timeline_kind_str(kind: TimelineEventKind) -> &'static str {
+    match kind {
+        TimelineEventKind::SessionStart => "session_start",
+        TimelineEventKind::SessionEnd => "session_end",
+        TimelineEventKind::Prompt => "prompt",
+        TimelineEventKind::ToolRequest => "tool_request",
+        TimelineEventKind::ToolDone => "tool_done",
+        TimelineEventKind::ToolFailed => "tool_failed",
+        TimelineEventKind::ApprovalRequested => "approval_requested",
+        TimelineEventKind::ApprovalResolved => "approval_resolved",
+        TimelineEventKind::Stop => "stop",
+        TimelineEventKind::StopFailure => "stop_failure",
+        TimelineEventKind::Notification => "notification",
+        TimelineEventKind::State => "state",
+        TimelineEventKind::Quota => "quota",
+        TimelineEventKind::Handoff => "handoff",
+        TimelineEventKind::Osc => "osc",
+        TimelineEventKind::Process => "process",
+        TimelineEventKind::Note => "note",
+    }
+}

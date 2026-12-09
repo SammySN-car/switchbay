@@ -10,8 +10,10 @@ workspace = true
 
 [dependencies]
 sb-protocol = { path = "../sb-protocol" }
+sb-config = { path = "../sb-config" }
 rusqlite = { workspace = true }
 rusqlite_migration = { workspace = true }
+tokio = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
