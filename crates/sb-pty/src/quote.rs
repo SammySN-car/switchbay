@@ -105,8 +105,7 @@ pub fn cmd_shim_command_line(
         }
     }
 
-    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    let cmd_exe = Path::new(&system_root).join("System32").join("cmd.exe");
+    let cmd_exe = crate::shim::system_cmd_exe();
 
     let mut inner = Vec::with_capacity(args.len() + 1);
     inner.push(quote_for_cmd_double(&shim_str));

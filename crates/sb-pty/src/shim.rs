@@ -1,6 +1,24 @@
 //! npm `.cmd` shim recognition and node-direct / exe-direct resolution (`04 §3.3`).
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+/// `<System32>\cmd.exe` from `GetSystemDirectoryW` (`04 §3.3` step 3: never `cmd` from `PATH`).
+#[must_use]
+pub fn system_cmd_exe() -> PathBuf {
+    let mut buf = [0_u16; 520];
+    // SAFETY: `buf` is a writable UTF-16 buffer of the given length.
+    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    let dir = if n == 0 || n >= buf.len() {
+        PathBuf::from(r"C:\Windows\System32")
+    } else {
+        PathBuf::from(OsString::from_wide(&buf[..n]))
+    };
+    dir.join("cmd.exe")
+}
 
 /// Parsed resolution of an npm `.cmd` shim.
 #[derive(Debug, Clone, PartialEq, Eq)]

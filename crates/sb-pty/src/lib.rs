@@ -6,6 +6,7 @@ pub mod host;
 pub mod probe;
 pub mod quote;
 pub mod shim;
+pub mod winenv;
 
 pub use direct::{
     ConsoleHost, JobDrainOutcome, JobHandle, OwnedHandle, PtyError, PtySize, SpawnRequest,

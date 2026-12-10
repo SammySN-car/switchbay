@@ -3391,6 +3391,7 @@ dependencies = [
  "regex",
  "sb-config",
  "sb-protocol",
+ "sb-pty",
  "sb-state",
  "thiserror 2.0.21",
 ]

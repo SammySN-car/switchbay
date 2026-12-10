@@ -1,0 +1,270 @@
+//! Win32 helpers for executable detection (`04 §2`): the user's registry `PATH`, path
+//! normalisation (`GetFullPathNameW` + `GetLongPathNameW`) and a bounded one-shot process run
+//! (no PTY, `CREATE_NO_WINDOW`, stdin null, killed as a tree on timeout).
+
+use std::ffi::{OsStr, OsString};
+use std::io::Read;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
+use windows::Win32::Storage::FileSystem::{GetFullPathNameW, GetLongPathNameW};
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegGetValueW,
+};
+use windows::core::PCWSTR;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn wide(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<OsString> {
+    let sub = wide(OsStr::new(subkey));
+    let val = wide(OsStr::new(value));
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut size = 0_u32;
+    // SAFETY: Size query with valid NUL-terminated key/value names.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(sub.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            flags,
+            None,
+            None,
+            Some(&raw mut size),
+        )
+    };
+    if status != ERROR_SUCCESS || size == 0 {
+        return None;
+    }
+    let mut buf = vec![0_u16; (size as usize).div_ceil(2) + 1];
+    let mut bytes = u32::try_from(buf.len() * 2).unwrap_or(u32::MAX);
+    // SAFETY: `buf` holds `bytes` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(sub.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            flags,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&raw mut bytes),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(OsString::from_wide(&buf[..len]))
+}
+
+/// Expands `%VAR%` references with the current process environment (`ExpandEnvironmentStringsW`).
+#[must_use]
+pub fn expand_env_strings(s: &OsStr) -> OsString {
+    let src = wide(s);
+    // SAFETY: Size query with a NUL-terminated source.
+    let need = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), None) };
+    if need == 0 {
+        return s.to_os_string();
+    }
+    let mut buf = vec![0_u16; need as usize];
+    // SAFETY: `buf` has `need` UTF-16 units.
+    let got = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), Some(&mut buf)) };
+    if got == 0 || got > need {
+        return s.to_os_string();
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    OsString::from_wide(&buf[..len])
+}
+
+/// The user's current `PATH` as a fresh Explorer process would build it (`04 §2` step 3):
+/// `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment\Path` followed by
+/// `HKCU\Environment\Path`, each expanded. Empty entries are dropped.
+#[must_use]
+pub fn registry_path_dirs() -> Vec<PathBuf> {
+    let machine = reg_string(
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        "Path",
+    );
+    let user = reg_string(HKEY_CURRENT_USER, "Environment", "Path");
+    let mut out = Vec::new();
+    for raw in [machine, user].into_iter().flatten() {
+        let expanded = expand_env_strings(&raw);
+        for part in expanded.to_string_lossy().split(';') {
+            let t = part.trim().trim_matches('"');
+            if !t.is_empty() {
+                out.push(PathBuf::from(t));
+            }
+        }
+    }
+    out
+}
+
+/// `04 §2` step 6: strip trailing `\r`/whitespace, then `GetFullPathNameW`, then
+/// `GetLongPathNameW` (expands 8.3 names; kept as the full path if the long-name call fails).
+#[must_use]
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let trimmed = path.to_string_lossy().trim_end().to_string();
+    let src = wide(OsStr::new(&trimmed));
+    // SAFETY: Size query.
+    let need = unsafe { GetFullPathNameW(PCWSTR(src.as_ptr()), None, None) };
+    let full = if need == 0 {
+        PathBuf::from(&trimmed)
+    } else {
+        let mut buf = vec![0_u16; need as usize];
+        // SAFETY: `buf` has `need` units.
+        let got = unsafe { GetFullPathNameW(PCWSTR(src.as_ptr()), Some(&mut buf), None) };
+        if got == 0 || got >= need {
+            PathBuf::from(&trimmed)
+        } else {
+            PathBuf::from(OsString::from_wide(&buf[..got as usize]))
+        }
+    };
+    let full_w = wide(full.as_os_str());
+    // SAFETY: Size query.
+    let need = unsafe { GetLongPathNameW(PCWSTR(full_w.as_ptr()), None) };
+    if need == 0 {
+        return full;
+    }
+    let mut buf = vec![0_u16; need as usize];
+    // SAFETY: `buf` has `need` units.
+    let got = unsafe { GetLongPathNameW(PCWSTR(full_w.as_ptr()), Some(&mut buf)) };
+    if got == 0 || got >= need {
+        return full;
+    }
+    PathBuf::from(OsString::from_wide(&buf[..got as usize]))
+}
+
+/// Captured result of [`run_captured`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapturedRun {
+    /// Exit code, `None` when the run timed out and was killed.
+    pub exit_code: Option<u32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+}
+
+struct Job(HANDLE);
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: Owned job handle, closed once (`KILL_ON_JOB_CLOSE` ends any survivors).
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn kill_on_close_job() -> Option<Job> {
+    // SAFETY: Anonymous job object.
+    let h = unsafe { CreateJobObjectW(None, None) }.ok()?;
+    let job = Job(h);
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let len = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).ok()?;
+    // SAFETY: `limits` has the layout of `JobObjectExtendedLimitInformation`.
+    unsafe {
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            len,
+        )
+    }
+    .ok()?;
+    Some(job)
+}
+
+/// Runs `program` with the raw command-line tail `args_raw` (no PTY, `CREATE_NO_WINDOW`, stdin
+/// null), capturing stdout/stderr. The process is placed in a kill-on-close Job Object so a
+/// timeout ends the whole tree (`04 §2` step 8 version probes).
+///
+/// # Errors
+/// Returns the spawn error if the process cannot be started.
+pub fn run_captured(
+    program: &Path,
+    args_raw: &str,
+    env: Option<&std::collections::BTreeMap<OsString, OsString>>,
+    timeout: Duration,
+) -> std::io::Result<CapturedRun> {
+    let mut cmd = Command::new(program);
+    if !args_raw.is_empty() {
+        cmd.raw_arg(args_raw);
+    }
+    if let Some(env) = env {
+        cmd.env_clear();
+        cmd.envs(env);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn()?;
+    let job = kill_on_close_job();
+    if let Some(ref j) = job {
+        // SAFETY: Valid job and child process handles.
+        let _ = unsafe { AssignProcessToJobObject(j.0, HANDLE(child.as_raw_handle())) };
+    }
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(p) = out_pipe.as_mut() {
+            let _ = p.read_to_end(&mut v);
+        }
+        v
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(p) = err_pipe.as_mut() {
+            let _ = p.read_to_end(&mut v);
+        }
+        v
+    });
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break Some(st);
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            if let Some(ref j) = job {
+                // SAFETY: Valid job handle.
+                let _ = unsafe { TerminateJobObject(j.0, 1) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // Kill anything the probe left behind before joining the readers (open pipes would block).
+    if let Some(ref j) = job {
+        // SAFETY: Valid job handle.
+        let _ = unsafe { TerminateJobObject(j.0, 1) };
+    }
+    drop(job);
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    Ok(CapturedRun {
+        exit_code: status.and_then(|s| s.code()).map(i32::cast_unsigned),
+        stdout,
+        stderr,
+        timed_out,
+    })
+}

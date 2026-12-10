@@ -12,5 +12,6 @@ workspace = true
 regex = { workspace = true }
 sb-config = { path = "../sb-config" }
 sb-protocol = { path = "../sb-protocol" }
+sb-pty = { path = "../sb-pty" }
 sb-state = { path = "../sb-state" }
 thiserror = { workspace = true }

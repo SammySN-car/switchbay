@@ -57,3 +57,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [04 §1.2 step 2, §9](04-session-host.md#9-per-session-runtime-directory).
 - **What we did:** the host is reported in `SpawnedPty.host` and recorded in `host-caps.json` (SC-H01 `openconsole`, SC-H02 `passthrough`) at daemon start. `ConsoleHost::kind_str()` gives the `launch.json` / `conptyHost` value (`openconsole` / `inbox`); `launch.json` itself is written by the session manager (C-09), which does not exist yet.
 - **Why:** C-24 depends only on C-03; the per-session runtime directory is C-09.
+
+### C-04 — Registry `PATH` order is machine then user; VT-18 tests live in `tests/detect_tests.rs`
+
+- **Spec reference:** [04 §2](04-session-host.md#2-agent-executable-detection) step 3 (`HKCU\Environment\Path` + `HKLM\…\Session Manager\Environment\Path`) and [14 §2 VT-18](14-implementation-plan.md#2-verification-and-regression-tests) ("unit tests in `sb-adapters/src/detect.rs`").
+- **What we did:** `sb_pty::winenv::registry_path_dirs` returns the HKLM entries first, then HKCU, each expanded with `ExpandEnvironmentStringsW`. The VT-18 tests (`vt18_copilot_shim_is_excluded_and_never_executed`, `vt18_failing_version_probe_is_installed_broken_with_first_stderr_line`, `vt18_opencode_version_parse`) are in `crates/sb-adapters/tests/detect_tests.rs` with the other C-04 temp-dir tests.
+- **Why:** Windows builds a new process's `PATH` as machine then user, and 04 §2 asks for the `PATH` "as Explorer would provide it"; the spec's `+` does not state an order. The tests need temp dirs and real `--version` runs, which fit an integration test file better than inline unit tests; they run in the same `cargo test -p sb-adapters`.
+- **Also:** the cmd-mode program now comes from `GetSystemDirectoryW` (`sb_pty::shim::system_cmd_exe`) instead of `%SystemRoot%`, as 04 §3.3 step 3 requires; this adds the `Win32_System_SystemInformation` feature to the pinned `windows` 0.101.0 crate.
