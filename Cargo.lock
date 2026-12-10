@@ -3387,6 +3387,13 @@ dependencies = [
 [[package]]
 name = "sb-adapters"
 version = "0.1.0"
+dependencies = [
+ "regex",
+ "sb-config",
+ "sb-protocol",
+ "sb-state",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "sb-codex-proto"
@@ -3417,10 +3424,16 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "directories",
+ "sb-config",
  "sb-ipc",
+ "sb-protocol",
+ "sb-pty",
+ "sb-state",
+ "sb-store",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -3440,10 +3453,12 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "proptest",
+ "sb-protocol",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "windows 0.101.0",
 ]
 
@@ -3463,13 +3478,22 @@ name = "sb-pty"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "serde_json",
  "thiserror 2.0.21",
+ "tracing",
  "windows 0.101.0",
 ]
 
 [[package]]
 name = "sb-state"
 version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "sb-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "sb-store"
@@ -4027,7 +4051,9 @@ dependencies = [
 name = "switchbay-app"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "sb-ipc",
+ "sb-protocol",
  "serde",
  "serde_json",
  "tauri",
@@ -4040,6 +4066,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
