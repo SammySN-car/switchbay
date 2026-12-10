@@ -90,3 +90,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - **Colour replies.** OSC colour replies always end with ST, as the 04 §8.1 table writes them.
   - **UTF-8 at chunk ends.** The mirror holds back an incomplete UTF-8 sequence at the end of a read chunk until the next chunk arrives. vte 0.15.0 handles a C1 character such as U+0080 differently when it is split across two `advance` calls (it drops the following byte; the chunking proptest found this). Without the hold-back, the screen would depend on read boundaries.
 - **Why:** session spawning, the daemon reader thread and `term.*` notifications are C-09. IT-PTY-05/06 run the real pipeline as the responder in the reader loop of a real `ConPTY`, on both hosts. The `OpenConsole` query-matrix golden is the VT-02 measurement for 1.25.261109001 (`windows-conpty.md`, OpenConsole measurements item 9).
+
+### U-02 — The notification method map is hand-written over the generated types
+
+- **Spec reference:** [03 §7](03-ipc-protocol.md#7-notifications-daemon--client), [14 U-02](14-implementation-plan.md).
+- **What we did:**
+  - `sb-protocol` generates every params type (`app/src/lib/protocol/generated/`) but no method-name → type map. `app/src/lib/protocol/notifications.ts` therefore declares `NotificationMap` and `NOTIFICATION_METHODS` (the 03 §7 table, in document order) over the generated types.
+  - The handler table in `app/src/lib/stores/dispatch.ts` is typed as a mapped type over `NotificationMap`, so a method without a handler does not compile.
+  - Stores use `svelte/store` (writable/derived), so plain `.ts` modules can use them and vitest can test them without a component. Unknown methods are ignored, and `handleNotification` returns `false` for them, so an older UI keeps working with a newer daemon.
+- **Why:** this adds no new generator output. Vitest checks that the list has all 18 methods and that each has a handler.
