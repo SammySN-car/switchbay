@@ -12,7 +12,9 @@ use sb_ipc::security::{
     DaemonMutex, SecurityError, acquire_daemon_mutex, current_user_sid,
     is_current_process_elevated, running_process_images, sync_hkcu_run_value,
 };
-use sb_protocol::{JsonRpcError, PROTOCOL_VERSION, RpcErrorKind, SessionTimelineParams};
+use sb_protocol::{
+    DiagCollectParams, JsonRpcError, PROTOCOL_VERSION, RpcErrorKind, SessionTimelineParams,
+};
 use sb_store::{Store, WriteOp};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -185,6 +187,7 @@ pub fn cleanup_old_bin_dirs(
 
 struct DaemonRpcHandler {
     version: String,
+    cache_dir: PathBuf,
     store: Arc<Store>,
     live_sessions: Arc<AtomicU32>,
     shutdown_tx: watch::Sender<bool>,
@@ -227,6 +230,14 @@ impl RpcHandler for DaemonRpcHandler {
                 Ok(json!({ "ok": true }))
             }
             "session.list" => Ok(json!({ "sessions": [] })),
+            "diag.collect" => {
+                let _: DiagCollectParams = serde_json::from_value(params).map_err(|e| {
+                    rpc_error(RpcErrorKind::InvalidParams, format!("invalid params: {e}"))
+                })?;
+                // C-28 attaches the self-check cache. The other sections are owned by C-23.
+                serde_json::to_value(crate::diag::collect_self_check_cache(&self.cache_dir))
+                    .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
+            }
             "session.timeline" => {
                 let p: SessionTimelineParams = serde_json::from_value(params).map_err(|e| {
                     rpc_error(RpcErrorKind::InvalidParams, format!("invalid params: {e}"))
@@ -395,6 +406,7 @@ async fn run_async_loop(
     });
     let handler: Arc<dyn RpcHandler> = Arc::new(DaemonRpcHandler {
         version,
+        cache_dir: paths.cache_dir(),
         store: Arc::clone(&store),
         live_sessions: Arc::clone(&live_sessions),
         shutdown_tx: shutdown_tx.clone(),

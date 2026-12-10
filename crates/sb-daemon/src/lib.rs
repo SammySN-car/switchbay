@@ -2,6 +2,7 @@
 
 //! Switchbay background session daemon library modules.
 
+mod diag;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;

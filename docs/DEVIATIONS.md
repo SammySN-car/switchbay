@@ -33,3 +33,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [14-implementation-plan.md §2, VT-03](14-implementation-plan.md#2-verification-and-regression-tests).
 - **What we did:** The control fake spawns a grandchild and reports its PID before the probe assigns the parent to a job. The test kills the job, verifies that the parent exited and the grandchild survived, then checks that grandchild cleanup finished. The original timing measurement remains an ignored diagnostic. The release-blocking assertion still requires zero escapes in 200 suspended launches with a 20 ms injected assignment delay.
 - **Why:** The previous control assumed `cmd.exe` would spawn a child within 20 ms. Both sandboxed shell runs observed zero of ten expected control escapes and stopped before the 200-launch test. This changes the test design only.
+
+### C-28 — Capability cache attachments in `diag.collect`
+
+- **Spec reference:** [03 §6.26](03-ipc-protocol.md#626-diagcollect) and [16 §1.6](16-runtime-self-checks.md#1-rules-for-all-checks).
+- **Current behavior.** `diag.collect` returns the complete contents of each available, valid capability cache file. The daemon and OS metadata, agent table, and optional redacted log and config sections are pending under C-23.
+- **Reason.** C-28 needs the named-pipe entry point to verify that diagnostics include the capability cache files.

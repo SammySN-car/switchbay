@@ -67,11 +67,19 @@ pub struct VersionCaps {
 /// On-disk capability cache file for a single [`SelfCheckScope`].
 pub type ScopeCapsFile = BTreeMap<String, VersionCaps>;
 
+#[derive(Debug, Clone)]
+struct RunObservation {
+    run_id: Option<String>,
+    version: String,
+    value: Option<bool>,
+}
+
 /// Thread-safe in-memory view backed by `<cache_dir>\<scope>-caps.json`.
 #[derive(Debug, Clone)]
 pub struct SelfCheckCache {
     cache_dir: PathBuf,
     scopes: BTreeMap<SelfCheckScope, ScopeCapsFile>,
+    last_osc_handshake: BTreeMap<Option<String>, RunObservation>,
 }
 
 impl SelfCheckCache {
@@ -90,6 +98,7 @@ impl SelfCheckCache {
         Self {
             cache_dir: cache_dir.to_path_buf(),
             scopes,
+            last_osc_handshake: BTreeMap::new(),
         }
     }
 
@@ -134,6 +143,7 @@ impl SelfCheckCache {
 
     /// Records a check flag decision under `(scope, version)` and persists atomically (`16 §1.3`).
     ///
+    /// Failed `SC-H03` handshakes are per-run observations and do not update the cache (`16 §1.4`).
     /// When the decision changes, logs with `check_id` and emits a daemon timeline `note` event (`16 §1.5`).
     ///
     /// # Errors
@@ -151,22 +161,38 @@ impl SelfCheckCache {
         run_id: Option<&str>,
         store: Option<&Store>,
     ) -> Result<bool, SelfCheckError> {
-        let prev = self
-            .scopes
-            .get(&scope)
-            .and_then(|f| f.get(version))
-            .and_then(|e| e.flags.get(flag))
-            .copied()
-            .flatten();
+        let per_run = scope == SelfCheckScope::Host && check_id == "SC-H03";
+        let previous_cached = self.flag(scope, version, flag);
+        if !per_run || value != Some(false) {
+            let mut file = self.scope_file(scope);
+            let entry = file.entry(version.to_string()).or_default();
+            entry.checked_at = now_ms;
+            entry.flags.insert(flag.to_string(), value);
 
-        let file = self.scopes.entry(scope).or_default();
-        let entry = file.entry(version.to_string()).or_default();
-        entry.checked_at = now_ms;
-        entry.flags.insert(flag.to_string(), value);
+            std::fs::create_dir_all(&self.cache_dir)?;
+            let json = serde_json::to_vec_pretty(&file)?;
+            write_file_user_only(&Self::file_path(&self.cache_dir, scope), &json)?;
+            self.scopes.insert(scope, file);
+        }
 
-        std::fs::create_dir_all(&self.cache_dir)?;
-        let json = serde_json::to_vec_pretty(file)?;
-        write_file_user_only(&Self::file_path(&self.cache_dir, scope), &json)?;
+        // Keep the latest observation per session for note and log de-duplication only.
+        let prev = if per_run {
+            self.last_osc_handshake
+                .insert(
+                    session_id.map(str::to_owned),
+                    RunObservation {
+                        run_id: run_id.map(str::to_owned),
+                        version: version.to_owned(),
+                        value,
+                    },
+                )
+                .filter(|previous| {
+                    previous.run_id.as_deref() == run_id && previous.version == version
+                })
+                .and_then(|previous| previous.value)
+        } else {
+            previous_cached
+        };
 
         let changed = prev != value;
         if changed {
@@ -449,6 +475,8 @@ fn populate_codex_caps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logging::{AllowlistJsonLayer, SizeRollingWriter};
+    use tracing_subscriber::prelude::*;
 
     fn temp_cache_dir(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -531,12 +559,79 @@ mod tests {
             caps_new_ver.get("allowForSession"),
             Some(&CapabilityStatus::PendingCheck)
         );
+        assert_eq!(
+            reloaded.check_result(SelfCheckScope::Claude, "2.1.300", "session_rules_ok", true),
+            SelfCheckStatus::PendingCheck
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn per_session_negative_is_pending_for_the_next_run_and_never_written() {
+        let dir = temp_cache_dir("per-session");
+        let scope = SelfCheckScope::Host;
+        let version = "1.0.0";
+        let mut cache = SelfCheckCache::load(&dir);
+        let mut record = |run, at| {
+            cache
+                .record_flag(
+                    scope,
+                    version,
+                    "SC-H03",
+                    "osc7501",
+                    Some(false),
+                    at,
+                    Some("ses_1"),
+                    Some(run),
+                    None,
+                )
+                .expect("record failed handshake")
+        };
+
+        assert!(record("run_1", 1000));
+        assert!(!record("run_1", 1001));
+        assert!(record("run_2", 1002));
+        assert_eq!(
+            cache.check_result(scope, version, "osc7501", true),
+            SelfCheckStatus::PendingCheck
+        );
+        assert!(!SelfCheckCache::file_path(&dir, scope).exists());
+        assert_eq!(
+            SelfCheckCache::load(&dir).check_result(scope, version, "osc7501", true),
+            SelfCheckStatus::PendingCheck
+        );
+
+        std::fs::remove_dir_all(&dir).expect("remove temporary directory");
+    }
+
+    #[test]
+    fn missing_or_corrupt_scope_files_leave_the_capability_pending() {
+        let dir = temp_cache_dir("unreadable");
+        let path = SelfCheckCache::file_path(&dir, SelfCheckScope::Claude);
+        let status = || {
+            let cache = SelfCheckCache::load(&dir);
+            let (caps, _) =
+                build_agent_capabilities(AgentId::Claude, Some("2.1.295"), None, &cache);
+            caps["allowForSession"]
+        };
+
+        assert_eq!(status(), CapabilityStatus::PendingCheck);
+        std::fs::write(
+            &path,
+            r#"{"2.1.295":{"session_rules_ok":true,"checkedAt":1000}}"#,
+        )
+        .expect("write valid file");
+        assert_eq!(status(), CapabilityStatus::Yes);
+        std::fs::write(&path, r#"{"2.1.295":{"session_rules_ok":true,"#)
+            .expect("write corrupt file");
+        assert_eq!(status(), CapabilityStatus::PendingCheck);
+
+        std::fs::remove_dir_all(&dir).expect("remove temporary directory");
+    }
+
     #[tokio::test(flavor = "current_thread")]
-    async fn result_change_writes_daemon_timeline_note() {
+    async fn each_result_change_writes_one_daemon_timeline_note_and_one_log_line() {
         let dir = temp_cache_dir("timeline");
         let db_path = dir.join("test.db");
         let store = Store::open(&db_path).expect("open store");
@@ -566,33 +661,77 @@ mod tests {
             .expect("insert session");
         store.writer().flush().await.expect("flush session");
 
+        let log_name = "switchbayd.log";
+        let log_writer = SizeRollingWriter::open(&dir, log_name, 1024 * 1024, 1).expect("open log");
+        let subscriber = tracing_subscriber::registry().with(AllowlistJsonLayer::new(log_writer));
         let mut cache = SelfCheckCache::load(&dir);
-        cache
-            .record_flag(
-                SelfCheckScope::Claude,
-                "2.1.295",
-                "SC-C06",
-                "sessionsFile",
-                Some(false),
-                2000,
-                Some("ses_1"),
-                None,
-                Some(&store),
-            )
-            .expect("record change");
-        store.writer().flush().await.expect("flush note");
+        tracing::subscriber::with_default(subscriber, || {
+            for (at, value, changed) in [
+                (2000, Some(false), true),
+                (2001, Some(false), false),
+                (2002, Some(true), true),
+                (2003, Some(true), false),
+                (2004, None, true),
+                (2005, None, false),
+            ] {
+                assert_eq!(
+                    cache
+                        .record_flag(
+                            SelfCheckScope::Claude,
+                            "2.1.295",
+                            "SC-C06",
+                            "sessionsFile",
+                            value,
+                            at,
+                            Some("ses_1"),
+                            None,
+                            Some(&store),
+                        )
+                        .expect("record decision"),
+                    changed
+                );
+            }
+        });
+        store.writer().flush().await.expect("flush notes");
 
-        let conn = store.read_conn().expect("read_conn");
-        let (kind, source, summary): (String, String, String) = conn
-            .query_row(
-                "SELECT kind, source, summary FROM timeline_events WHERE session_id = 'ses_1'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .expect("query timeline");
-        assert_eq!(kind, "note");
-        assert_eq!(source, "daemon");
-        assert!(summary.contains("SC-C06"));
+        {
+            let conn = store.read_conn().expect("read_conn");
+            let mut query = conn
+                .prepare("SELECT at, kind, source, summary FROM timeline_events WHERE session_id = 'ses_1' ORDER BY at")
+                .expect("prepare timeline query");
+            let notes = query
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .expect("query notes")
+                .collect::<Result<Vec<_>, _>>()
+                .expect("read notes");
+            assert_eq!(
+                notes,
+                [(2000, "false"), (2002, "true"), (2004, "pending_check")].map(|(at, state)| (
+                    at,
+                    "note".to_string(),
+                    "daemon".to_string(),
+                    format!("SC-C06: sessionsFile={state}"),
+                ))
+            );
+        }
+        let log_file = std::fs::read_to_string(dir.join(log_name)).expect("read log");
+        let lines: Vec<serde_json::Value> = log_file
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse log line"))
+            .collect();
+        assert_eq!(lines.len(), 3);
+        for (line, state) in lines.iter().zip(["false", "true", "null"]) {
+            assert_eq!(line["fields"]["event"], "self_check");
+            assert_eq!(line["fields"]["check_id"], "SC-C06");
+            assert_eq!(line["fields"]["state"], state);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
