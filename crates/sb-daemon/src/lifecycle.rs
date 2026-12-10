@@ -330,6 +330,13 @@ fn run_daemon_inner(opts: &DaemonOptions) -> Result<(), LifecycleError> {
     };
 
     let version = env!("CARGO_PKG_VERSION").to_string();
+
+    // SC-H01: select the console host once per daemon (bundled OpenConsole next to
+    // switchbayd.exe, else inbox) and cache the result (16 §2).
+    let host = sb_pty::default_host();
+    let mut caps_cache = crate::selfcheck::SelfCheckCache::load(&paths.cache_dir());
+    let _ = crate::selfcheck::record_host_selection(&mut caps_cache, host, epoch_ms_now(), None);
+
     if opts.sync_real_run_registry
         && let Ok(exe) = std::env::current_exe()
     {

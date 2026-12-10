@@ -243,6 +243,45 @@ impl SelfCheckCache {
     }
 }
 
+/// Records the once-per-daemon console host result (`SC-H01`) and the passthrough state
+/// (`SC-H02`) under the pinned `OpenConsole` version in `host-caps.json` (`16 §1.3`, `16 §2`).
+///
+/// # Errors
+/// Returns [`SelfCheckError`] if the cache file cannot be written.
+pub fn record_host_selection(
+    cache: &mut SelfCheckCache,
+    host: &sb_pty::HostSelection,
+    now_ms: i64,
+    store: Option<&Store>,
+) -> Result<(), SelfCheckError> {
+    let version = sb_pty::host::OPENCONSOLE_VERSION;
+    cache.record_flag(
+        SelfCheckScope::Host,
+        version,
+        "SC-H01",
+        "openconsole",
+        Some(host.is_openconsole()),
+        now_ms,
+        None,
+        None,
+        store,
+    )?;
+    if host.is_openconsole() {
+        cache.record_flag(
+            SelfCheckScope::Host,
+            version,
+            "SC-H02",
+            "passthrough",
+            Some(!host.passthrough_rejected()),
+            now_ms,
+            None,
+            None,
+            store,
+        )?;
+    }
+    Ok(())
+}
+
 /// Builds merged `(capabilities, capabilityText)` for `agents.list` (`16 §9`, `05 §6`, `03 §6.5`).
 #[must_use]
 pub fn build_agent_capabilities(

@@ -11,3 +11,6 @@ app/src-tauri/target/
 Thumbs.db
 tmp/
 .env
+
+# Pinned OpenConsole payload fetched by scripts/fetch-conpty.ps1 (never committed)
+/.cache/

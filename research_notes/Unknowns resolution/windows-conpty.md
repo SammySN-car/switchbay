@@ -541,3 +541,44 @@ vitest (`@xterm/headless`) test = `s23-test.ts` table: every query row must prod
 | S-23 / U-25 xterm.js | PARTIAL | Handlers run first and `true` blocks replies, but the 03 §8.5 set leaks `CSI ? u`, DECRQSS and DECSET 2031 → use the `suppressReplies()` above |
 | U-30 presets | PARTIAL | opencode 2.4.1 (resume/prompt flags, no worktree); aider 0.86.2 installed but crashes; copilot = VS Code installer stub (exclude); amp/qwen not installed → command-name-only presets |
 | Bundled OpenConsole | NOT TESTED | Not available offline; probe has `--conpty-dll`; CI job specified in `spikes/README.md` |
+
+---
+
+## OpenConsole measurements
+
+Measured 2026-12-10 (task C-24) on Windows 11 build 26300.10075 with the pinned package
+**Microsoft.Windows.Console.ConPTY 1.25.261109001**, fetched by `scripts/fetch-conpty.ps1` from nuget.org
+(nupkg SHA-512 `wA6Fbai2mUlsF2J+pmtWEoRTHiAisIGobFxJ9u4r9XFEug9JnOn0zucPLIb/ez93Jm4JUXr8pj+XAswWZpzLXg==`, equal to
+nuget.org's published `packageHash`). Files used unchanged, both Authenticode-valid, signer
+`CN=Microsoft Corporation`:
+
+| File (package path) | SHA-256 |
+|---|---|
+| `runtimes/win-x64/native/conpty.dll` | `e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492` |
+| `build/native/runtimes/x64/OpenConsole.exe` | `b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775` |
+
+Harness: `crates/sb-testkit/tests/vt02_openconsole.rs` (DirectConptyBackend `spawn_with_host`, `fake-agent fd`;
+the test's reader loop answers `ESC]7501;?` and DA1 in stream order).
+
+1. **Exports.** `conpty.dll` exports both the plain names (`CreatePseudoConsole`, `ResizePseudoConsole`,
+   `ClosePseudoConsole`, `ClearPseudoConsole`, `ReleasePseudoConsole`) and the `Conpty…` prefixed names. The plain
+   names of 04 §1.2 step 2 resolve.
+2. **Flags.** `CreatePseudoConsole` with `PSEUDOCONSOLE_RESIZE_QUIRK | PSEUDOCONSOLE_PASSTHROUGH_MODE` (0xA) returns
+   `S_OK` (SC-H02 passes; `SpawnedPty.host = OpenConsole{1.25.261109001, passthrough: true}`).
+3. **OSC 7501 `?` forwarded: yes.** `ESC]7501;?ESC\` written by the agent reaches the output pipe byte-exact.
+4. **OSC replies on input delivered: yes.** The 04 §8.1 reply
+   `ESC]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth ESC\` written to the input pipe
+   reaches the agent's stdin byte-exact (inbox drops it, VT-01). The agent sees the 7501 reply **before** the DA1
+   reply (`FD_FIRST:7501 before DA1`), and the root record it sends afterwards
+   (`ESC]7501;state=working:app=fake-agent ESC\`) reaches the output pipe: the handshake completes end-to-end.
+5. **DA1 forwarded: yes.** The agent's `CSI c` reaches the output pipe (inbox answers it itself). The DA1 reply written
+   by the daemon reaches the agent.
+6. **Differs from expectations:** OpenConsole sends its **own** queries at startup, before any agent output:
+   `CSI 1 t` and `CSI c` (DA1). The daemon's responder therefore sees one DA1 that the host, not the agent, asked
+   for; answering it is harmless (the host consumes the reply; the agent received only the reply to its own DA1).
+   Not answering it was not measured.
+7. **Differs from inbox:** no host-generated title (inbox injects `OSC 0 ; <child image path> BEL`); no `CSI 2 J` /
+   cursor-home repaint at startup. `CSI ? 1004 h` and `CSI ? 9001 h` are still emitted at start (in the order
+   `?1004h` then `?9001h`) and reset (`?1004l`, `?9001l`) at exit.
+8. **Process lifetime.** After every run (including job kill) no `OpenConsole.exe` from the test bin dirs remained
+   (only Windows Terminal's own instances under `WindowsApps` were running).

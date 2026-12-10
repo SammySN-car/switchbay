@@ -9,6 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+sb-ipc = { path = "../sb-ipc" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 windows = { workspace = true }

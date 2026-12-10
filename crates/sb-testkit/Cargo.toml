@@ -47,3 +47,6 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 regex = { workspace = true }
+
+[dev-dependencies]
+windows = { workspace = true }

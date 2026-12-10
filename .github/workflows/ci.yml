@@ -29,8 +29,11 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Cargo deny
         uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Fetch pinned OpenConsole payload (VT-02 tests need it)
+        shell: pwsh
+        run: ./scripts/fetch-conpty.ps1
       - name: Workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=1
       - name: Install UI dependencies
         run: pnpm -C app install --frozen-lockfile
       - name: UI lint and typecheck
@@ -73,18 +76,8 @@ jobs:
           toolchain: 1.100.1
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-      - name: Fetch pinned Microsoft.Windows.Console.ConPTY 1.25.261109001 and verify VT-02
+      - name: Fetch pinned Microsoft.Windows.Console.ConPTY 1.25.261109001 (SHA-512 vs nuget.org + pins)
         shell: pwsh
-        run: |
-          $pkgDir = Join-Path $env:RUNNER_TEMP 'openconsole'
-          New-Item -ItemType Directory -Force $pkgDir | Out-Null
-          $nupkg = Join-Path $pkgDir 'conpty.zip'
-          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261109001' -OutFile $nupkg
-          Expand-Archive -Path $nupkg -DestinationPath $pkgDir -Force
-          $hostDir = Join-Path $env:RUNNER_TEMP 'openconsole-host'
-          New-Item -ItemType Directory -Force $hostDir | Out-Null
-          Copy-Item "$pkgDir\runtimes\win-x64\native\conpty.dll" "$hostDir\conpty.dll" -Force
-          Copy-Item "$pkgDir\build\native\runtimes\x64\OpenConsole.exe" "$hostDir\OpenConsole.exe" -Force
-          cargo build -p sb-testkit --bin conpty-probe --bin fake-agent
-          $env:SWITCHBAY_OPENCONSOLE_DLL = "$hostDir\conpty.dll"
-          .\target\debug\conpty-probe.exe capture --conpty-dll $env:SWITCHBAY_OPENCONSOLE_DLL --cmd ".\target\debug\fake-agent.exe fd" --timeout 4000
+        run: ./scripts/fetch-conpty.ps1
+      - name: VT-02 OpenConsole host selection, passthrough and OSC 7501 handshake
+        run: cargo test -p sb-testkit --test vt02_openconsole -- --test-threads=1 --nocapture

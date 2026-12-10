@@ -3478,6 +3478,7 @@ name = "sb-pty"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "sb-ipc",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -3525,6 +3526,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "windows 0.101.0",
 ]
 
 [[package]]

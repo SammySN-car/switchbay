@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
-use windows::Win32::System::Console::{
-    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
-};
+use windows::Win32::System::Console::{COORD, HPCON};
 use windows::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
@@ -33,10 +31,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
+use crate::host::{HostPc, HostSelection, create_pseudoconsole, default_host};
 use crate::probe::reset_inherited_ctrl_c_ignore;
 
-/// `PSEUDOCONSOLE_RESIZE_QUIRK` (`0x2`) — mandatory; never `PSEUDOCONSOLE_INHERIT_CURSOR` (`04 §1.2`).
-const PSEUDOCONSOLE_RESIZE_QUIRK: u32 = 0x2;
 /// `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` Win32 constant (`0x00020016`).
 const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE_VALUE: usize = 0x0002_0016;
 /// `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` IOCP notification message ID (`4`).
@@ -66,6 +63,17 @@ impl PtySize {
 pub enum ConsoleHost {
     OpenConsole { version: String, passthrough: bool },
     Inbox,
+}
+
+impl ConsoleHost {
+    /// Value of `SessionCapabilities.conptyHost` and the `launch.json` `host` field (`03 §5`, `04 §9`).
+    #[must_use]
+    pub fn kind_str(&self) -> &'static str {
+        match self {
+            Self::OpenConsole { .. } => "openconsole",
+            Self::Inbox => "inbox",
+        }
+    }
 }
 
 /// Errors raised during `DirectConptyBackend` spawn, resize, or teardown (`04 §1.1`).
@@ -241,13 +249,6 @@ pub struct SpawnedPty {
     pub closer: Box<dyn FnOnce() + Send>,
 }
 
-struct SendHpcon(HPCON);
-
-// SAFETY: `HPCON` is an opaque Win32 handle valid for `ResizePseudoConsole`/`ClosePseudoConsole` across threads.
-unsafe impl Send for SendHpcon {}
-// SAFETY: `ResizePseudoConsole` synchronizes against conhost pipe commands inside kernel/runtime.
-unsafe impl Sync for SendHpcon {}
-
 struct ChannelReader {
     rx: mpsc::Receiver<Vec<u8>>,
     current: Vec<u8>,
@@ -340,7 +341,10 @@ fn build_unicode_env_block(env: &BTreeMap<OsString, OsString>) -> Option<Vec<u16
     Some(wide)
 }
 
-fn create_pipes_and_conpty(size: PtySize) -> Result<(HPCON, OwnedHandle, OwnedHandle), PtyError> {
+fn create_pipes_and_conpty(
+    sel: &HostSelection,
+    size: PtySize,
+) -> Result<(HostPc, ConsoleHost, OwnedHandle, OwnedHandle), PtyError> {
     let mut in_r = HANDLE::default();
     let mut in_w = HANDLE::default();
     let mut out_r = HANDLE::default();
@@ -358,23 +362,16 @@ fn create_pipes_and_conpty(size: PtySize) -> Result<(HPCON, OwnedHandle, OwnedHa
     let pipe_out_read = OwnedHandle(out_r);
     let pipe_out_write = OwnedHandle(out_w);
 
-    // `04 §1.2` step 3: `PSEUDOCONSOLE_RESIZE_QUIRK (0x2)` on inbox; never `INHERIT_CURSOR`.
-    // SAFETY: Pipes are valid open handles; `hpc` receives the created handle.
-    let hpc = unsafe {
-        CreatePseudoConsole(
-            size.to_coord(),
-            pipe_in_read.0,
-            pipe_out_write.0,
-            PSEUDOCONSOLE_RESIZE_QUIRK,
-        )
-    }
-    .map_err(|e| launch_err("create_pseudo_console", e))?;
+    // `04 §1.2` step 3: `RESIZE_QUIRK | PASSTHROUGH_MODE` on OpenConsole, `RESIZE_QUIRK` inbox,
+    // with the `SC-H02` fallback chain; never `INHERIT_CURSOR` or `WIN32_INPUT_MODE`.
+    let created = create_pseudoconsole(sel, size.to_coord(), pipe_in_read.0, pipe_out_write.0)
+        .map_err(|e| launch_err("create_pseudo_console", e))?;
 
     // `04 §1.2` step 4: close parent copies of conhost-side pipe ends so EOF arrives on close.
     drop(pipe_in_read);
     drop(pipe_out_write);
 
-    Ok((hpc, pipe_out_read, pipe_in_write))
+    Ok((created.pc, created.host, pipe_out_read, pipe_in_write))
 }
 
 fn start_reader_pump(out_r: OwnedHandle) -> Result<mpsc::Receiver<Vec<u8>>, PtyError> {
@@ -537,24 +534,34 @@ fn spawn_suspended_process(
     Ok(pi)
 }
 
-/// Spawns `req` inside a fresh `ConPTY` + Win32 Job Object following `04 §1.2` steps 1..11.
+/// Spawns `req` inside a fresh `ConPTY` + Win32 Job Object following `04 §1.2` steps 1..11, on
+/// the daemon-wide console host chosen once by `SC-H01` ([`default_host`]).
 ///
 /// # Errors
 /// Returns [`PtyError`] on pipe, pseudoconsole, process, job assignment, or resume failure.
-#[allow(clippy::needless_pass_by_value)]
 pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
+    spawn_with_host(req, default_host())
+}
+
+/// Like [`spawn`], on an explicit host selection (`SC-H01` result).
+///
+/// # Errors
+/// Returns [`PtyError`] on pipe, pseudoconsole, process, job assignment, or resume failure.
+#[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+pub fn spawn_with_host(req: SpawnRequest, host: &HostSelection) -> Result<SpawnedPty, PtyError> {
     // `04 §6`: always clear inherited `ignore Ctrl+C` flag before spawning ConPTY children.
     reset_inherited_ctrl_c_ignore();
 
-    let (hpc, pipe_out_read, pipe_in_write) = create_pipes_and_conpty(req.size)?;
+    let (pc, console_host, pipe_out_read, pipe_in_write) = create_pipes_and_conpty(host, req.size)?;
+    let hpc = pc.hpc;
     let rx = start_reader_pump(pipe_out_read)?;
     let job_handle = create_job_and_port()?;
 
     let pi = match spawn_suspended_process(&req, hpc) {
         Ok(pi) => pi,
         Err(err) => {
-            // SAFETY: Close `hpc` if process spawn failed so conhost does not leak.
-            unsafe { ClosePseudoConsole(hpc) };
+            // Close the pseudoconsole if process spawn failed so the host does not leak.
+            pc.close();
             return Err(err);
         }
     };
@@ -565,11 +572,11 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
     // `04 §1.2` step 10: assign suspended process to job (`-32013 {step:"job_assign"}`).
     // SAFETY: Both `job_handle.job.0` and `process.0` are valid open handles.
     if let Err(err) = unsafe { AssignProcessToJobObject(job_handle.job.0, process.0) } {
-        // SAFETY: Terminate suspended orphan before closing `hpc`.
+        // SAFETY: Terminate suspended orphan before closing the pseudoconsole.
         unsafe {
             let _ = TerminateProcess(process.0, 1);
-            ClosePseudoConsole(hpc);
         }
+        pc.close();
         return Err(launch_err("job_assign", err));
     }
 
@@ -578,8 +585,7 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
     let prev = unsafe { ResumeThread(main_thread.0) };
     if prev == u32::MAX {
         let _ = job_handle.terminate();
-        // SAFETY: Terminate & clean up `hpc`.
-        unsafe { ClosePseudoConsole(hpc) };
+        pc.close();
         return Err(PtyError::Message {
             step: "resume",
             detail: "ResumeThread returned (DWORD)-1".to_string(),
@@ -590,7 +596,7 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
     let in_w_shared = Arc::new(Mutex::new(Some(pipe_in_write)));
     let in_w_close = Arc::clone(&in_w_shared);
 
-    let hpc_shared = Arc::new(Mutex::new(Some(SendHpcon(hpc))));
+    let hpc_shared = Arc::new(Mutex::new(Some(pc)));
     let hpc_resize = Arc::clone(&hpc_shared);
     let hpc_close = Arc::clone(&hpc_shared);
 
@@ -606,8 +612,8 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
                     detail: "ConPTY already closed".to_string(),
                 });
             };
-            // SAFETY: `wrapped.0` is held live under mutex.
-            unsafe { ResizePseudoConsole(wrapped.0, size.to_coord()) }
+            wrapped
+                .resize(size.to_coord())
                 .map_err(|e| launch_err("resize", e))
         });
 
@@ -619,9 +625,8 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
             let _join = thread::Builder::new()
                 .name("sb-pty-close".to_string())
                 .spawn(move || {
-                    let h = wrapped;
-                    // SAFETY: Ownership moved from mutex; called once.
-                    unsafe { ClosePseudoConsole(h.0) };
+                    // Ownership moved out of the mutex; closed exactly once.
+                    wrapped.close();
                     let _ = done_tx.send(());
                 });
             if done_rx.recv_timeout(CLOSE_JOIN_TIMEOUT).is_err() {
@@ -639,7 +644,7 @@ pub fn spawn(req: SpawnRequest) -> Result<SpawnedPty, PtyError> {
 
     Ok(SpawnedPty {
         pid: pi.dwProcessId,
-        host: ConsoleHost::Inbox,
+        host: console_host,
         process,
         job: job_handle,
         reader: Box::new(ChannelReader {

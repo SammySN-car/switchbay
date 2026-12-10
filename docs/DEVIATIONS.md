@@ -39,3 +39,21 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [03 §6.26](03-ipc-protocol.md#626-diagcollect) and [16 §1.6](16-runtime-self-checks.md#1-rules-for-all-checks).
 - **Current behavior.** `diag.collect` returns the complete contents of each available, valid capability cache file. The daemon and OS metadata, agent table, and optional redacted log and config sections are pending under C-23.
 - **Reason.** C-28 needs the named-pipe entry point to verify that diagnostics include the capability cache files.
+
+### C-24 — OpenConsole payload fetched by an explicit script, not by `app/src-tauri/build.rs`
+
+- **Spec reference:** [14 §4.2 C-24](14-implementation-plan.md#42-core-daemon-c) ("NuGet fetch of the pinned package in build", files `app/src-tauri/build.rs`, `scripts/fetch-conpty.ps1`) and [13 §3](13-repo-build-release.md#3-pinned-dependencies).
+- **What we did:** `scripts/fetch-conpty.ps1` downloads `Microsoft.Windows.Console.ConPTY 1.25.261109001` from nuget.org only, checks the nupkg SHA-512 against both nuget.org's published `packageHash` (catalog leaf) and the hash pinned in the script, extracts `conpty.dll` and `OpenConsole.exe` unchanged (Authenticode must be valid and signed by Microsoft), checks each file's SHA-256 against the pins in the script, and writes `payload-manifest.json` next to them. Default output: `.cache\conpty\<version>\<arch>\` (gitignored). `build.rs` is unchanged. CI runs the script before the workspace tests and in `conpty-openconsole`. The manifest's `version` field holds the package version for this dev payload; the host check (SC-H01) reads only the `files` entries for `conpty.dll` and `OpenConsole.exe`.
+- **Why:** a network download inside `build.rs` breaks `cargo build --offline` and `cargo clippy --offline`, and would run on every clean build. Packaging the files into the installer payload is P-01.
+
+### C-24 — VT-02 tests require the fetched payload
+
+- **Spec reference:** [14 §2 VT-02](14-implementation-plan.md#2-verification-and-regression-tests).
+- **What we did:** `crates/sb-testkit/tests/vt02_openconsole.rs` runs in the normal `cargo test --workspace` and fails (it does not skip) when the payload from `scripts/fetch-conpty.ps1` is missing; `SWITCHBAY_CONPTY_DIR` can point at another payload dir.
+- **Why:** a silently skipped VT-02 would hide a host regression. A fresh clone needs one `scripts/fetch-conpty.ps1` run before `cargo test`.
+
+### C-24 — `launch.json` `host` field pending C-09
+
+- **Spec reference:** [04 §1.2 step 2, §9](04-session-host.md#9-per-session-runtime-directory).
+- **What we did:** the host is reported in `SpawnedPty.host` and recorded in `host-caps.json` (SC-H01 `openconsole`, SC-H02 `passthrough`) at daemon start. `ConsoleHost::kind_str()` gives the `launch.json` / `conptyHost` value (`openconsole` / `inbox`); `launch.json` itself is written by the session manager (C-09), which does not exist yet.
+- **Why:** C-24 depends only on C-03; the per-session runtime directory is C-09.
