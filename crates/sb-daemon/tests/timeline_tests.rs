@@ -297,7 +297,7 @@ async fn timeline_cursor_covers_every_event_once() {
     }
     assert!(event_ids.windows(2).all(|ids| ids[0] > ids[1]));
     let empty = get_session_timeline(&store, &params).expect("past oldest event");
-    assert!(empty.events.is_empty());
+    assert_eq!(empty.events.len(), 0, "events: {:?}", empty.events);
     assert!(!empty.has_more);
     store.writer().shutdown().await.expect("close writer");
 }
@@ -386,17 +386,19 @@ async fn retention_expires_claims_before_timeline_and_preserves_cursor_semantics
         .await
         .expect("expire old timeline events and transitions");
     let page = get_session_timeline(&store, &params).expect("page after timeline retention");
-    assert!(page.events.is_empty());
+    assert_eq!(page.events.len(), 0, "events: {:?}", page.events);
     assert!(!page.has_more);
-    assert!(
+    assert_eq!(
         get_state_history(&store, SESSION_ID, 20)
             .expect("retained claims")
-            .is_empty()
+            .len(),
+        0
     );
-    assert!(
+    assert_eq!(
         get_state_transitions(&store, SESSION_ID, 20)
             .expect("retained transitions")
-            .is_empty()
+            .len(),
+        0
     );
     let remaining =
         get_session_timeline(&store, &session_timeline_params()).expect("retained timeline");
