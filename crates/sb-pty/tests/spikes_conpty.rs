@@ -5,7 +5,7 @@ use sb_pty::quote::{cmd_shim_command_line, quote_msvcrt, validate_shim_arg};
 use sb_pty::shim::{ParsedNpmShim, find_exe_on_path, parse_npm_shim};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -21,20 +21,13 @@ fn node_exe() -> PathBuf {
     find_exe_on_path("node", &path_env).expect("node.exe on PATH")
 }
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-pty-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
-}
-
 #[test]
 fn vt01_osc_passthrough_and_ordering_inbox_conpty() {
-    let dir = unique_temp_dir("vt01-osc");
-    let script_path = dir.join("osc_emit.js");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-pty-vt01-osc-")
+        .tempdir()
+        .expect("create temp dir");
+    let script_path = dir.path().join("osc_emit.js");
     std::fs::write(
         &script_path,
         r"
@@ -117,16 +110,17 @@ setTimeout(() => process.exit(0), 280);
         osc_pos < text_pos,
         "expected OSC before same-write text (osc={osc_pos}, text={text_pos})"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 #[allow(clippy::too_many_lines)]
 fn vt01_conhost_query_answers_swallows_and_dropped_input_oscs() {
-    let dir = unique_temp_dir("vt01-queries");
-    let log_path = dir.join("stdin.json");
-    let script_path = dir.join("queries.js");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-pty-vt01-queries-")
+        .tempdir()
+        .expect("create temp dir");
+    let log_path = dir.path().join("stdin.json");
+    let script_path = dir.path().join("queries.js");
     std::fs::write(
         &script_path,
         r"
@@ -242,8 +236,6 @@ setTimeout(() => {
         !stdin_text.contains("rgb:1111"),
         "inbox conhost must drop OSC 11 on input: {stdin_text:?}"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -434,7 +426,10 @@ fn vt04_shim_argv_matrix_node_direct_and_cmd_mode_through_real_conpty() {
         panic!("expected npm node shim, got {parsed:?}");
     };
 
-    let dir = unique_temp_dir("vt04-argv");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-pty-vt04-argv-")
+        .tempdir()
+        .expect("create temp dir");
 
     let cases: &[(&str, &[&str])] = &[
         ("plain", &["hello", "world"]),
@@ -478,7 +473,7 @@ fn vt04_shim_argv_matrix_node_direct_and_cmd_mode_through_real_conpty() {
     ];
 
     for (name, args) in cases {
-        let log_file = dir.join(format!("{name}.direct.json"));
+        let log_file = dir.path().join(format!("{name}.direct.json"));
         let mut full_args = vec!["argv".to_string(), log_file.to_string_lossy().into_owned()];
         full_args.extend(args.iter().map(|s| (*s).to_string()));
 
@@ -520,7 +515,7 @@ fn vt04_shim_argv_matrix_node_direct_and_cmd_mode_through_real_conpty() {
         if has_unsafe {
             assert!(cmd_shim_command_line(&shim, &full_args, false).is_err());
         } else {
-            let cmd_log = dir.join(format!("{name}.cmd.json"));
+            let cmd_log = dir.path().join(format!("{name}.cmd.json"));
             let mut cmd_args = vec!["argv".to_string(), cmd_log.to_string_lossy().into_owned()];
             cmd_args.extend(args.iter().map(|s| (*s).to_string()));
             let cmd_line = cmd_shim_command_line(&shim, &cmd_args, false).expect("valid cmd");
@@ -549,15 +544,16 @@ fn vt04_shim_argv_matrix_node_direct_and_cmd_mode_through_real_conpty() {
             assert_eq!(got_a, expected, "cmd mode mismatch on case {name}");
         }
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() {
-    let dir = unique_temp_dir("vt05-sig-tree");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-pty-vt05-sig-tree-")
+        .tempdir()
+        .expect("create temp dir");
     let shim = repo_root().join("spikes/fake-agent/npm-prefix/fakeagent.cmd");
-    let sig_log = dir.join("sig.log");
+    let sig_log = dir.path().join("sig.log");
 
     let cmd = cmd_shim_command_line(
         &shim,
@@ -601,7 +597,7 @@ fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() 
     // Now test tree kill: spawn node with 3 children (including detached) and TerminateJobObject.
     let node = node_exe();
     let fake_js = repo_root().join("spikes/fake-agent/fake-agent.js");
-    let tree_log = dir.join("tree.log");
+    let tree_log = dir.path().join("tree.log");
     let tree_cmd = format!(
         "{} {} tree {} 3",
         quote_msvcrt(node.to_str().expect("utf8")),
@@ -640,8 +636,6 @@ fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() 
         after.is_empty(),
         "expected 0 surviving descendants after job kill, found {after:?}"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -667,9 +661,12 @@ fn vt05_recovers_from_inherited_ctrl_c_ignore() {
         return;
     }
 
-    let dir = unique_temp_dir("vt05-inherited-ignore");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-pty-vt05-inherited-ignore-")
+        .tempdir()
+        .expect("create temp dir");
     let shim = repo_root().join("spikes/fake-agent/npm-prefix/fakeagent.cmd");
-    let sig_log = dir.join("sig.log");
+    let sig_log = dir.path().join("sig.log");
 
     let cmd = cmd_shim_command_line(
         &shim,
@@ -700,7 +697,6 @@ fn vt05_recovers_from_inherited_ctrl_c_ignore() {
 
     let _res = session.close_and_collect(Duration::from_secs(5));
     let sig_contents = std::fs::read_to_string(&sig_log).expect("read sig.log");
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         sig_contents.contains("SIGINT"),
         "expected SIGINT in log from CREATE_NEW_PROCESS_GROUP parent: {sig_contents}"

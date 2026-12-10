@@ -3,7 +3,7 @@
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use sb_adapters::detect::{
     COPILOT_SHIM_TEXT, DetectOutcome, SearchEnv, ShimLaunch, VERSION_PROBE_TIMEOUT, VersionCache,
@@ -14,15 +14,11 @@ use sb_protocol::{AgentKind, LaunchMode};
 const NPM_NODE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\SCRIPT\" %*\r\n";
 const NPM_EXE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n";
 
-fn temp_root(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("sb-detect-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    dir
+fn temp_root(label: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("sb-detect-{label}-"))
+        .tempdir()
+        .expect("create detection fixture")
 }
 
 fn touch(path: &Path, content: &str) {
@@ -53,7 +49,8 @@ fn found(outcome: DetectOutcome) -> sb_adapters::detect::DetectedExe {
 
 #[test]
 fn extension_order_exe_cmd_bat_com_and_ignores_extensionless_and_ps1() {
-    let root = temp_root("ext");
+    let fixture = temp_root("ext");
+    let root = fixture.path();
     let dir = root.join("bin");
     touch(&dir.join("codex"), "#!/bin/sh\n");
     touch(&dir.join("codex.ps1"), "Write-Output 1");
@@ -86,12 +83,12 @@ fn extension_order_exe_cmd_bat_com_and_ignores_extensionless_and_ps1() {
     assert!(d.path.ends_with("codex.exe"));
     assert_eq!(d.kind, AgentKind::Exe);
     assert_eq!(d.launch, ShimLaunch::Direct);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn path_dirs_come_before_well_known_dirs_which_are_searched_when_not_on_path() {
-    let root = temp_root("order");
+    let fixture = temp_root("order");
+    let root = fixture.path();
     let path_dir = root.join("onpath");
     let appdata = root.join("AppData").join("Roaming");
     let profile = root.join("profile");
@@ -137,12 +134,12 @@ fn path_dirs_come_before_well_known_dirs_which_are_searched_when_not_on_path() {
         .filter(|s| s.dir == appdata.join("npm"))
         .count();
     assert_eq!(n, 1);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn agy_searches_localappdata_then_ide_managed_gemini_bin() {
-    let root = temp_root("agy");
+    let fixture = temp_root("agy");
+    let root = fixture.path();
     let profile = root.join("profile");
     let local = root.join("local");
     touch(&profile.join(".gemini").join("bin").join("agy.exe"), "MZ");
@@ -165,12 +162,12 @@ fn agy_searches_localappdata_then_ide_managed_gemini_bin() {
         detect("claude", &["agy"], None, &env),
         DetectOutcome::NotInstalled
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn configured_path_must_exist_and_end_in_exe_cmd_or_bat() {
-    let root = temp_root("cfg");
+    let fixture = temp_root("cfg");
+    let root = fixture.path();
     let ps1 = root.join("claude.ps1");
     touch(&ps1, "x");
     assert!(matches!(
@@ -191,12 +188,12 @@ fn configured_path_must_exist_and_end_in_exe_cmd_or_bat() {
         &SearchEnv::default(),
     ));
     assert_eq!(d.path, exe);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn normalisation_strips_trailing_whitespace_and_expands_short_names() {
-    let root = temp_root("norm");
+    let fixture = temp_root("norm");
+    let root = fixture.path();
     let long_dir = root.join("A Long Directory Name For 8dot3");
     let exe = long_dir.join("claude.exe");
     touch(&exe, "MZ");
@@ -216,12 +213,12 @@ fn normalisation_strips_trailing_whitespace_and_expands_short_names() {
     }
     let relative = PathBuf::from(".").join("x.exe");
     assert!(sb_pty::winenv::normalize_path(&relative).is_absolute());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn npm_node_shim_is_node_direct_and_probe_parses_codex_version() {
-    let root = temp_root("nodedirect");
+    let fixture = temp_root("nodedirect");
+    let root = fixture.path();
     let npm = root.join("npm");
     touch(
         &npm.join("codex.cmd"),
@@ -250,12 +247,12 @@ fn npm_node_shim_is_node_direct_and_probe_parses_codex_version() {
         probe_version("codex", &d, None, VERSION_PROBE_TIMEOUT),
         VersionProbe::Version("0.174.0".to_string())
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn npm_exe_template_resolves_to_kind_exe_without_running() {
-    let root = temp_root("npmexe");
+    let fixture = temp_root("npmexe");
+    let root = fixture.path();
     let npm = root.join("npm");
     touch(&npm.join("opencode.cmd"), NPM_EXE_SHIM);
     let target = npm
@@ -272,12 +269,12 @@ fn npm_exe_template_resolves_to_kind_exe_without_running() {
         d.launch.capability_text().as_deref(),
         Some("Launch: native exe via npm shim")
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn unrecognised_cmd_shim_uses_cmd_mode_and_probe_parses_gemini_version() {
-    let root = temp_root("cmdmode");
+    let fixture = temp_root("cmdmode");
+    let root = fixture.path();
     let dir = root.join("custom bin");
     touch(
         &dir.join("gemini.cmd"),
@@ -295,12 +292,12 @@ fn unrecognised_cmd_shim_uses_cmd_mode_and_probe_parses_gemini_version() {
         probe_version("gemini", &d, None, VERSION_PROBE_TIMEOUT),
         VersionProbe::Version("0.55.1".to_string())
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn version_probe_times_out_and_kills_the_tree() {
-    let root = temp_root("timeout");
+    let fixture = temp_root("timeout");
+    let root = fixture.path();
     let dir = root.join("bin");
     touch(
         &dir.join("slow.cmd"),
@@ -316,7 +313,6 @@ fn version_probe_times_out_and_kills_the_tree() {
         "{:?}",
         start.elapsed()
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -341,7 +337,8 @@ fn version_regexes_match_the_recorded_outputs() {
 
 #[test]
 fn agy_version_cache_reprobes_only_when_mtime_or_size_change() {
-    let root = temp_root("cache");
+    let fixture = temp_root("cache");
+    let root = fixture.path();
     let exe = root.join("agy.exe");
     touch(&exe, "MZ v1");
     let cache = VersionCache::default();
@@ -365,7 +362,6 @@ fn agy_version_cache_reprobes_only_when_mtime_or_size_change() {
         VersionProbe::Version("1.6.0".into())
     );
     assert_eq!(calls, 2);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -405,7 +401,8 @@ fn registry_path_is_read_from_hklm_and_hkcu() {
 
 #[test]
 fn vt18_copilot_shim_is_excluded_and_never_executed() {
-    let root = temp_root("vt18-copilot");
+    let fixture = temp_root("vt18-copilot");
+    let root = fixture.path();
     let stub_dir = root
         .join("Microsoft VS Code")
         .join("bin")
@@ -445,12 +442,12 @@ fn vt18_copilot_shim_is_excluded_and_never_executed() {
     let env = env_with_path(vec![stub_dir, real.clone()]);
     let d = found(detect("generic", &["copilot"], None, &env));
     assert!(d.path.starts_with(&real));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn vt18_failing_version_probe_is_installed_broken_with_first_stderr_line() {
-    let root = temp_root("vt18-broken");
+    let fixture = temp_root("vt18-broken");
+    let root = fixture.path();
     let dir = root.join("bin");
     touch(
         &dir.join("aider.bat"),
@@ -471,7 +468,6 @@ fn vt18_failing_version_probe_is_installed_broken_with_first_stderr_line() {
         r.preset_text("aider"),
         "aider: installed but --version fails"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -481,7 +477,8 @@ fn vt18_opencode_version_parse() {
         Some("2.4.1")
     );
     assert_eq!(parse_version("opencode", "2.4.1"), None);
-    let root = temp_root("vt18-opencode");
+    let fixture = temp_root("vt18-opencode");
+    let root = fixture.path();
     let npm = root.join("npm");
     touch(
         &npm.join("opencode.cmd"),
@@ -499,5 +496,4 @@ fn vt18_opencode_version_parse() {
     let r = probe_version("opencode", &d, None, VERSION_PROBE_TIMEOUT);
     assert_eq!(r, VersionProbe::Version("2.4.1".to_string()));
     assert_eq!(r.preset_text("opencode"), "opencode: 2.4.1");
-    let _ = std::fs::remove_dir_all(&root);
 }

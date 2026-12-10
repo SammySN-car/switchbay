@@ -214,12 +214,13 @@ fn merge_patch_and_atomic_write_round_trip() {
         Some("bar")
     );
 
-    let dir = std::env::temp_dir().join(format!("sb-config-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    let cfg_path = dir.join("config.toml");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-config-test-")
+        .tempdir()
+        .expect("create config fixture");
+    let cfg_path = dir.path().join("config.toml");
     save_atomic(&updated, &cfg_path).expect("atomic save");
     let text = std::fs::read_to_string(&cfg_path).expect("read back");
     let reloaded: SwitchbayConfig = toml::from_str(&text).expect("parse saved toml");
     assert_eq!(reloaded, updated);
-    std::fs::remove_dir_all(&dir).ok();
 }

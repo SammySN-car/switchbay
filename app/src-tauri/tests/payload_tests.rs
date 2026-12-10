@@ -6,8 +6,11 @@ use switchbay_app_lib::payload::ensure_versioned_payload;
 
 #[test]
 fn app_copies_verifies_and_recovers_or_refuses_tampered_payload() {
-    let base = std::env::temp_dir().join(format!("sb-app-payload-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let temp = tempfile::Builder::new()
+        .prefix("sb-app-payload-")
+        .tempdir()
+        .expect("create payload test directory");
+    let base = temp.path();
     let install_dir = base.join("install");
     let data_bin_dir = base.join("data_bin");
     std::fs::create_dir_all(&install_dir).expect("mkdir install");
@@ -52,6 +55,4 @@ fn app_copies_verifies_and_recovers_or_refuses_tampered_payload() {
     let err = ensure_versioned_payload(&install_dir, &data_bin_dir, &manifest)
         .expect_err("tampered install dir must be refused");
     assert!(matches!(err, PayloadError::Tampered { .. }));
-
-    let _ = std::fs::remove_dir_all(&base);
 }

@@ -4,9 +4,10 @@
 
 #![allow(missing_docs)]
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use bytes::Bytes;
 use sb_ipc::frame::Frame;
@@ -18,15 +19,82 @@ use switchbay_app_lib::daemon_client::{
     DaemonBridge, DaemonMetadataFile, DaemonUiConfig, UiClientError,
 };
 use tokio::sync::watch;
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+};
+use windows::core::PWSTR;
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-u01-{label}-{}-{nanos}", std::process::id()));
-    create_dir_user_only(&dir).expect("create user-only dir");
+const FIXTURE_PID_FILE: &str = "fixture.pid";
+
+fn unique_temp_dir(label: &str) -> tempfile::TempDir {
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("sb-u01-{label}-"))
+        .tempdir()
+        .expect("create test directory");
+    create_dir_user_only(dir.path()).expect("create user-only dir");
     dir
+}
+
+struct FakeDaemonFixture<'a> {
+    pid_path: PathBuf,
+    exe: &'a Path,
+}
+
+impl FakeDaemonFixture<'_> {
+    fn running_process(&self) -> Option<OwnedHandle> {
+        let pid = std::fs::read_to_string(&self.pid_path).ok()?.parse().ok()?;
+        // SAFETY: Own the handle from OpenProcess and verify the image before stopping it.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
+                false,
+                pid,
+            )
+            .ok()?
+        };
+        // SAFETY: The Win32 handle is valid and ownership is transferred exactly once.
+        let process = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+        let mut image = [0_u16; 4096];
+        let mut len = 4096;
+        // SAFETY: The handle and UTF-16 output buffer remain valid for the query.
+        unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_FORMAT(0),
+                PWSTR(image.as_mut_ptr()),
+                &raw mut len,
+            )
+        }
+        .ok()?;
+        let image = String::from_utf16_lossy(&image[..usize::try_from(len).ok()?]);
+        let verified =
+            std::fs::canonicalize(image).ok()? == std::fs::canonicalize(self.exe).ok()?;
+        verified.then_some(process)
+    }
+}
+
+impl Drop for FakeDaemonFixture<'_> {
+    fn drop(&mut self) {
+        if let Some(process) = self.running_process() {
+            let handle = HANDLE(process.as_raw_handle());
+            // SAFETY: The owned process handle is valid and its image was verified.
+            if unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT {
+                let stop = unsafe { TerminateProcess(handle, 1) };
+                let wait = unsafe { WaitForSingleObject(handle, 5000) };
+                if wait != WAIT_OBJECT_0 {
+                    eprintln!("stop staged fake daemon: terminate {stop:?}, wait {wait:?}");
+                }
+            }
+        }
+    }
+}
+
+fn wait_for_fake_daemon_exit(process: &OwnedHandle) {
+    // SAFETY: The caller owns the process handle throughout the wait.
+    let wait = unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 5000) };
+    assert_eq!(wait, WAIT_OBJECT_0, "staged fake daemon did not exit");
 }
 
 fn write_fake_daemon_json(data_dir: &Path, meta: &DaemonMetadataFile) {
@@ -86,6 +154,11 @@ impl RpcHandler for MockDaemonHandler {
 fn run_fake_daemon_mode() -> ! {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let data_dir = PathBuf::from(std::env::var("SWITCHBAY_DATA_DIR").expect("data dir"));
+    std::fs::write(
+        data_dir.join(FIXTURE_PID_FILE),
+        std::process::id().to_string(),
+    )
+    .expect("publish fixture process ID");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -123,16 +196,21 @@ fn run_fake_daemon_mode() -> ! {
 }
 
 async fn ui_spawns_daemon_when_absent_and_relays_rpc_notify_binary_and_reconnect() {
-    let dir = unique_temp_dir("spawn-relay");
+    let temp = unique_temp_dir("spawn-relay");
+    let dir = temp.path();
     let ver_dir = dir.join("bin").join(env!("CARGO_PKG_VERSION"));
     create_dir_user_only(&ver_dir).expect("mkdir version bin");
 
     let self_exe = std::env::current_exe().expect("current_exe");
     let staged_daemon = ver_dir.join("switchbayd.exe");
     std::fs::copy(&self_exe, &staged_daemon).expect("copy staged daemon");
+    let fake_daemon = FakeDaemonFixture {
+        pid_path: dir.join(FIXTURE_PID_FILE),
+        exe: &staged_daemon,
+    };
 
     let cfg = DaemonUiConfig {
-        data_dir: dir.clone(),
+        data_dir: dir.to_path_buf(),
         daemon_exe: None,
         verify_exe_match: true,
         auto_spawn: true,
@@ -194,10 +272,13 @@ async fn ui_spawns_daemon_when_absent_and_relays_rpc_notify_binary_and_reconnect
     assert_eq!(&got_frames[1][9..], b"OUT!");
 
     // 3. Disconnect & reconnect after daemon restart.
+    let first_process = fake_daemon.running_process().expect("first fake daemon");
     let _ = bridge
         .rpc("daemon.shutdown", json!({ "force": true }))
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_for_fake_daemon_exit(&first_process);
+    drop(first_process);
+    std::fs::remove_file(&fake_daemon.pid_path).expect("reset fixture process ID");
     let _ = std::fs::remove_file(dir.join("run").join("daemon.json"));
     bridge.disconnect().await;
 
@@ -211,15 +292,17 @@ async fn ui_spawns_daemon_when_absent_and_relays_rpc_notify_binary_and_reconnect
         "reconnected to freshly spawned daemon"
     );
 
+    let second_process = fake_daemon.running_process().expect("second fake daemon");
     let _ = bridge
         .rpc("daemon.shutdown", json!({ "force": true }))
         .await;
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let _ = std::fs::remove_dir_all(&dir);
+    wait_for_fake_daemon_exit(&second_process);
+    bridge.disconnect().await;
 }
 
 async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
-    let dir = unique_temp_dir("mismatch");
+    let temp = unique_temp_dir("mismatch");
+    let dir = temp.path();
     let ver_dir = dir.join("bin").join(env!("CARGO_PKG_VERSION"));
     create_dir_user_only(&ver_dir).expect("mkdir version bin");
 
@@ -242,7 +325,7 @@ async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
 
     // Case A: PID in daemon.json does NOT match actual pipe peer PID -> must REFUSE (`server_pid_mismatch`).
     write_fake_daemon_json(
-        &dir,
+        dir,
         &DaemonMetadataFile {
             pid: std::process::id().wrapping_add(777),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -254,7 +337,7 @@ async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
     );
 
     let bridge = DaemonBridge::new(DaemonUiConfig {
-        data_dir: dir.clone(),
+        data_dir: dir.to_path_buf(),
         daemon_exe: None,
         verify_exe_match: false,
         auto_spawn: false,
@@ -274,7 +357,7 @@ async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
     let staged_exe = ver_dir.join("switchbayd.exe");
     std::fs::copy(std::env::current_exe().expect("current_exe"), &staged_exe).expect("stage exe");
     write_fake_daemon_json(
-        &dir,
+        dir,
         &DaemonMetadataFile {
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -285,7 +368,7 @@ async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
         },
     );
     let bridge_exe = DaemonBridge::new(DaemonUiConfig {
-        data_dir: dir.clone(),
+        data_dir: dir.to_path_buf(),
         daemon_exe: None,
         verify_exe_match: true,
         auto_spawn: false,
@@ -302,7 +385,6 @@ async fn ui_refuses_daemon_when_pid_or_exe_path_mismatches_daemon_json() {
 
     let _ = shutdown_tx.send(true);
     let _ = server_task.await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn main() {

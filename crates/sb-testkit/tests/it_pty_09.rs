@@ -5,7 +5,7 @@ use sb_pty::quote::{cmd_shim_command_line, quote_msvcrt};
 use sb_pty::shim::{ParsedNpmShim, find_exe_on_path, parse_npm_shim};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -20,16 +20,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .expect("repo root")
         .to_path_buf()
-}
-
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-it09-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
 }
 
 fn run_ctrl_helper(
@@ -61,7 +51,10 @@ fn run_ctrl_helper(
 
 #[test]
 fn it_pty_09_ctrl_break_and_ctrl_c_via_group0_helper() {
-    let dir = unique_temp_dir("it-pty-09");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-it09-it-pty-09-")
+        .tempdir()
+        .expect("create temp dir");
     let fake_agent = env!("CARGO_BIN_EXE_fake-agent");
 
     // 1. Direct child + CTRL_BREAK + group 0 -> agent receives SIG:SIGBREAK, helper exits 0.
@@ -137,7 +130,7 @@ fn it_pty_09_ctrl_break_and_ctrl_c_via_group0_helper() {
             ParsedNpmShim::Node { .. }
         ));
         let _node = find_exe_on_path("node", &path_env).expect("node on PATH");
-        let log_path = dir.join("shim-break.log");
+        let log_path = dir.path().join("shim-break.log");
         let cmd = cmd_shim_command_line(
             &shim,
             &[
@@ -169,6 +162,4 @@ fn it_pty_09_ctrl_break_and_ctrl_c_via_group0_helper() {
             "expected SIGBREAK in shim log: {log_str}"
         );
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -8,9 +8,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use sb_pty::direct::{ConsoleHost, JobDrainOutcome, PtySize, SpawnRequest, spawn};
+use sb_pty::direct::{ConsoleHost, JobDrainOutcome, JobHandle, PtySize, SpawnRequest, spawn};
 use sb_pty::probe::list_descendant_pids;
 use sb_pty::quote::{cmd_shim_command_line, quote_msvcrt};
 use sb_pty::shim::find_exe_on_path;
@@ -29,14 +29,36 @@ fn node_exe() -> PathBuf {
     find_exe_on_path("node", &path_env).expect("node.exe on PATH")
 }
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-itpty-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
+// Tear down the job before TempDir removes the child's current directory, including
+// when an assertion unwinds before the test reaches its explicit close.
+struct PtyCleanup<'a> {
+    job: &'a JobHandle,
+    closer: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl<'a> PtyCleanup<'a> {
+    fn new(job: &'a JobHandle, closer: Box<dyn FnOnce() + Send>) -> Self {
+        Self {
+            job,
+            closer: Some(closer),
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(closer) = self.closer.take() {
+            closer();
+        }
+    }
+}
+
+impl Drop for PtyCleanup<'_> {
+    fn drop(&mut self) {
+        if self.job.drain_until_empty(Duration::ZERO) != JobDrainOutcome::Empty {
+            let _ = self.job.terminate();
+            let _ = self.job.drain_until_empty(Duration::from_secs(5));
+        }
+        self.close();
+    }
 }
 
 fn wait_for_tree_pids(log_path: &Path, expected_kids: usize, timeout: Duration) -> Vec<u32> {
@@ -90,9 +112,12 @@ fn is_pid_alive(pid: u32) -> bool {
 
 #[test]
 fn it_pty_01_direct_spawn_echo_exit_code_and_no_startup_cpr() {
-    let dir = unique_temp_dir("itpty01");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty01-")
+        .tempdir()
+        .expect("create temp dir");
     let node = node_exe();
-    let script = dir.join("echo.js");
+    let script = dir.path().join("echo.js");
     std::fs::write(
         &script,
         r#"
@@ -117,12 +142,13 @@ setTimeout(() => process.exit(9), 5000);
     let spawned = spawn(SpawnRequest {
         program: node,
         cmdline: OsString::from(cmdline),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("direct spawn");
 
+    let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
     assert_eq!(spawned.host, ConsoleHost::Inbox);
     let mut reader = spawned.reader;
     let mut writer = spawned.writer;
@@ -154,7 +180,7 @@ setTimeout(() => process.exit(9), 5000);
         JobDrainOutcome::Empty
     );
 
-    (spawned.closer)();
+    cleanup.close();
     drop(writer);
     let output = reader_join.join().expect("reader join");
     let out_str = String::from_utf8_lossy(&output);
@@ -164,15 +190,16 @@ setTimeout(() => process.exit(9), 5000);
         !out_str.contains("\x1b[6n"),
         "must not request startup CPR with flags 0x2: {out_str:?}"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn it_pty_03_direct_ctrl_c_cooked_and_raw() {
-    let dir = unique_temp_dir("itpty03");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty03-")
+        .tempdir()
+        .expect("create temp dir");
     let shim = repo_root().join("spikes/fake-agent/npm-prefix/fakeagent.cmd");
-    let sig_log = dir.join("sig.log");
+    let sig_log = dir.path().join("sig.log");
 
     let cmdline = cmd_shim_command_line(
         &shim,
@@ -191,12 +218,13 @@ fn it_pty_03_direct_ctrl_c_cooked_and_raw() {
     let spawned = spawn(SpawnRequest {
         program: cmd_exe,
         cmdline: OsString::from(cmdline),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("spawn shim");
 
+    let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
     let mut reader = spawned.reader;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let rj = thread::spawn(move || {
@@ -222,19 +250,21 @@ fn it_pty_03_direct_ctrl_c_cooked_and_raw() {
     let mut writer = spawned.writer;
     writer.write_all(b"\x03").expect("send Ctrl+C");
     let _ = spawned.process.wait(Duration::from_secs(5)).expect("wait");
-    (spawned.closer)();
+    cleanup.close();
     drop(writer);
     let _out = rj.join().expect("reader join");
 
     let log = std::fs::read_to_string(&sig_log).expect("read sig.log");
     assert!(log.contains("SIGINT"), "expected SIGINT in log: {log}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn it_pty_03_direct_raw_mode_receives_ctrl_c_byte() {
-    let dir = unique_temp_dir("itpty03-raw");
-    let raw_log = dir.join("raw.log");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty03-raw-")
+        .tempdir()
+        .expect("create temp dir");
+    let raw_log = dir.path().join("raw.log");
     let node = node_exe();
     let fake_js = repo_root().join("spikes/fake-agent/fake-agent.js");
     let raw_cmd = format!(
@@ -246,11 +276,12 @@ fn it_pty_03_direct_raw_mode_receives_ctrl_c_byte() {
     let raw_spawned = spawn(SpawnRequest {
         program: node,
         cmdline: OsString::from(raw_cmd),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("spawn raw sig");
+    let mut cleanup = PtyCleanup::new(&raw_spawned.job, raw_spawned.closer);
     let mut raw_reader = raw_spawned.reader;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let reader_handle = thread::spawn(move || {
@@ -275,7 +306,7 @@ fn it_pty_03_direct_raw_mode_receives_ctrl_c_byte() {
     raw_writer.write_all(b"\x03").expect("send 0x03");
     thread::sleep(Duration::from_millis(200));
     raw_spawned.job.terminate().expect("terminate raw");
-    (raw_spawned.closer)();
+    cleanup.close();
     drop(raw_writer);
     let _ = reader_handle.join();
     let raw_contents = std::fs::read_to_string(&raw_log).expect("read raw.log");
@@ -287,15 +318,17 @@ fn it_pty_03_direct_raw_mode_receives_ctrl_c_byte() {
         !raw_contents.contains("SIGINT"),
         "raw mode must not turn 0x03 into SIGINT: {raw_contents}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn it_pty_04_kill_tree_with_detached_grandchild_zero_orphans() {
-    let dir = unique_temp_dir("itpty04-tree");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty04-tree-")
+        .tempdir()
+        .expect("create temp dir");
     let node = node_exe();
     let fake_js = repo_root().join("spikes/fake-agent/fake-agent.js");
-    let tree_log = dir.join("tree.log");
+    let tree_log = dir.path().join("tree.log");
     let cmdline = format!(
         "{} {} tree {} 3",
         quote_msvcrt(node.to_str().expect("utf8")),
@@ -306,12 +339,13 @@ fn it_pty_04_kill_tree_with_detached_grandchild_zero_orphans() {
     let spawned = spawn(SpawnRequest {
         program: node,
         cmdline: OsString::from(cmdline),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("spawn tree");
 
+    let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
     let mut reader = spawned.reader;
     let rj = thread::spawn(move || {
         let mut buf = [0_u8; 4096];
@@ -332,7 +366,7 @@ fn it_pty_04_kill_tree_with_detached_grandchild_zero_orphans() {
         spawned.job.drain_until_empty(Duration::from_secs(2)),
         JobDrainOutcome::Empty
     );
-    (spawned.closer)();
+    cleanup.close();
     drop(spawned.writer);
     let _ = rj.join();
 
@@ -344,8 +378,6 @@ fn it_pty_04_kill_tree_with_detached_grandchild_zero_orphans() {
     for pid in pids {
         assert!(!is_pid_alive(pid), "detached/child PID {pid} survived");
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -376,8 +408,11 @@ fn it_pty_04_daemon_crash_mid_session_closes_job_and_tree() {
         std::process::abort();
     }
 
-    let dir = unique_temp_dir("itpty04-crash");
-    let tree_log = dir.join("crash-tree.log");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty04-crash-")
+        .tempdir()
+        .expect("create temp dir");
+    let tree_log = dir.path().join("crash-tree.log");
     let exe = std::env::current_exe().expect("current test exe");
     let out = Command::new(exe)
         .args([
@@ -385,7 +420,7 @@ fn it_pty_04_daemon_crash_mid_session_closes_job_and_tree() {
             "it_pty_04_daemon_crash_mid_session_closes_job_and_tree",
         ])
         .env("SB_CRASH_DAEMON_LOG", &tree_log)
-        .env("SB_CRASH_DAEMON_DIR", &dir)
+        .env("SB_CRASH_DAEMON_DIR", dir.path())
         .output()
         .expect("spawn crash daemon helper");
     assert!(
@@ -401,15 +436,16 @@ fn it_pty_04_daemon_crash_mid_session_closes_job_and_tree() {
             "process PID {pid} leaked after simulated daemon crash"
         );
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn it_pty_resize_during_heavy_output() {
-    let dir = unique_temp_dir("itpty-resize");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty-resize-")
+        .tempdir()
+        .expect("create temp dir");
     let node = node_exe();
-    let script = dir.join("flood.js");
+    let script = dir.path().join("flood.js");
     std::fs::write(
         &script,
         r#"
@@ -429,12 +465,13 @@ process.stdout.write("FLOOD_COMPLETE\r\n");
     let spawned = spawn(SpawnRequest {
         program: node,
         cmdline: OsString::from(cmdline),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("spawn flood");
 
+    let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
     let mut reader = spawned.reader;
     let rj = thread::spawn(move || {
         let mut all = Vec::new();
@@ -457,19 +494,21 @@ process.stdout.write("FLOOD_COMPLETE\r\n");
 
     assert!(spawned.process.wait(Duration::from_secs(10)).expect("wait"));
     assert_eq!(spawned.process.process_exit_code().expect("code"), 0);
-    (spawned.closer)();
+    cleanup.close();
     drop(spawned.writer);
     let out = rj.join().expect("reader join");
     let text = String::from_utf8_lossy(&out);
     assert!(text.contains("FLOOD_COMPLETE"), "missing end marker");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn it_pty_close_on_separate_thread_never_deadlocks_sc_h07() {
-    let dir = unique_temp_dir("itpty-close-sc-h07");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty-close-sc-h07-")
+        .tempdir()
+        .expect("create temp dir");
     let node = node_exe();
-    let script = dir.join("noisy.js");
+    let script = dir.path().join("noisy.js");
     std::fs::write(
         &script,
         r#"
@@ -489,12 +528,13 @@ setTimeout(() => process.exit(0), 2000);
     let spawned = spawn(SpawnRequest {
         program: node,
         cmdline: OsString::from(cmdline),
-        cwd: dir.clone(),
+        cwd: dir.path().to_path_buf(),
         env: BTreeMap::new(),
         size: PtySize { cols: 80, rows: 24 },
     })
     .expect("spawn noisy");
 
+    let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
     let mut reader = spawned.reader;
     let rj = thread::spawn(move || {
         let mut total = 0_usize;
@@ -511,7 +551,7 @@ setTimeout(() => process.exit(0), 2000);
     thread::sleep(Duration::from_millis(150));
     // Close ConPTY while child is still emitting & reader drains concurrently (`04 §1.3`).
     let t0 = Instant::now();
-    (spawned.closer)();
+    cleanup.close();
     let close_elapsed = t0.elapsed();
     assert!(
         close_elapsed < Duration::from_secs(5),
@@ -521,8 +561,6 @@ setTimeout(() => process.exit(0), 2000);
     drop(spawned.writer);
     let bytes = rj.join().expect("reader reached clean EOF");
     assert!(bytes > 0, "expected streamed bytes before close EOF");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -549,6 +587,7 @@ fn it_pty_10_stdio_isolation_parent_stdout_untouched() {
             size: PtySize { cols: 80, rows: 24 },
         })
         .expect("spawn isolated");
+        let mut cleanup = PtyCleanup::new(&spawned.job, spawned.closer);
         let mut reader = spawned.reader;
         let rj = thread::spawn(move || {
             let mut buf = Vec::new();
@@ -556,7 +595,7 @@ fn it_pty_10_stdio_isolation_parent_stdout_untouched() {
             buf
         });
         assert!(spawned.process.wait(Duration::from_secs(5)).expect("wait"));
-        (spawned.closer)();
+        cleanup.close();
         drop(spawned.writer);
         let bytes = rj.join().expect("reader join");
         let s = String::from_utf8_lossy(&bytes);
@@ -564,8 +603,11 @@ fn it_pty_10_stdio_isolation_parent_stdout_untouched() {
         return;
     }
 
-    let dir = unique_temp_dir("itpty10-stdio");
-    let redirected_out = dir.join("parent_stdout.txt");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-itpty-itpty10-stdio-")
+        .tempdir()
+        .expect("create temp dir");
+    let redirected_out = dir.path().join("parent_stdout.txt");
     let out_file = std::fs::File::create(&redirected_out).expect("create out");
     let err_file = out_file.try_clone().expect("clone err");
 
@@ -575,7 +617,7 @@ fn it_pty_10_stdio_isolation_parent_stdout_untouched() {
             "--exact",
             "it_pty_10_stdio_isolation_parent_stdout_untouched",
         ])
-        .env("SB_STDIO_ISO_DIR", &dir)
+        .env("SB_STDIO_ISO_DIR", dir.path())
         .stdout(Stdio::from(out_file))
         .stderr(Stdio::from(err_file))
         .status()
@@ -587,5 +629,4 @@ fn it_pty_10_stdio_isolation_parent_stdout_untouched() {
         !leaked.contains("CONPTY_ONLY_MARKER_771"),
         "ConPTY child output leaked into parent redirected stdout/stderr: {leaked:?}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

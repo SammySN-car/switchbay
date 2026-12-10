@@ -88,7 +88,11 @@ mod tests {
         }
 
         // The child runs only the option parser and data-path resolver, with an isolated environment.
-        let data_dir = std::env::temp_dir().join(format!("sb-options-{}", std::process::id()));
+        let temp = tempfile::Builder::new()
+            .prefix("sb-options-")
+            .tempdir()
+            .expect("create option parser test directory");
+        let data_dir = temp.path().join("data");
         let output = Command::new(std::env::current_exe().expect("test executable"))
             .args([
                 "--exact",

@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -24,50 +22,44 @@ const BANNED: [char; 5] = ['"', '%', '\r', '\n', '\0'];
 const NPM_NODE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     npm_shim: PathBuf,
     plain_shim: PathBuf,
 }
 
-fn fixture() -> &'static Fixture {
-    static F: OnceLock<Fixture> = OnceLock::new();
-    F.get_or_init(|| {
-        // Fixed name: each run replaces the previous fixture instead of leaking a copy per run.
-        let root = std::env::temp_dir().join("sb it02 shim dir");
-        let _ = std::fs::remove_dir_all(&root);
-        let npm = root.join("npm prefix");
-        std::fs::create_dir_all(npm.join("node_modules").join("fake")).expect("mkdir npm");
-        let fake = PathBuf::from(env!("CARGO_BIN_EXE_fake-agent"));
-        std::fs::copy(&fake, npm.join("node.exe")).expect("copy fake-agent as node.exe");
-        std::fs::write(
-            npm.join("node_modules").join("fake").join("cli.js"),
-            "// entry\n",
-        )
-        .expect("script");
-        let npm_shim = npm.join("fakeagent.cmd");
-        std::fs::write(&npm_shim, NPM_NODE_SHIM).expect("npm shim");
-        let plain_shim = root.join("plain agent.cmd");
-        std::fs::write(
-            &plain_shim,
-            format!("@echo off\r\n\"{}\" %*\r\n", fake.display()),
-        )
-        .expect("plain shim");
-        Fixture {
-            root,
-            npm_shim,
-            plain_shim,
-        }
-    })
+fn fixture() -> Fixture {
+    let root = tempfile::Builder::new()
+        .prefix("sb it02 shim dir ")
+        .tempdir()
+        .expect("create temp dir");
+    let npm = root.path().join("npm prefix");
+    std::fs::create_dir_all(npm.join("node_modules").join("fake")).expect("mkdir npm");
+    let fake = PathBuf::from(env!("CARGO_BIN_EXE_fake-agent"));
+    std::fs::copy(&fake, npm.join("node.exe")).expect("copy fake-agent as node.exe");
+    std::fs::write(
+        npm.join("node_modules").join("fake").join("cli.js"),
+        "// entry\n",
+    )
+    .expect("script");
+    let npm_shim = npm.join("fakeagent.cmd");
+    std::fs::write(&npm_shim, NPM_NODE_SHIM).expect("npm shim");
+    let plain_shim = root.path().join("plain agent.cmd");
+    std::fs::write(
+        &plain_shim,
+        format!("@echo off\r\n\"{}\" %*\r\n", fake.display()),
+    )
+    .expect("plain shim");
+    Fixture {
+        root,
+        npm_shim,
+        plain_shim,
+    }
 }
-
-static RUN: AtomicU32 = AtomicU32::new(0);
 
 /// Spawns `built` on the inbox host via the `DirectConptyBackend` and returns the argv that
 /// `fake-agent.exe` recorded (after `argv[0]`).
-fn run_and_record(built: &BuiltLaunch) -> Vec<String> {
-    let n = RUN.fetch_add(1, Ordering::SeqCst);
-    let record = fixture().root.join(format!("rec-{n}.json"));
-    let _ = std::fs::remove_file(&record);
+fn run_and_record(fixture: &Fixture, built: &BuiltLaunch) -> Vec<String> {
+    let record = fixture.root.path().join("record.json");
     let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     env.insert("SWITCHBAY_FAKE_RECORD_ONLY".into(), "1".into());
     env.insert(
@@ -78,7 +70,7 @@ fn run_and_record(built: &BuiltLaunch) -> Vec<String> {
         SpawnRequest {
             program: built.program.clone(),
             cmdline: built.cmdline.clone().into(),
-            cwd: fixture().root.clone(),
+            cwd: fixture.root.path().to_path_buf(),
             env,
             size: PtySize {
                 cols: 200,
@@ -94,11 +86,21 @@ fn run_and_record(built: &BuiltLaunch) -> Vec<String> {
         let _ = reader.read_to_end(&mut all);
         all
     });
-    let exited = spawned.process.wait(Duration::from_secs(15)).expect("wait");
-    assert!(exited, "launch did not exit: {}", built.cmdline);
-    let code = spawned.process.process_exit_code().expect("exit code");
+    let exited = spawned.process.wait(Duration::from_secs(15));
+    if !matches!(exited, Ok(true)) {
+        // The fixture contains the loaded node.exe and the child's current directory.
+        let _ = spawned.job.terminate();
+        let _ = spawned.process.wait(Duration::from_secs(5));
+        let _ = spawned.job.drain_until_empty(Duration::from_secs(5));
+    }
     (spawned.closer)();
     let out = pump.join().expect("pump");
+    assert!(
+        exited.expect("wait"),
+        "launch did not exit: {}",
+        built.cmdline
+    );
+    let code = spawned.process.process_exit_code().expect("exit code");
     assert_eq!(
         code,
         0,
@@ -112,14 +114,14 @@ fn run_and_record(built: &BuiltLaunch) -> Vec<String> {
     serde_json::from_value(rec["argv"].clone()).expect("argv array")
 }
 
-fn node_direct(args: &[String]) -> Vec<String> {
-    let built = build_shim_launch(&fixture().npm_shim, args, NpmShimMode::Auto, "")
+fn node_direct(fixture: &Fixture, args: &[String]) -> Vec<String> {
+    let built = build_shim_launch(&fixture.npm_shim, args, NpmShimMode::Auto, "")
         .expect("node-direct accepts all but NUL");
     let BuiltLaunchKind::NodeDirect { script } = &built.kind else {
         panic!("expected node-direct, got {:?}", built.kind);
     };
-    assert_eq!(built.program, fixture().npm_shim.with_file_name("node.exe"));
-    let mut got = run_and_record(&built);
+    assert_eq!(built.program, fixture.npm_shim.with_file_name("node.exe"));
+    let mut got = run_and_record(fixture, &built);
     assert_eq!(
         Path::new(&got.remove(0)),
         script.as_path(),
@@ -128,22 +130,22 @@ fn node_direct(args: &[String]) -> Vec<String> {
     got
 }
 
-fn cmd_mode(args: &[String]) -> Vec<String> {
-    let built = build_shim_launch(&fixture().plain_shim, args, NpmShimMode::Auto, "")
+fn cmd_mode(fixture: &Fixture, args: &[String]) -> Vec<String> {
+    let built = build_shim_launch(&fixture.plain_shim, args, NpmShimMode::Auto, "")
         .expect("allowed args pass cmd-mode validation");
     assert_eq!(
         built.kind,
         BuiltLaunchKind::Cmd,
         "unrecognised shim → cmd mode"
     );
-    run_and_record(&built)
+    run_and_record(fixture, &built)
 }
 
-fn forced_cmd_mode(args: &[String]) -> Vec<String> {
-    let built = build_shim_launch(&fixture().npm_shim, args, NpmShimMode::Cmd, "")
+fn forced_cmd_mode(fixture: &Fixture, args: &[String]) -> Vec<String> {
+    let built = build_shim_launch(&fixture.npm_shim, args, NpmShimMode::Cmd, "")
         .expect("allowed args pass cmd-mode validation");
     assert_eq!(built.kind, BuiltLaunchKind::Cmd);
-    let mut got = run_and_record(&built);
+    let mut got = run_and_record(fixture, &built);
     // The npm shim runs `node.exe <script> %*`, so the script comes first here too.
     got.remove(0);
     got
@@ -182,12 +184,13 @@ proptest! {
         args in prop::collection::vec(prop_oneof![allowed_arg(), tricky_arg(false)], 0..5),
         trailing in 0_usize..4,
     ) {
+        let fixture = fixture();
         let mut args = args;
         if let Some(last) = args.last_mut() {
             last.push_str(&"\\".repeat(trailing));
         }
-        prop_assert_eq!(&node_direct(&args), &args);
-        prop_assert_eq!(&cmd_mode(&args), &args);
+        prop_assert_eq!(&node_direct(&fixture, &args), &args);
+        prop_assert_eq!(&cmd_mode(&fixture, &args), &args);
     }
 
     /// Node-direct has no character restriction except NUL (`"`, `%`, CR, LF included).
@@ -195,12 +198,14 @@ proptest! {
     fn it_pty_02_node_direct_round_trips_cmd_banned_characters(
         args in prop::collection::vec(prop_oneof![node_direct_arg(), tricky_arg(true)], 1..4),
     ) {
-        prop_assert_eq!(&node_direct(&args), &args);
+        let fixture = fixture();
+        prop_assert_eq!(&node_direct(&fixture, &args), &args);
     }
 }
 
 #[test]
 fn it_pty_02_matrix_trailing_backslashes_forced_cmd_mode_and_rejections() {
+    let fixture = fixture();
     let matrix: Vec<String> = [
         "hello",
         "a b",
@@ -225,13 +230,13 @@ fn it_pty_02_matrix_trailing_backslashes_forced_cmd_mode_and_rejections() {
     .iter()
     .map(|s| (*s).to_string())
     .collect();
-    assert_eq!(node_direct(&matrix), matrix);
-    assert_eq!(cmd_mode(&matrix), matrix);
-    assert_eq!(forced_cmd_mode(&matrix), matrix);
+    assert_eq!(node_direct(&fixture, &matrix), matrix);
+    assert_eq!(cmd_mode(&fixture, &matrix), matrix);
+    assert_eq!(forced_cmd_mode(&fixture, &matrix), matrix);
 
     for bad in ["100%", "%PATH%", "say \"hi\"", "a\rb", "a\nb", "a\0b"] {
         let err = build_shim_launch(
-            &fixture().plain_shim,
+            &fixture.plain_shim,
             &[bad.to_string()],
             NpmShimMode::Auto,
             "",
@@ -244,8 +249,8 @@ fn it_pty_02_matrix_trailing_backslashes_forced_cmd_mode_and_rejections() {
         .iter()
         .map(|s| (*s).to_string())
         .collect();
-    assert_eq!(node_direct(&ok), ok);
-    let err = build_shim_launch(&fixture().npm_shim, &["a\0b".into()], NpmShimMode::Auto, "")
+    assert_eq!(node_direct(&fixture, &ok), ok);
+    let err = build_shim_launch(&fixture.npm_shim, &["a\0b".into()], NpmShimMode::Auto, "")
         .expect_err("NUL");
     assert_eq!(err.rpc_code(), -32017);
 }

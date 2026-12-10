@@ -322,9 +322,11 @@ async fn ipc_05_client_rejects_squatter_outside_expected_bin_dir() {
     tokio::spawn(listener.run(cfg, Arc::new(EchoRpcHandler), stop_rx));
 
     // A) Fake bin directory does NOT contain our test exe -> must reject before sending anything!
-    let fake_bin = std::env::temp_dir().join(format!("sb-fake-bin-{}", std::process::id()));
-    std::fs::create_dir_all(&fake_bin).expect("mkdir");
-    let err = IpcClient::connect_with_retry(&pipe, Some(&fake_bin), Duration::from_secs(1))
+    let fake_bin = tempfile::Builder::new()
+        .prefix("sb-fake-bin-")
+        .tempdir()
+        .expect("create fake bin directory");
+    let err = IpcClient::connect_with_retry(&pipe, Some(fake_bin.path()), Duration::from_secs(1))
         .await
         .err()
         .expect("must reject server outside <data>/bin");
@@ -332,7 +334,6 @@ async fn ipc_05_client_rejects_squatter_outside_expected_bin_dir() {
         err.to_string().contains("squatter_outside_bin_dir"),
         "unexpected error: {err}"
     );
-    let _ = std::fs::remove_dir_all(&fake_bin);
 
     // B) Parent directory of current test exe -> allowed!
     let exe_dir = std::env::current_exe()

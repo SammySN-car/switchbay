@@ -2,11 +2,11 @@
 //! OSC 7501 handshake end-to-end through the pinned package, plus the forced inbox fallback.
 //!
 //! The pinned payload comes from `scripts/fetch-conpty.ps1` (default `.cache\conpty\<ver>\x64\`,
-//! override with `SWITCHBAY_CONPTY_DIR`). Every test copies it into its own temp dir.
+//! override with `SWITCHBAY_CONPTY_DIR`). Fallback tests corrupt private copies of the payload.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use sb_pty::host::{
     HostExports, HostFallbackReason, HostSelection, OPENCONSOLE_VERSION, SC_H01_FALLBACK_TEXT,
@@ -46,22 +46,15 @@ fn pinned_payload_dir() -> PathBuf {
     dir
 }
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-vt02-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
-}
-
 /// Copies `conpty.dll`, `OpenConsole.exe` and `payload-manifest.json` into a fresh bin dir.
-fn staged_bin_dir(label: &str) -> PathBuf {
+fn staged_bin_dir(label: &str) -> tempfile::TempDir {
     let src = pinned_payload_dir();
-    let dir = unique_temp_dir(label);
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("sb-vt02-{label}-"))
+        .tempdir()
+        .expect("create temp dir");
     for name in ["conpty.dll", "OpenConsole.exe", "payload-manifest.json"] {
-        std::fs::copy(src.join(name), dir.join(name)).expect("copy payload file");
+        std::fs::copy(src.join(name), dir.path().join(name)).expect("copy payload file");
     }
     dir
 }
@@ -180,8 +173,7 @@ fn fake_agent() -> PathBuf {
 
 #[test]
 fn vt02_sc_h01_selects_bundled_openconsole_with_exact_capability_text() {
-    let bin = staged_bin_dir("select");
-    let sel = select_host(&bin);
+    let sel = select_host(&pinned_payload_dir());
     assert!(
         sel.is_openconsole(),
         "SC-H01 should pass with the pinned payload, got {sel:?}"
@@ -195,13 +187,11 @@ fn vt02_sc_h01_selects_bundled_openconsole_with_exact_capability_text() {
         sel.passthrough_text().as_deref(),
         Some("Passthrough mode: on")
     );
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
 fn vt02_openconsole_osc7501_query_reaches_daemon_reply_reaches_agent_root_record_arrives() {
-    let bin = staged_bin_dir("fd");
-    let sel = select_host(&bin);
+    let sel = select_host(&pinned_payload_dir());
     assert!(sel.is_openconsole(), "SC-H01 failed: {sel:?}");
     let run = run_on_host(&sel, &fake_agent(), &["fd"], true);
     eprintln!("VT-02 fd on {}: {:?}", host_label(&run.host), run.text());
@@ -231,7 +221,6 @@ fn vt02_openconsole_osc7501_query_reaches_daemon_reply_reaches_agent_root_record
         out.contains("\x1b]7501;state=working:app=fake-agent"),
         "root record must arrive after the handshake: {out:?}"
     );
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 fn assert_inbox_fallback(sel: &HostSelection, expected: &HostFallbackReason) {
@@ -260,51 +249,51 @@ fn assert_inbox_fallback(sel: &HostSelection, expected: &HostFallbackReason) {
 #[test]
 fn vt02_inbox_fallback_when_conpty_dll_missing() {
     let bin = staged_bin_dir("missing");
-    std::fs::remove_file(bin.join("conpty.dll")).expect("remove dll");
-    let sel = select_host(&bin);
+    std::fs::remove_file(bin.path().join("conpty.dll")).expect("remove dll");
+    let sel = select_host(bin.path());
     assert_inbox_fallback(
         &sel,
         &HostFallbackReason::MissingFile("conpty.dll".to_string()),
     );
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
 fn vt02_inbox_fallback_when_conpty_dll_tampered() {
     let bin = staged_bin_dir("tampered");
-    let dll = bin.join("conpty.dll");
+    let dll = bin.path().join("conpty.dll");
     let mut bytes = std::fs::read(&dll).expect("read dll");
     let last = bytes.len() - 1;
     bytes[last] ^= 0xff;
     std::fs::write(&dll, &bytes).expect("tamper dll");
-    let sel = select_host(&bin);
+    let sel = select_host(bin.path());
     assert_inbox_fallback(
         &sel,
         &HostFallbackReason::HashMismatch("conpty.dll".to_string()),
     );
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
 fn vt02_inbox_fallback_when_openconsole_exe_tampered_or_manifest_missing() {
     let bin = staged_bin_dir("tampered-exe");
-    std::fs::write(bin.join("OpenConsole.exe"), b"MZ not the pinned host").expect("tamper exe");
-    let sel = select_host(&bin);
+    std::fs::write(
+        bin.path().join("OpenConsole.exe"),
+        b"MZ not the pinned host",
+    )
+    .expect("tamper exe");
+    let sel = select_host(bin.path());
     assert_inbox_fallback(
         &sel,
         &HostFallbackReason::HashMismatch("OpenConsole.exe".to_string()),
     );
-    let _ = std::fs::remove_dir_all(&bin);
 
     let bin = staged_bin_dir("no-manifest");
-    std::fs::remove_file(bin.join("payload-manifest.json")).expect("remove manifest");
-    let sel = select_host(&bin);
+    std::fs::remove_file(bin.path().join("payload-manifest.json")).expect("remove manifest");
+    let sel = select_host(bin.path());
     assert!(
         matches!(sel.fallback_reason(), Some(HostFallbackReason::Manifest(_))),
         "{sel:?}"
     );
     assert_eq!(sel.capability_text(), SC_H01_FALLBACK_TEXT);
-    let _ = std::fs::remove_dir_all(&bin);
 }
 
 // ---- SC-H02: a host that rejects PASSTHROUGH_MODE (kernel32 wrapped as the "bundled" DLL) ----

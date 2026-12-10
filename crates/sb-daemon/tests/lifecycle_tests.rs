@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use sb_daemon::lifecycle::{
     EXIT_ALREADY_RUNNING, EXIT_ELEVATED_REFUSED, EXIT_OK, HKCU_RUN_VALUE_NAME, LifecycleError,
@@ -18,25 +18,19 @@ use serde_json::json;
 
 static DAEMON_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("sb-daemon-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
+fn unique_temp_dir(label: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("sb-daemon-{label}-"))
+        .tempdir()
+        .expect("create test directory")
 }
 
-struct ChildGuard(Option<Child>);
+struct ChildGuard(Child);
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        if let Some(ref mut ch) = self.0 {
-            let _ = ch.kill();
-            let _ = ch.wait();
-        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -44,7 +38,7 @@ fn spawn_daemon(
     data_dir: &std::path::Path,
     extra_env: &[(&str, &str)],
     extra_args: &[&str],
-) -> Child {
+) -> ChildGuard {
     let bin = env!("CARGO_BIN_EXE_switchbayd");
     let mut cmd = Command::new(bin);
     cmd.env("SWITCHBAY_DATA_DIR", data_dir)
@@ -55,7 +49,7 @@ fn spawn_daemon(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    cmd.spawn().expect("spawn switchbayd")
+    ChildGuard(cmd.spawn().expect("spawn switchbayd"))
 }
 
 fn wait_for_daemon_json(data_dir: &std::path::Path, timeout: Duration) -> DaemonMetadata {
@@ -74,7 +68,8 @@ fn wait_for_daemon_json(data_dir: &std::path::Path, timeout: Duration) -> Daemon
     }
 }
 
-fn wait_for_exit(child: &mut Child, timeout: Duration) -> i32 {
+fn wait_for_exit(guard: &mut ChildGuard, timeout: Duration) -> i32 {
+    let child = &mut guard.0;
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().expect("try_wait daemon") {
@@ -98,13 +93,12 @@ fn elevation_refusal_returns_exit_code_4() {
 
     let dir = unique_temp_dir("elevated");
     let mut child = spawn_daemon(
-        &dir,
+        dir.path(),
         &[("SWITCHBAY_TEST_ELEVATED", "1")],
         &["--test-elevated"],
     );
     let code = wait_for_exit(&mut child, Duration::from_secs(5));
     assert_eq!(code, 4, "elevated switchbayd must exit with code 4");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -113,15 +107,11 @@ async fn single_instance_mutex_rejects_second_daemon_with_exit_code_3() {
     let dir1 = unique_temp_dir("mutex-1");
     let dir2 = unique_temp_dir("mutex-2");
 
-    let mut d1_guard = ChildGuard(Some(spawn_daemon(
-        &dir1,
-        &[("SWITCHBAY_IDLE_EXIT_MS", "5000")],
-        &[],
-    )));
-    let meta = wait_for_daemon_json(&dir1, Duration::from_secs(5));
+    let mut d1_guard = spawn_daemon(dir1.path(), &[("SWITCHBAY_IDLE_EXIT_MS", "5000")], &[]);
+    let meta = wait_for_daemon_json(dir1.path(), Duration::from_secs(5));
 
     // Second instance in same user logon must hit mutex and exit with code 3.
-    let mut d2 = spawn_daemon(&dir2, &[], &[]);
+    let mut d2 = spawn_daemon(dir2.path(), &[], &[]);
     let code2 = wait_for_exit(&mut d2, Duration::from_secs(5));
     assert_eq!(
         code2, EXIT_ALREADY_RUNNING,
@@ -143,11 +133,10 @@ async fn single_instance_mutex_rejects_second_daemon_with_exit_code_3() {
     assert_eq!(res["ok"], json!(true));
     drop(client);
 
-    let mut ch1 = d1_guard.0.take().expect("d1");
-    assert_eq!(wait_for_exit(&mut ch1, Duration::from_secs(5)), EXIT_OK);
-
-    let _ = std::fs::remove_dir_all(&dir1);
-    let _ = std::fs::remove_dir_all(&dir2);
+    assert_eq!(
+        wait_for_exit(&mut d1_guard, Duration::from_secs(5)),
+        EXIT_OK
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -155,12 +144,12 @@ async fn idle_exit_stops_without_clients_and_stays_alive_while_connected() {
     let _guard = DAEMON_LOCK.lock().await;
     let dir = unique_temp_dir("idle-exit");
 
-    let mut d_guard = ChildGuard(Some(spawn_daemon(
-        &dir,
+    let mut d_guard = spawn_daemon(
+        dir.path(),
         &[("SWITCHBAY_IDLE_EXIT_MS", "250")],
         &["--started-by", "ui"],
-    )));
-    let meta = wait_for_daemon_json(&dir, Duration::from_secs(5));
+    );
+    let meta = wait_for_daemon_json(dir.path(), Duration::from_secs(5));
 
     // Connect before 250 ms and stay connected 450 ms (> idle timeout) -> must stay alive.
     let mut client = IpcClient::connect_with_retry(&meta.pipe, None, Duration::from_secs(3))
@@ -179,16 +168,13 @@ async fn idle_exit_stops_without_clients_and_stays_alive_while_connected() {
 
     // Drop last client; idle timeout 250 ms should cleanly exit code 0 and remove daemon.json.
     drop(client);
-    let mut ch = d_guard.0.take().expect("daemon child");
-    assert_eq!(wait_for_exit(&mut ch, Duration::from_secs(5)), EXIT_OK);
+    assert_eq!(wait_for_exit(&mut d_guard, Duration::from_secs(5)), EXIT_OK);
     assert!(
-        !SwitchbayPaths::from_data_dir(dir.clone())
+        !SwitchbayPaths::from_data_dir(dir.path().to_path_buf())
             .daemon_json_path()
             .exists(),
         "daemon.json should be cleaned up on exit"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -196,15 +182,15 @@ async fn shutdown_refuses_live_sessions_unless_force_true() {
     let _guard = DAEMON_LOCK.lock().await;
     let dir = unique_temp_dir("shutdown-live");
 
-    let mut d_guard = ChildGuard(Some(spawn_daemon(
-        &dir,
+    let mut d_guard = spawn_daemon(
+        dir.path(),
         &[
             ("SWITCHBAY_IDLE_EXIT_MS", "5000"),
             ("SWITCHBAY_TEST_LIVE_SESSIONS", "1"),
         ],
         &[],
-    )));
-    let meta = wait_for_daemon_json(&dir, Duration::from_secs(5));
+    );
+    let meta = wait_for_daemon_json(dir.path(), Duration::from_secs(5));
 
     let mut client = IpcClient::connect_with_retry(&meta.pipe, None, Duration::from_secs(3))
         .await
@@ -230,9 +216,7 @@ async fn shutdown_refuses_live_sessions_unless_force_true() {
     assert_eq!(ok["ok"], json!(true));
     drop(client);
 
-    let mut ch = d_guard.0.take().expect("daemon child");
-    assert_eq!(wait_for_exit(&mut ch, Duration::from_secs(5)), EXIT_OK);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(wait_for_exit(&mut d_guard, Duration::from_secs(5)), EXIT_OK);
 }
 
 #[test]
@@ -262,21 +246,25 @@ fn old_bin_dir_cleanup_keeps_current_running_and_three_newest() {
     let dir = unique_temp_dir("bin-cleanup");
     let versions = ["0.0.1", "0.0.2", "0.0.3", "0.0.4", "0.0.5", "0.1.0"];
     for v in &versions {
-        std::fs::create_dir_all(dir.join(v)).expect("mkdir version");
+        std::fs::create_dir_all(dir.path().join(v)).expect("mkdir version");
         std::thread::sleep(Duration::from_millis(20));
     }
 
     // Mark 0.0.1 as still running an active process so it MUST NOT be removed.
-    let running = vec![(9999_u32, dir.join("0.0.1").join("switchbayd.exe"))];
-    let removed = cleanup_old_bin_dirs(&dir, "0.1.0", &running, 3);
+    let running = vec![(9999_u32, dir.path().join("0.0.1").join("switchbayd.exe"))];
+    let removed = cleanup_old_bin_dirs(dir.path(), "0.1.0", &running, 3);
 
-    assert!(dir.join("0.1.0").exists(), "current version preserved");
-    assert!(dir.join("0.0.1").exists(), "running version preserved");
+    assert!(
+        dir.path().join("0.1.0").exists(),
+        "current version preserved"
+    );
+    assert!(
+        dir.path().join("0.0.1").exists(),
+        "running version preserved"
+    );
     assert!(!removed.is_empty(), "oldest unused dirs cleaned up");
     assert!(
-        !dir.join("0.0.2").exists(),
+        !dir.path().join("0.0.2").exists(),
         "stale unused 0.0.2 should be deleted"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

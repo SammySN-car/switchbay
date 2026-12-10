@@ -15,3 +15,6 @@ sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
 sb-state = { path = "../sb-state" }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

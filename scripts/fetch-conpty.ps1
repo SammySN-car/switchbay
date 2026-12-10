@@ -56,7 +56,8 @@ $entries = @{
   'OpenConsole.exe' = "build/native/runtimes/$Arch/OpenConsole.exe"
 }
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("sb-conpty-" + [guid]::NewGuid().ToString('N'))
+$tempRoot = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName
+$work = Join-Path $tempRoot ("switchbay-conpty-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
   $nupkg = Join-Path $work "$lowerId.$Version.nupkg"
@@ -119,5 +120,11 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $OutDir 'payload-manifest.json'), $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "Wrote $OutDir\payload-manifest.json"
 } finally {
-  Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
+  $downloadDir = Get-Item -LiteralPath $work
+  if (-not $downloadDir.PSIsContainer -or
+      $downloadDir.Parent.FullName.TrimEnd('\') -ne $tempRoot.TrimEnd('\') -or
+      ($downloadDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Unexpected download directory: $work"
+  }
+  Remove-Item -Recurse -Force -LiteralPath $downloadDir.FullName
 }

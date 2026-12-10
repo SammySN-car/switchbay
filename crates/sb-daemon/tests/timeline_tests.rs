@@ -2,9 +2,12 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/database_temp_dir.rs"]
+mod database_temp_dir;
+
+use database_temp_dir::DatabaseTempDir;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use sb_config::RetentionConfig;
 use sb_daemon::timeline::{
@@ -22,16 +25,6 @@ const RUN_ID: &str = "run_c19";
 const PROMPT_TOKEN: &str = "sk-proj-syntheticFixtureToken0000";
 const REDACTED_PROMPT: &str = "Submitted prompt npm_test «redacted:openai_key»";
 const DAY_MS: i64 = 86_400_000;
-
-fn unique_db_path() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-timeline-c19-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir.join("timeline.db")
-}
 
 async fn seed_session_and_run(store: &Store, session_id: &str, run_id: &str) {
     store
@@ -172,20 +165,22 @@ async fn populate_c19_records(store: &Store) {
     store.writer().flush().await.expect("flush c19 rows");
 }
 
-struct TestDatabase(PathBuf);
+struct TestDatabase(DatabaseTempDir);
 
 impl TestDatabase {
+    fn new() -> Self {
+        Self(DatabaseTempDir::new("sb-timeline-c19-"))
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.path().join("timeline.db")
+    }
+
     async fn seed(&self) -> Store {
-        let store = Store::open(&self.0).expect("open store");
+        let store = Store::open(&self.path()).expect("open store");
         seed_session_and_run(&store, SESSION_ID, RUN_ID).await;
         populate_c19_records(&store).await;
         store
-    }
-}
-
-impl Drop for TestDatabase {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.0.parent().expect("test database directory"));
     }
 }
 
@@ -205,7 +200,7 @@ fn event_times(result: &SessionTimelineResult) -> Vec<i64> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn rejected_claim_persists_its_detail_without_a_transition() {
-    let db = TestDatabase(unique_db_path());
+    let db = TestDatabase::new();
     let store = db.seed().await;
     store
         .writer()
@@ -213,7 +208,7 @@ async fn rejected_claim_persists_its_detail_without_a_transition() {
         .await
         .expect("close seeded writer");
     drop(store);
-    let store = Store::open(&db.0).expect("reopen store");
+    let store = Store::open(&db.path()).expect("reopen store");
 
     let claims = get_state_history(&store, SESSION_ID, 20).expect("state history");
     assert_eq!(claims.len(), 3);
@@ -263,7 +258,7 @@ async fn rejected_claim_persists_its_detail_without_a_transition() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn timeline_cursor_covers_every_event_once() {
-    let db = TestDatabase(unique_db_path());
+    let db = TestDatabase::new();
     let store = db.seed().await;
     append_timeline_event(
         &store,
@@ -304,7 +299,7 @@ async fn timeline_cursor_covers_every_event_once() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn timeline_filters_by_kind_and_searches_redacted_summary_text() {
-    let db = TestDatabase(unique_db_path());
+    let db = TestDatabase::new();
     let store = db.seed().await;
     for (kinds, text, expected_times) in [
         (
@@ -349,7 +344,7 @@ async fn timeline_filters_by_kind_and_searches_redacted_summary_text() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn retention_expires_claims_before_timeline_and_preserves_cursor_semantics() {
-    let db = TestDatabase(unique_db_path());
+    let db = TestDatabase::new();
     let store = db.seed().await;
     let mut params = SessionTimelineParams {
         limit: Some(1),

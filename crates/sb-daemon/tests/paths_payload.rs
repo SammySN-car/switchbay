@@ -18,10 +18,12 @@ fn sha256_matches_nist_vectors() {
 
 #[test]
 fn bootstrap_dirs_and_daemon_json_have_user_only_acls() {
-    let root = std::env::temp_dir().join(format!("sb-paths-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = tempfile::Builder::new()
+        .prefix("sb-paths-test-")
+        .tempdir()
+        .expect("create data directory parent");
 
-    let paths = SwitchbayPaths::from_data_dir(root.clone());
+    let paths = SwitchbayPaths::from_data_dir(root.path().join("data"));
     paths.bootstrap_dirs().expect("bootstrap dirs");
 
     let sid = current_user_sid().expect("current sid");
@@ -62,15 +64,15 @@ fn bootstrap_dirs_and_daemon_json_have_user_only_acls() {
 
     let read_back = paths.read_daemon_json().expect("read daemon.json");
     assert_eq!(read_back, meta);
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn daemon_payload_verify_refuses_tampered_binary() {
-    let bin_dir = std::env::temp_dir().join(format!("sb-payload-daemon-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&bin_dir);
-    std::fs::create_dir_all(&bin_dir).expect("mkdir");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-payload-daemon-")
+        .tempdir()
+        .expect("create payload test directory");
+    let bin_dir = dir.path();
 
     let exe_bytes = b"MZ-fake-daemon";
     std::fs::write(bin_dir.join("switchbayd.exe"), exe_bytes).expect("write exe");
@@ -87,15 +89,13 @@ fn daemon_payload_verify_refuses_tampered_binary() {
     )
     .expect("write manifest");
 
-    verify_daemon_payload(&bin_dir, Some(&manifest)).expect("valid payload passes");
+    verify_daemon_payload(bin_dir, Some(&manifest)).expect("valid payload passes");
 
     // Tamper with the binary and assert refusal.
     std::fs::write(bin_dir.join("switchbayd.exe"), b"MZ-tampered!").expect("tamper");
-    let err = verify_daemon_payload(&bin_dir, Some(&manifest)).expect_err("tampered must fail");
+    let err = verify_daemon_payload(bin_dir, Some(&manifest)).expect_err("tampered must fail");
     assert!(matches!(
         err,
         PathsError::Payload(PayloadError::Tampered { .. })
     ));
-
-    let _ = std::fs::remove_dir_all(&bin_dir);
 }

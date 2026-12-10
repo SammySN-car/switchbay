@@ -375,9 +375,12 @@ mod tests {
 
     #[test]
     fn rolling_writer_rotates_and_caps_max_files() {
-        let dir = std::env::temp_dir().join(format!("sb-log-rotate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut writer = SizeRollingWriter::open(&dir, "switchbayd.log", 1024, 3).expect("open");
+        let temp = tempfile::Builder::new()
+            .prefix("sb-log-rotate-")
+            .tempdir()
+            .expect("create log test directory");
+        let dir = temp.path();
+        let mut writer = SizeRollingWriter::open(dir, "switchbayd.log", 1024, 3).expect("open");
 
         let chunk = vec![b'x'; 600];
         for _ in 0..8 {
@@ -389,6 +392,5 @@ mod tests {
         assert!(dir.join("switchbayd.log.1").exists());
         assert!(dir.join("switchbayd.log.2").exists());
         assert!(!dir.join("switchbayd.log.3").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

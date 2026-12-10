@@ -14,3 +14,6 @@ serde_json = { workspace = true }
 schemars = { workspace = true }
 ts-rs = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -512,28 +512,28 @@ fn populate_codex_caps(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/database_temp_dir.rs"]
+mod database_temp_dir;
+
+#[cfg(test)]
 mod tests {
+    use super::database_temp_dir::DatabaseTempDir;
     use super::*;
     use crate::logging::{AllowlistJsonLayer, SizeRollingWriter};
     use tracing_subscriber::prelude::*;
 
-    fn temp_cache_dir(label: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "sb-selfcheck-{label}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        dir
+    fn temp_cache_dir(label: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("sb-selfcheck-{label}-"))
+            .tempdir()
+            .expect("create self-check test directory")
     }
 
     #[test]
     fn cache_format_version_invalidation_and_pending_check_merge() {
-        let dir = temp_cache_dir("merge");
-        let mut cache = SelfCheckCache::load(&dir);
+        let temp = temp_cache_dir("merge");
+        let dir = temp.path();
+        let mut cache = SelfCheckCache::load(dir);
 
         // Before any check ran: `allowForSession` is `pending_check`.
         let (caps0, _) = build_agent_capabilities(AgentId::Claude, Some("2.1.295"), None, &cache);
@@ -577,7 +577,7 @@ mod tests {
             .expect("record false");
         assert!(changed);
 
-        let raw = std::fs::read_to_string(SelfCheckCache::file_path(&dir, SelfCheckScope::Claude))
+        let raw = std::fs::read_to_string(SelfCheckCache::file_path(dir, SelfCheckScope::Claude))
             .expect("read json");
         let val: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(
@@ -586,7 +586,7 @@ mod tests {
         );
         assert_eq!(val["2.1.295"]["session_rules_ok"], serde_json::json!(false));
 
-        let reloaded = SelfCheckCache::load(&dir);
+        let reloaded = SelfCheckCache::load(dir);
         let (caps1, _) =
             build_agent_capabilities(AgentId::Claude, Some("2.1.295"), None, &reloaded);
         assert_eq!(caps1.get("allowForSession"), Some(&CapabilityStatus::No));
@@ -602,16 +602,15 @@ mod tests {
             reloaded.check_result(SelfCheckScope::Claude, "2.1.300", "session_rules_ok", true),
             SelfCheckStatus::PendingCheck
         );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn per_session_negative_is_pending_for_the_next_run_and_never_written() {
-        let dir = temp_cache_dir("per-session");
+        let temp = temp_cache_dir("per-session");
+        let dir = temp.path();
         let scope = SelfCheckScope::Host;
         let version = "1.0.0";
-        let mut cache = SelfCheckCache::load(&dir);
+        let mut cache = SelfCheckCache::load(dir);
         let mut record = |run, at| {
             cache
                 .record_flag(
@@ -635,21 +634,20 @@ mod tests {
             cache.check_result(scope, version, "osc7501", true),
             SelfCheckStatus::PendingCheck
         );
-        assert!(!SelfCheckCache::file_path(&dir, scope).exists());
+        assert!(!SelfCheckCache::file_path(dir, scope).exists());
         assert_eq!(
-            SelfCheckCache::load(&dir).check_result(scope, version, "osc7501", true),
+            SelfCheckCache::load(dir).check_result(scope, version, "osc7501", true),
             SelfCheckStatus::PendingCheck
         );
-
-        std::fs::remove_dir_all(&dir).expect("remove temporary directory");
     }
 
     #[test]
     fn missing_or_corrupt_scope_files_leave_the_capability_pending() {
-        let dir = temp_cache_dir("unreadable");
-        let path = SelfCheckCache::file_path(&dir, SelfCheckScope::Claude);
+        let temp = temp_cache_dir("unreadable");
+        let dir = temp.path();
+        let path = SelfCheckCache::file_path(dir, SelfCheckScope::Claude);
         let status = || {
-            let cache = SelfCheckCache::load(&dir);
+            let cache = SelfCheckCache::load(dir);
             let (caps, _) =
                 build_agent_capabilities(AgentId::Claude, Some("2.1.295"), None, &cache);
             caps["allowForSession"]
@@ -665,15 +663,13 @@ mod tests {
         std::fs::write(&path, r#"{"2.1.295":{"session_rules_ok":true,"#)
             .expect("write corrupt file");
         assert_eq!(status(), CapabilityStatus::PendingCheck);
-
-        std::fs::remove_dir_all(&dir).expect("remove temporary directory");
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn each_result_change_writes_one_daemon_timeline_note_and_one_log_line() {
-        let dir = temp_cache_dir("timeline");
-        let db_path = dir.join("test.db");
-        let store = Store::open(&db_path).expect("open store");
+        let temp = DatabaseTempDir::new("sb-selfcheck-timeline-");
+        let dir = temp.path();
+        let store = Store::open(&dir.join("test.db")).expect("open store");
         store
             .writer()
             .send(WriteOp::UpsertSession {
@@ -701,9 +697,9 @@ mod tests {
         store.writer().flush().await.expect("flush session");
 
         let log_name = "switchbayd.log";
-        let log_writer = SizeRollingWriter::open(&dir, log_name, 1024 * 1024, 1).expect("open log");
+        let log_writer = SizeRollingWriter::open(dir, log_name, 1024 * 1024, 1).expect("open log");
         let subscriber = tracing_subscriber::registry().with(AllowlistJsonLayer::new(log_writer));
-        let mut cache = SelfCheckCache::load(&dir);
+        let mut cache = SelfCheckCache::load(dir);
         tracing::subscriber::with_default(subscriber, || {
             for (at, value, changed) in [
                 (2000, Some(false), true),
@@ -760,6 +756,9 @@ mod tests {
                 ))
             );
         }
+        store.writer().shutdown().await.expect("close writer");
+        drop(store);
+
         let log_file = std::fs::read_to_string(dir.join(log_name)).expect("read log");
         let lines: Vec<serde_json::Value> = log_file
             .lines()
@@ -771,7 +770,5 @@ mod tests {
             assert_eq!(line["fields"]["check_id"], "SC-C06");
             assert_eq!(line["fields"]["state"], state);
         }
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

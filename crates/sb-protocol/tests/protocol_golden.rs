@@ -54,15 +54,14 @@ fn protocol_json_schema_matches_golden() {
 #[test]
 fn protocol_typescript_bindings_match_golden() {
     let committed_dir = repo_root().join("app/src/lib/protocol/generated");
-    let temp_dir = std::env::temp_dir().join(format!("sb-protocol-ts-test-{}", std::process::id()));
-    if temp_dir.exists() {
-        std::fs::remove_dir_all(&temp_dir).expect("clean temp ts dir");
-    }
-    export_typescript(&temp_dir).expect("export typescript");
+    let temp_dir = tempfile::Builder::new()
+        .prefix("sb-protocol-ts-test-")
+        .tempdir()
+        .expect("create protocol fixture");
+    export_typescript(temp_dir.path()).expect("export typescript");
 
     let committed = read_dir_ts_map(&committed_dir);
-    let generated = read_dir_ts_map(&temp_dir);
-    std::fs::remove_dir_all(&temp_dir).ok();
+    let generated = read_dir_ts_map(temp_dir.path());
 
     assert!(
         !generated.is_empty(),

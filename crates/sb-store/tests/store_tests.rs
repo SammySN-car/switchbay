@@ -4,10 +4,22 @@ use sb_config::RetentionConfig;
 use sb_protocol::TimelineEventKind;
 use sb_store::{Store, StoreError, StoreWriter, WriteOp};
 
-fn temp_db_path(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("sb-store-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp db dir");
-    dir.join("switchbay.db")
+#[path = "../../../tests/support/database_temp_dir.rs"]
+mod database_temp_dir;
+
+use database_temp_dir::DatabaseTempDir;
+
+#[test]
+fn database_fixture_is_removed_during_unwinding() {
+    let fixture = DatabaseTempDir::new("sb-store-unwind-");
+    let path = fixture.path().to_owned();
+    let result = std::panic::catch_unwind(move || {
+        let store = Store::open(&fixture.path().join("switchbay.db")).expect("open store");
+        let _reader = store.read_conn().expect("open reader before unwinding");
+        panic!("fixture unwind");
+    });
+    assert!(result.is_err());
+    assert!(!path.exists(), "fixture directory survived unwind");
 }
 
 async fn seed_session(writer: &StoreWriter, session_id: &str) {
@@ -38,7 +50,8 @@ async fn seed_session(writer: &StoreWriter, session_id: &str) {
 
 #[test]
 fn migration_applies_all_tables_and_refuses_newer_schema() {
-    let path = temp_db_path("migrate");
+    let dir = DatabaseTempDir::new("sb-store-migrate-");
+    let path = dir.path().join("switchbay.db");
     let _ = std::fs::remove_file(&path);
 
     let store = Store::open(&path).expect("open store");
@@ -67,12 +80,12 @@ fn migration_applies_all_tables_and_refuses_newer_schema() {
     }
     let err = Store::open(&path).expect_err("must refuse newer schema");
     assert!(matches!(err, StoreError::NewerSchema { found: 99, .. }));
-    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
 
 #[tokio::test]
 async fn writer_batches_within_budget_and_redacts() {
-    let path = temp_db_path("writer-batch");
+    let dir = DatabaseTempDir::new("sb-store-writer-batch-");
+    let path = dir.path().join("switchbay.db");
     let _ = std::fs::remove_file(&path);
     let store = Store::open(&path).expect("open store");
     let writer = store.writer();
@@ -119,12 +132,12 @@ async fn writer_batches_within_budget_and_redacts() {
 
     writer.shutdown().await.expect("shutdown writer");
     drop(store);
-    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
 
 #[tokio::test]
 async fn retention_deletes_old_rows_and_preserves_latest_quota() {
-    let path = temp_db_path("retention");
+    let dir = DatabaseTempDir::new("sb-store-retention-");
+    let path = dir.path().join("switchbay.db");
     let _ = std::fs::remove_file(&path);
     let store = Store::open(&path).expect("open store");
     let writer = store.writer();
@@ -193,7 +206,6 @@ async fn retention_deletes_old_rows_and_preserves_latest_quota() {
 
     writer.shutdown().await.expect("shutdown writer");
     drop(store);
-    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
 
 #[test]
@@ -203,8 +215,8 @@ fn nfr020_batch_write_latency_under_5ms_p95() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let path = temp_db_path("nfr020");
-    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
+    let dir = DatabaseTempDir::new("sb-store-nfr020-");
+    let path = dir.path().join("switchbay.db");
     let store = Store::open(&path).expect("open store");
     let writer = store.writer();
     let mut latencies_us = Vec::with_capacity(100);
@@ -242,7 +254,6 @@ fn nfr020_batch_write_latency_under_5ms_p95() {
     let p95_ms = f64::from(u32::try_from(latencies_us[94]).unwrap_or(u32::MAX)) / 1000.0;
     let max_ms = f64::from(u32::try_from(latencies_us[99]).unwrap_or(u32::MAX)) / 1000.0;
     println!("NFR-020 ignored test: p50={p50_ms:.3}ms p95={p95_ms:.3}ms max={max_ms:.3}ms");
-    let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
     assert!(
         p95_ms <= 5.0,
         "NFR-020 failed: p95 {p95_ms:.3}ms exceeded 5.0ms"

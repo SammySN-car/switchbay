@@ -2,7 +2,6 @@
 //! trip through a real `ConPTY` is in `crates/sb-testkit/tests/it_pty_02.rs`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use proptest::prelude::*;
 use sb_pty::quote::{
@@ -14,16 +13,6 @@ use sb_pty::shim::{
 };
 
 const BANNED: [char; 5] = ['"', '%', '\r', '\n', '\0'];
-
-fn temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-shim-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    dir
-}
 
 fn shim_path() -> PathBuf {
     PathBuf::from(r"C:\Users\x\AppData\Roaming\npm\agent.cmd")
@@ -131,16 +120,19 @@ const NPM_NODE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~d
 
 #[test]
 fn shim_mode_selection_node_direct_npm_exe_cmd_and_forced_cmd() {
-    let dir = temp_dir("select");
-    let shim = dir.join("agent.cmd");
+    let dir = tempfile::Builder::new()
+        .prefix("sb-shim-select-")
+        .tempdir()
+        .expect("create temp dir");
+    let shim = dir.path().join("agent.cmd");
     std::fs::write(&shim, NPM_NODE_SHIM).expect("write shim");
-    std::fs::create_dir_all(dir.join("node_modules").join("a")).expect("mkdir");
-    std::fs::write(dir.join("node_modules").join("a").join("cli.js"), "").expect("script");
-    std::fs::write(dir.join("node.exe"), "MZ").expect("local node");
+    std::fs::create_dir_all(dir.path().join("node_modules").join("a")).expect("mkdir");
+    std::fs::write(dir.path().join("node_modules").join("a").join("cli.js"), "").expect("script");
+    std::fs::write(dir.path().join("node.exe"), "MZ").expect("local node");
     let args = vec!["say \"hi\" 100%".to_string()];
 
     let built = build_shim_launch(&shim, &args, NpmShimMode::Auto, "").expect("node-direct");
-    assert_eq!(built.program, dir.join("node.exe"));
+    assert_eq!(built.program, dir.path().join("node.exe"));
     assert!(matches!(built.kind, BuiltLaunchKind::NodeDirect { .. }));
     assert!(
         built.cmdline.ends_with(r#" "say \"hi\" 100%""#),
@@ -155,30 +147,30 @@ fn shim_mode_selection_node_direct_npm_exe_cmd_and_forced_cmd() {
     assert_eq!(NpmShimMode::from_config("auto"), NpmShimMode::Auto);
 
     // npm exe template → the target exe directly.
-    let exe_shim = dir.join("oc.cmd");
+    let exe_shim = dir.path().join("oc.cmd");
     std::fs::write(
         &exe_shim,
         "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\bin\\oc.exe\"   %*\r\n",
     )
     .expect("write exe shim");
-    std::fs::create_dir_all(dir.join("bin")).expect("mkdir bin");
-    std::fs::write(dir.join("bin").join("oc.exe"), "MZ").expect("exe");
+    std::fs::create_dir_all(dir.path().join("bin")).expect("mkdir bin");
+    std::fs::write(dir.path().join("bin").join("oc.exe"), "MZ").expect("exe");
     let built = build_shim_launch(&exe_shim, &args, NpmShimMode::Auto, "").expect("npm exe");
     assert_eq!(built.kind, BuiltLaunchKind::Direct);
-    assert_eq!(built.program, dir.join("bin").join("oc.exe"));
+    assert_eq!(built.program, dir.path().join("bin").join("oc.exe"));
 
     // Unrecognised shim and .bat files → cmd mode.
-    let custom = dir.join("custom.cmd");
+    let custom = dir.path().join("custom.cmd");
     std::fs::write(&custom, "@echo off\r\nnode \"%~dp0\\x.js\" %*\r\n").expect("custom");
     let built = build_shim_launch(&custom, &["a b".into()], NpmShimMode::Auto, "").expect("cmd");
     assert_eq!(built.kind, BuiltLaunchKind::Cmd);
-    let bat = dir.join("x.bat");
+    let bat = dir.path().join("x.bat");
     std::fs::write(&bat, NPM_NODE_SHIM).expect("bat");
     let built = build_shim_launch(&bat, &[], NpmShimMode::Auto, "").expect("bat cmd");
     assert_eq!(built.kind, BuiltLaunchKind::Cmd);
 
     // Shims larger than 64 KiB are not parsed → cmd mode.
-    let big = dir.join("big.cmd");
+    let big = dir.path().join("big.cmd");
     std::fs::write(
         &big,
         format!("{NPM_NODE_SHIM}{}", "REM x\r\n".repeat(10_000)),
@@ -186,5 +178,4 @@ fn shim_mode_selection_node_direct_npm_exe_cmd_and_forced_cmd() {
     .expect("big");
     let built = build_shim_launch(&big, &[], NpmShimMode::Auto, "").expect("big cmd");
     assert_eq!(built.kind, BuiltLaunchKind::Cmd);
-    let _ = std::fs::remove_dir_all(&dir);
 }

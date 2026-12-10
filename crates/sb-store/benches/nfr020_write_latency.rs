@@ -52,16 +52,17 @@ async fn run_batch(writer: &StoreWriter, batch_idx: usize, rows_per_batch: usize
     start.elapsed()
 }
 
+#[path = "../../../tests/support/database_temp_dir.rs"]
+mod database_temp_dir;
+
 fn main() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
 
-    let dir = std::env::temp_dir().join(format!("sb-store-bench-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir bench dir");
-    let db_path = dir.join("bench.db");
+    let dir = database_temp_dir::DatabaseTempDir::new("sb-store-bench-");
+    let db_path = dir.path().join("bench.db");
 
     let store = Store::open(&db_path).expect("open store");
     let journal_mode: String = store
@@ -100,7 +101,6 @@ fn main() {
     println!(
         "NFR-020 (100 batches x 200 rows, WAL mode): min={min_ms:.3}ms p50={p50_ms:.3}ms p95={p95_ms:.3}ms p99={p99_ms:.3}ms max={max_ms:.3}ms (target <= 5.000ms p95)"
     );
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         p95_ms <= 5.0,
         "NFR-020 failed: p95 batch latency {p95_ms:.3}ms exceeded 5.000ms"

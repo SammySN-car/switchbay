@@ -3399,6 +3399,7 @@ dependencies = [
  "sb-protocol",
  "sb-pty",
  "sb-state",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -3417,6 +3418,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -3439,6 +3441,7 @@ dependencies = [
  "sb-store",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3463,6 +3466,7 @@ dependencies = [
  "sb-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3476,6 +3480,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
 ]
@@ -3487,6 +3492,7 @@ dependencies = [
  "proptest",
  "sb-ipc",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",
@@ -3514,6 +3520,7 @@ dependencies = [
  "sb-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3534,6 +3541,7 @@ dependencies = [
  "sb-vt",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -4079,8 +4087,10 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "windows 0.101.0",
 ]
 
 [[package]]

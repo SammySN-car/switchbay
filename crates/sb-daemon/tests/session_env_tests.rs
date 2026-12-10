@@ -3,10 +3,13 @@
 
 #![allow(missing_docs)]
 
+#[path = "../../../tests/support/database_temp_dir.rs"]
+mod database_temp_dir;
+
+use database_temp_dir::DatabaseTempDir;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use sb_daemon::logging::{AllowlistJsonLayer, SizeRollingWriter};
 use sb_daemon::session::env::{
@@ -20,16 +23,6 @@ use tracing_subscriber::layer::SubscriberExt;
 /// Synthetic value placed in a kept credential variable; it must never reach disk.
 const KEPT_SECRET: &str = "sbSyntheticKeptValue-9f2c71d04e";
 const STRIPPED_SECRET: &str = "sbSyntheticStrippedValue-3a81be55";
-
-fn temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-env-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    dir
-}
 
 fn base(pairs: &[(&str, &str)]) -> BTreeMap<OsString, OsString> {
     pairs
@@ -455,7 +448,8 @@ fn c06_keep_node_options_light_theme_home_and_proxy_variants() {
 /// the database or the log files.
 #[tokio::test(flavor = "multi_thread")]
 async fn c06_keep_env_values_never_written_to_db_or_logs() {
-    let dir = temp_dir("nostore");
+    let temp = DatabaseTempDir::new("sb-env-nostore-");
+    let dir = temp.path();
     let db_path = dir.join("switchbay.db");
     let log_dir = dir.join("logs");
     let profile = work_profile(&["ANTHROPIC_API_KEY"]);
@@ -556,8 +550,7 @@ async fn c06_keep_env_values_never_written_to_db_or_logs() {
         "names are logged: {log_text}"
     );
 
-    assert_no_secret_on_disk(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_no_secret_on_disk(dir);
 }
 
 fn assert_no_secret_on_disk(dir: &Path) {

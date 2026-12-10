@@ -29,18 +29,8 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-it05-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("mkdir temp");
-    dir
-}
-
 /// The pinned `OpenConsole` host, staged into a temp bin dir.
-fn openconsole_host(label: &str) -> HostSelection {
+fn openconsole_host() -> HostSelection {
     let src = std::env::var_os("SWITCHBAY_CONPTY_DIR").map_or_else(
         || {
             repo_root()
@@ -56,11 +46,7 @@ fn openconsole_host(label: &str) -> HostSelection {
         "pinned OpenConsole payload missing in {}: run scripts/fetch-conpty.ps1",
         src.display()
     );
-    let dir = unique_temp_dir(label);
-    for name in ["conpty.dll", "OpenConsole.exe", "payload-manifest.json"] {
-        std::fs::copy(src.join(name), dir.join(name)).expect("copy payload");
-    }
-    let sel = select_host(&dir);
+    let sel = select_host(&src);
     assert!(sel.is_openconsole(), "{:?}", sel.fallback_reason());
     sel
 }
@@ -290,7 +276,7 @@ fn it_pty_05_vt01_inbox_answers_only_queries_that_reach_the_daemon() {
 
 #[test]
 fn it_pty_05_vt02_openconsole_answers_forwarded_queries_7501_before_da1() {
-    let run = run_pipeline(&openconsole_host("vtq"), "vtq");
+    let run = run_pipeline(&openconsole_host(), "vtq");
     assert!(matches!(run.host, ConsoleHost::OpenConsole { .. }));
     let queries = run.queries();
     let names: Vec<String> = queries.iter().map(|(n, _)| n.clone()).collect();
@@ -396,7 +382,7 @@ fn it_pty_06_osc_router_inbox() {
 
 #[test]
 fn it_pty_06_osc_router_openconsole() {
-    let run = run_pipeline(&openconsole_host("oscs"), "oscs");
+    let run = run_pipeline(&openconsole_host(), "oscs");
     assert!(matches!(run.host, ConsoleHost::OpenConsole { .. }));
     check_oscs(&run);
 }

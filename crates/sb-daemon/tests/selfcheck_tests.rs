@@ -1,8 +1,7 @@
 //! Runtime self-check diagnostics through the daemon's named-pipe RPC (`C-28`).
 
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use sb_daemon::paths::SwitchbayPaths;
 use sb_ipc::pipe::IpcClient;
@@ -10,7 +9,6 @@ use sb_protocol::{ClientKind, DiagCollectResult};
 use serde_json::json;
 
 struct DaemonFixture {
-    directory: PathBuf,
     child: Child,
 }
 
@@ -18,19 +16,16 @@ impl Drop for DaemonFixture {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
 #[tokio::test]
 async fn diag_collect_includes_every_full_self_check_cache_file() {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let paths = SwitchbayPaths::from_data_dir(
-        std::env::temp_dir().join(format!("sb-selfcheck-diag-{}-{unique}", std::process::id())),
-    );
+    let dir = tempfile::Builder::new()
+        .prefix("sb-selfcheck-diag-")
+        .tempdir()
+        .expect("create diagnostic test directory");
+    let paths = SwitchbayPaths::from_data_dir(dir.path().to_path_buf());
     let cache_dir = paths.cache_dir();
     std::fs::create_dir_all(&cache_dir).expect("create capability cache folder");
     let fixture_files = ["host", "claude", "codex", "gemini", "agy"].map(|scope| {
@@ -47,10 +42,7 @@ async fn diag_collect_includes_every_full_self_check_cache_file() {
         .stdin(Stdio::null())
         .spawn()
         .expect("start daemon");
-    let mut daemon = DaemonFixture {
-        directory: paths.data_dir.clone(),
-        child,
-    };
+    let mut daemon = DaemonFixture { child };
     let deadline = Instant::now() + Duration::from_secs(5);
     let metadata = loop {
         if let Ok(metadata) = paths.read_daemon_json() {
@@ -121,12 +113,11 @@ fn sc_h01_sc_h02_host_selection_is_cached_under_the_pinned_openconsole_version()
     use sb_daemon::selfcheck::{SelfCheckCache, SelfCheckScope, record_host_selection};
     use sb_pty::host::{HostFallbackReason, OPENCONSOLE_VERSION};
 
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("sb-host-caps-{}-{unique}", std::process::id()));
-    let mut cache = SelfCheckCache::load(&dir);
+    let dir = tempfile::Builder::new()
+        .prefix("sb-host-caps-")
+        .tempdir()
+        .expect("create host capability test directory");
+    let mut cache = SelfCheckCache::load(dir.path());
     let inbox =
         sb_pty::HostSelection::inbox(Some(HostFallbackReason::MissingFile("conpty.dll".into())));
     record_host_selection(&mut cache, &inbox, 1000, None).expect("record inbox");
@@ -134,10 +125,9 @@ fn sc_h01_sc_h02_host_selection_is_cached_under_the_pinned_openconsole_version()
         cache.flag(SelfCheckScope::Host, OPENCONSOLE_VERSION, "openconsole"),
         Some(false)
     );
-    let raw = std::fs::read_to_string(SelfCheckCache::file_path(&dir, SelfCheckScope::Host))
+    let raw = std::fs::read_to_string(SelfCheckCache::file_path(dir.path(), SelfCheckScope::Host))
         .expect("host-caps.json written");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("json");
     assert_eq!(parsed[OPENCONSOLE_VERSION]["openconsole"], json!(false));
     assert_eq!(parsed[OPENCONSOLE_VERSION]["checkedAt"], json!(1000));
-    let _ = std::fs::remove_dir_all(&dir);
 }

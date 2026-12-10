@@ -1,21 +1,16 @@
 use serde_json::{Value, json};
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time")
-        .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("sb-testkit-{label}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn temp_dir(prefix: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .expect("create temp dir")
 }
 
 #[test]
@@ -62,8 +57,8 @@ steps:
 
 #[test]
 fn http_hook_and_expect_input_work_against_local_plugin_and_listener() {
+    let dir = temp_dir("sb-testkit-http-hook-");
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let dir = unique_temp_dir("http-hook");
 
     let (received_tx, received_rx) = std::sync::mpsc::channel::<(String, String)>();
     let addr = rt.block_on(async move {
@@ -111,7 +106,7 @@ fn http_hook_and_expect_input_work_against_local_plugin_and_listener() {
         addr
     });
 
-    let plugin_dir = dir.join("claude-plugin");
+    let plugin_dir = dir.path().join("claude-plugin");
     std::fs::create_dir_all(plugin_dir.join("hooks")).expect("create hooks dir");
     let hook_url = format!("http://{addr}/v1/nonce123/claude/PreToolUse");
     let hooks_json = json!({
@@ -127,7 +122,7 @@ fn http_hook_and_expect_input_work_against_local_plugin_and_listener() {
     )
     .expect("write hooks.json");
 
-    let payload_path = dir.join("pre_tool_use.json");
+    let payload_path = dir.path().join("pre_tool_use.json");
     let payload = sb_testkit::relay::claude_hook_payload("PreToolUse", "ses-123");
     std::fs::write(
         &payload_path,
@@ -152,7 +147,7 @@ fn http_hook_and_expect_input_work_against_local_plugin_and_listener() {
     let ctx = sb_testkit::script::ScriptContext {
         plugin_dir: Some(plugin_dir),
         settings_path: None,
-        base_dir: Some(dir.clone()),
+        base_dir: Some(dir.path().to_path_buf()),
     };
     let mut input = std::io::Cursor::new(b"allow:yes\n".to_vec());
     let mut out = Vec::new();
@@ -167,8 +162,6 @@ fn http_hook_and_expect_input_work_against_local_plugin_and_listener() {
     let parsed_body: Value = serde_json::from_str(&body).expect("json body");
     assert_eq!(parsed_body["hook_event_name"], "PreToolUse");
     assert_eq!(parsed_body["session_id"], "ses-123");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn run_fake_cli_record(
@@ -188,7 +181,7 @@ fn run_fake_cli_record(
 
 #[test]
 fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
-    let dir = unique_temp_dir("personas");
+    let dir = temp_dir("sb-testkit-personas-");
 
     let fake_claude = env!("CARGO_BIN_EXE_fake-claude");
     let claude_ver = Command::new(fake_claude)
@@ -205,12 +198,12 @@ fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
             "--worktree",
             "wt-alpha",
             "--plugin-dir",
-            dir.join("plugin").to_str().expect("utf8"),
+            dir.path().join("plugin").to_str().expect("utf8"),
             "--settings",
-            dir.join("settings.json").to_str().expect("utf8"),
+            dir.path().join("settings.json").to_str().expect("utf8"),
             "hello world",
         ],
-        &dir.join("claude-record.json"),
+        &dir.path().join("claude-record.json"),
     );
     assert_eq!(rec.binary, "fake-claude");
     assert!(rec.argv.contains(&"--session-id".to_string()));
@@ -231,13 +224,13 @@ fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
             "--remote",
             "unix://C:\\temp\\s.sock",
             "-C",
-            dir.to_str().expect("utf8"),
+            dir.path().to_str().expect("utf8"),
             "-c",
             "tui.notification_method=osc9",
             "resume",
             "thr_abc",
         ],
-        &dir.join("codex-record.json"),
+        &dir.path().join("codex-record.json"),
     );
     assert_eq!(codex_rec.binary, "fake-codex");
     assert!(codex_rec.argv.contains(&"--remote".to_string()));
@@ -260,7 +253,7 @@ fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
             "-i",
             "hi gemini",
         ],
-        &dir.join("gemini-record.json"),
+        &dir.path().join("gemini-record.json"),
     );
     assert_eq!(gemini_rec.binary, "fake-gemini");
 
@@ -274,17 +267,15 @@ fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
         fake_agy,
         &[
             "--settings",
-            dir.join("agy-settings.json").to_str().expect("utf8"),
+            dir.path().join("agy-settings.json").to_str().expect("utf8"),
             "--conversation",
             "conv_123",
             "-i",
             "hi agy",
         ],
-        &dir.join("agy-record.json"),
+        &dir.path().join("agy-record.json"),
     );
     assert_eq!(agy_rec.binary, "fake-agy");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -463,11 +454,20 @@ async fn connect_ws_client(
     ws
 }
 
+struct ProxyChild(Child);
+
+impl Drop for ProxyChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn fake_codex_app_server_unix_and_proxy_stdio_bridge() {
+    let sock_dir = temp_dir("sb-testkit-unix-app-srv-");
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let sock_dir = unique_temp_dir("unix-app-srv");
-    let sock_path = sock_dir.join("s.sock");
+    let sock_path = sock_dir.path().join("s.sock");
     let (u_ready_tx, u_ready_rx) = tokio::sync::oneshot::channel();
     let sock_path_srv = sock_path.clone();
     rt.spawn(async move {
@@ -485,15 +485,17 @@ fn fake_codex_app_server_unix_and_proxy_stdio_bridge() {
     rt.block_on(u_ready_rx).expect("unix server ready");
 
     let proxy_bin = env!("CARGO_BIN_EXE_fake-codex-app-server");
-    let mut proxy = Command::new(proxy_bin)
-        .args(["proxy", "--sock", sock_path.to_str().expect("utf8")])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("spawn proxy");
+    let mut proxy = ProxyChild(
+        Command::new(proxy_bin)
+            .args(["proxy", "--sock", sock_path.to_str().expect("utf8")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn proxy"),
+    );
 
-    let mut stdin_pipe = proxy.stdin.take().expect("stdin");
-    let mut stdout_pipe = proxy.stdout.take().expect("stdout");
+    let mut stdin_pipe = proxy.0.stdin.take().expect("stdin");
+    let mut stdout_pipe = proxy.0.stdout.take().expect("stdout");
 
     stdin_pipe
         .write_all(
@@ -509,9 +511,4 @@ fn fake_codex_app_server_unix_and_proxy_stdio_bridge() {
         resp_str.contains("101 Switching Protocols"),
         "unexpected proxy response: {resp_str}"
     );
-
-    drop(stdin_pipe);
-    let _ = proxy.kill();
-    let _ = proxy.wait();
-    let _ = std::fs::remove_dir_all(&sock_dir);
 }
