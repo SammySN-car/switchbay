@@ -24,18 +24,19 @@ pub enum PathsError {
     Io(#[from] std::io::Error),
 }
 
-/// Resolved data directory tree (`<data>` = `%LOCALAPPDATA%\Switchbay` or `SWITCHBAY_DATA_DIR`).
+/// Resolved data directory tree (`<data>` = `%LOCALAPPDATA%\Switchbay`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchbayPaths {
     pub data_dir: PathBuf,
 }
 
 impl SwitchbayPaths {
-    /// Resolves `<data>` from `SWITCHBAY_DATA_DIR` (tests) or `FOLDERID_LocalAppData\Switchbay`.
+    /// Resolves `FOLDERID_LocalAppData\Switchbay`, with `SWITCHBAY_DATA_DIR` available in debug builds.
     ///
     /// # Errors
     /// Returns [`PathsError::NoLocalAppData`] if neither is available.
     pub fn resolve() -> Result<Self, PathsError> {
+        #[cfg(debug_assertions)]
         if let Ok(override_dir) = std::env::var("SWITCHBAY_DATA_DIR")
             && !override_dir.trim().is_empty()
         {

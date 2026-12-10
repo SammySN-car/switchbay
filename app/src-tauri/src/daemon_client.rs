@@ -80,9 +80,10 @@ impl Default for DaemonUiConfig {
     }
 }
 
-/// Resolves `%LOCALAPPDATA%\Switchbay` or `SWITCHBAY_DATA_DIR`.
+/// Resolves `%LOCALAPPDATA%\Switchbay`, with a data directory override in debug builds.
 #[must_use]
 pub fn resolve_default_data_dir() -> PathBuf {
+    #[cfg(debug_assertions)]
     if let Ok(override_dir) = std::env::var("SWITCHBAY_DATA_DIR")
         && !override_dir.trim().is_empty()
     {
@@ -438,12 +439,15 @@ impl DaemonBridge {
 /// Returns [`UiClientError::Io`] if launching the process fails.
 pub fn spawn_daemon_detached(
     daemon_exe: &Path,
-    data_dir: &Path,
+    debug_data_dir: &Path,
     extra_env: &[(String, String)],
 ) -> Result<(), UiClientError> {
     let mut cmd = Command::new(daemon_exe);
+    #[cfg(debug_assertions)]
+    cmd.env("SWITCHBAY_DATA_DIR", debug_data_dir);
+    #[cfg(not(debug_assertions))]
+    let _ = debug_data_dir;
     cmd.args(["--started-by", "ui"])
-        .env("SWITCHBAY_DATA_DIR", data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
