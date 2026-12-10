@@ -27,3 +27,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [04-session-host.md §6](04-session-host.md#6-ctrlc-and-ctrlbreak)
 - **What we did:** Added a normative step in [04-session-host.md §6](04-session-host.md#6-ctrlc-and-ctrlbreak) requiring `SetConsoleCtrlHandler(NULL, FALSE)` at daemon startup and before ConPTY spawns (`sb_pty::reset_inherited_ctrl_c_ignore`), and prohibiting `CREATE_NEW_PROCESS_GROUP` when the UI spawns `switchbayd.exe`.
 - **Why:** When a parent runner launches the test suite or daemon with `CREATE_NEW_PROCESS_GROUP` or an inherited `ignore Ctrl+C` bit (such as Git Bash under a wrapper), ConPTY child processes inherit the flag and silently drop `CTRL_C_EVENT` (`SIGINT` never reaches Node). Calling `SetConsoleCtrlHandler(NULL, FALSE)` clears the inherited flag before spawning children.
+
+### VT-03 — Deterministic Job Object escape control
+
+- **Spec reference:** [14-implementation-plan.md §2, VT-03](14-implementation-plan.md#2-verification-and-regression-tests).
+- **What we did:** The control fake spawns a grandchild and reports its PID before the probe assigns the parent to a job. The test kills the job, verifies that the parent exited and the grandchild survived, then checks that grandchild cleanup finished. The original timing measurement remains an ignored diagnostic. The release-blocking assertion still requires zero escapes in 200 suspended launches with a 20 ms injected assignment delay.
+- **Why:** The previous control assumed `cmd.exe` would spawn a child within 20 ms. Both sandboxed shell runs observed zero of ten expected control escapes and stopped before the 200-launch test. This changes the test design only.

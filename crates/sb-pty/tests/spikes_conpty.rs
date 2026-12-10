@@ -319,14 +319,102 @@ fn run_job_race_batch(launches: usize, suspended: bool, delay_us: u64) -> (usize
 }
 
 #[test]
-fn vt03_suspended_start_prevents_job_race_escapes_across_200_launches() {
-    // First prove our detector catches escapes when post-spawn assignment stalls by 20 ms.
-    let (post_escapes, _) = run_job_race_batch(10, false, 20_000);
-    assert!(
-        post_escapes > 0,
-        "expected post-spawn + 20ms delay to escape job, got {post_escapes}/10"
-    );
+fn vt03_detector_observes_a_grandchild_spawned_before_job_assignment() {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    };
 
+    let node = node_exe();
+    let script = r"
+        const { spawn } = require('node:child_process');
+        // Keep the grandchild independent of the parent's console lifetime.
+        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'],
+            { stdio: 'ignore', detached: true, windowsHide: true });
+        child.once('spawn', () => process.stdout.write('GRANDCHILD=' + child.pid + ';\n'));
+    ";
+    let command_line = format!(
+        "{} -e {}",
+        quote_msvcrt(&node.to_string_lossy()),
+        quote_msvcrt(script),
+    );
+    let mut grandchild = None;
+    let session = ProbeSession::spawn_before_job_assignment(
+        &ProbeConfig {
+            command_line,
+            application_name: Some(node),
+            suspended: false,
+            ..ProbeConfig::default()
+        },
+        |output| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut bytes = Vec::new();
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                let Ok(chunk) = output.recv_timeout(remaining) else {
+                    break;
+                };
+                bytes.extend_from_slice(&chunk);
+                if let Some(pid) = String::from_utf8_lossy(&bytes)
+                    .split_once("GRANDCHILD=")
+                    .and_then(|(_, rest)| rest.split_once(';'))
+                    .and_then(|(pid, _)| pid.parse::<u32>().ok())
+                {
+                    grandchild = Some(pid);
+                    return Ok(());
+                }
+            }
+            Err(sb_pty::probe::ProbeError::Message(
+                "grandchild did not signal its PID".into(),
+            ))
+        },
+    );
+    let pid = grandchild.expect("grandchild PID signaled before assignment");
+    // SAFETY: The fake child provided its grandchild's PID. The returned handle is owned here.
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) }
+        .expect("open grandchild for liveness check and cleanup");
+    let mut membership = None;
+    let mut parent_exit = None;
+    if let Ok(session) = &session {
+        membership = session.is_pid_in_job(pid);
+        session.terminate_job();
+        parent_exit = session.wait_process(Duration::from_secs(5));
+    }
+    // SAFETY: The handle is valid until CloseHandle. Clean up even when an assertion will fail.
+    let (after_job_kill, after_cleanup) = unsafe {
+        let after_job_kill = WaitForSingleObject(process, 0);
+        let _ = TerminateProcess(process, 1);
+        let after_cleanup = WaitForSingleObject(process, 5_000);
+        let _ = CloseHandle(process);
+        (after_job_kill, after_cleanup)
+    };
+    let _ = session.expect("assign parent after grandchild signal");
+    assert!(
+        parent_exit.is_some(),
+        "job termination must stop the parent"
+    );
+    assert_eq!(membership, Some(false), "grandchild must escape the job");
+    assert_eq!(
+        after_job_kill, WAIT_TIMEOUT,
+        "escaped grandchild must survive"
+    );
+    assert_eq!(
+        after_cleanup, WAIT_OBJECT_0,
+        "grandchild cleanup must finish"
+    );
+}
+
+#[test]
+#[ignore = "timing measurement, requires a representative Windows host"]
+fn vt03_job_race_timing_diagnostic() {
+    let (post_escapes, post_missing) = run_job_race_batch(10, false, 20_000);
+    let (suspended_escapes, suspended_missing) = run_job_race_batch(200, true, 20_000);
+    println!(
+        "20 ms job assignment delay: post-spawn {post_escapes}/10 escapes ({post_missing} grandchild not observed), suspended {suspended_escapes}/200 escapes ({suspended_missing} grandchild not observed)"
+    );
+}
+
+#[test]
+fn vt03_suspended_start_prevents_job_race_escapes_across_200_launches() {
     // VT-03 requirement: zero escapes in 200 launches with CREATE_SUSPENDED + 20 ms delay.
     let (suspended_escapes, _no_grand) = run_job_race_batch(200, true, 20_000);
     assert_eq!(

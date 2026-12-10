@@ -316,6 +316,17 @@ impl ProbeSession {
     /// # Errors
     /// Returns [`ProbeError`] if pipe, pseudoconsole, job, or process creation fails.
     pub fn spawn(cfg: &ProbeConfig) -> Result<Self, ProbeError> {
+        Self::spawn_before_job_assignment(cfg, |_| Ok(()))
+    }
+
+    /// Runs a probe callback with access to the terminal output before assigning the child to its job.
+    ///
+    /// # Errors
+    /// Returns a launch error or the error returned by the callback.
+    pub fn spawn_before_job_assignment(
+        cfg: &ProbeConfig,
+        before_assignment: impl FnOnce(&mpsc::Receiver<Vec<u8>>) -> Result<(), ProbeError>,
+    ) -> Result<Self, ProbeError> {
         reset_inherited_ctrl_c_ignore();
         let dispatch = ConptyDispatch::load(cfg.conpty_dll.as_deref())?;
 
@@ -379,50 +390,51 @@ impl ProbeSession {
 
         let pi = spawn_process_with_conpty(cfg, hpc)?;
         let spawn_done = Instant::now();
-        let proc_guard = OwnedHandle(pi.hProcess);
         let thread_guard = OwnedHandle(pi.hThread);
+        let mut session = Self {
+            pid: pi.dwProcessId,
+            assign_window_us: 0,
+            hpc: Some(hpc),
+            dispatch,
+            in_w: Some(pipe_in_write),
+            process: OwnedHandle(pi.hProcess),
+            job,
+            port,
+            reader_join: Some(reader_join),
+            chunk_rx,
+            collected: Vec::new(),
+        };
 
         if cfg.assign_delay_us > 0 {
             busy_spin_us(cfg.assign_delay_us);
         }
 
-        // SAFETY: Both `job.0` and `proc_guard.0` are valid open kernel handles.
-        let assign_res = unsafe { AssignProcessToJobObject(job.0, proc_guard.0) };
-        let assign_window_us = u64::try_from(spawn_done.elapsed().as_micros()).unwrap_or(u64::MAX);
-        if let Err(err) = assign_res {
+        let assignment = before_assignment(&session.chunk_rx).and_then(|()| {
+            // SAFETY: The session owns valid open job and process handles.
+            unsafe { AssignProcessToJobObject(session.job.0, session.process.0) }
+                .map_err(|err| win32_err("AssignProcessToJobObject", err))
+        });
+        session.assign_window_us =
+            u64::try_from(spawn_done.elapsed().as_micros()).unwrap_or(u64::MAX);
+        if let Err(err) = assignment {
             // SAFETY: Clean up orphaned process if job assignment fails.
             unsafe {
-                let _ = TerminateProcess(proc_guard.0, 1);
+                let _ = TerminateProcess(session.process.0, 1);
             }
-            return Err(win32_err("AssignProcessToJobObject", err));
+            return Err(err);
         }
 
         if cfg.suspended {
             // SAFETY: `thread_guard.0` is the main thread of `CREATE_SUSPENDED` process.
             let prev = unsafe { ResumeThread(thread_guard.0) };
             if prev == u32::MAX {
-                // SAFETY: Terminate job on resume failure.
-                unsafe {
-                    let _ = TerminateJobObject(job.0, 1);
-                }
+                session.terminate_job();
                 return Err(ProbeError::Message("ResumeThread failed".to_string()));
             }
         }
         drop(thread_guard);
 
-        Ok(Self {
-            pid: pi.dwProcessId,
-            assign_window_us,
-            hpc: Some(hpc),
-            dispatch,
-            in_w: Some(pipe_in_write),
-            process: proc_guard,
-            job,
-            port,
-            reader_join: Some(reader_join),
-            chunk_rx,
-            collected: Vec::new(),
-        })
+        Ok(session)
     }
 
     /// Returns the direct child OS process ID.
