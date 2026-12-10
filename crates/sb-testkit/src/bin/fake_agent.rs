@@ -119,6 +119,8 @@ fn run_spike_mode(mode: &str, args: &[String]) -> anyhow::Result<()> {
             }
         }
         "fd" => run_fd(&mut stdout)?,
+        "vtq" => run_vtq(&mut stdout)?,
+        "oscs" => run_oscs(&mut stdout)?,
         "sig" => {
             let _ = set_stdin_raw_mode(false);
             let flags = install_ctrl_tracker()?;
@@ -179,6 +181,67 @@ fn read_stdin_for(dur: Duration) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The VT-01 query matrix (`04 §8.1`, IT-PTY-05), one query per write, in this order.
+pub const VTQ_MATRIX: &[(&str, &[u8])] = &[
+    ("osc7501", b"\x1b]7501;?\x1b\\"),
+    ("da1", b"\x1b[c"),
+    ("da2", b"\x1b[>c"),
+    ("da3", b"\x1b[=c"),
+    ("dsr", b"\x1b[5n"),
+    ("cpr", b"\x1b[6n"),
+    ("decxcpr", b"\x1b[?6n"),
+    ("osc10", b"\x1b]10;?\x1b\\"),
+    ("osc11", b"\x1b]11;?\x07"),
+    ("osc12", b"\x1b]12;?\x1b\\"),
+    ("osc4", b"\x1b]4;1;?\x1b\\"),
+    ("decrqm2004", b"\x1b[?2004$p"),
+    ("xtversion", b"\x1b[>q"),
+    ("kitty", b"\x1b[?u"),
+    ("14t", b"\x1b[14t"),
+    ("18t", b"\x1b[18t"),
+    ("osc52", b"\x1b]52;c;?\x1b\\"),
+    ("xtgettcap", b"\x1bP+q544e\x1b\\"),
+];
+
+/// `vtq` mode: writes [`VTQ_MATRIX`], then reports every byte received on stdin as hex.
+fn run_vtq(stdout: &mut impl Write) -> anyhow::Result<()> {
+    let _ = set_stdin_raw_mode(true);
+    writeln!(stdout, "VTQ_START")?;
+    stdout.flush()?;
+    for (_, q) in VTQ_MATRIX {
+        stdout.write_all(q)?;
+        stdout.flush()?;
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    writeln!(stdout, "VTQ_SENT")?;
+    stdout.flush()?;
+    let got = read_stdin_for(Duration::from_millis(1500));
+    let hex = got.iter().fold(String::new(), |mut acc, b| {
+        let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("{b:02x}"));
+        acc
+    });
+    writeln!(stdout, "VTQ_IN:{hex}")?;
+    stdout.flush()?;
+    Ok(())
+}
+
+/// First write of `oscs` mode: text and OSCs in one `write()`.
+pub const OSCS_FIRST: &[u8] = b"TEXT_A\x1b]7501;state=working:app=fake-agent\x1b\\\x1b]9;hello notify\x07\x1b]777;notify;T1;B1\x07\x1b]7;file://host/C:/x\x07\x1b]1337;SetUserVar=a=Yg==\x07\x1b]9;4;1;50\x07\x1b]8;;https://example.invalid/\x07LINK\x1b]8;;\x07\x1b]2;my title\x1b\\TEXT_B\r\n";
+/// Second write of `oscs` mode.
+pub const OSCS_SECOND: &[u8] = b"TEXT_C\x1b]7501;state=idle:app=fake-agent\x07\r\nOSCS_DONE\r\n";
+
+/// `oscs` mode (IT-PTY-06): OSCs the router must pass through byte-exact, mixed with text in
+/// one write, then a second write.
+fn run_oscs(stdout: &mut impl Write) -> anyhow::Result<()> {
+    stdout.write_all(OSCS_FIRST)?;
+    stdout.flush()?;
+    std::thread::sleep(Duration::from_millis(100));
+    stdout.write_all(OSCS_SECOND)?;
+    stdout.flush()?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(())
 }
 
 /// `fd` mode: OSC 7501 rev 0.4 feature detection (`VT-02`).

@@ -80,3 +80,13 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Credential names come from `sb_config::{CLAUDE_CREDENTIAL_VARS, GEMINI_CREDENTIAL_VARS, is_credential_var}`. Besides the listed names, the env-map check also rejects any `*_API_KEY` / `*_OAUTH_TOKEN` name.
   - `sb-store` gains `WriteOp::UpsertProfile` so the `keep_env` no-store test runs against the real `profiles` table.
 - **Why:** session spawning (C-09) is not in this wave. The Ctrl+C test (`crates/sb-testkit/tests/c06_env_spawn.rs`) spawns the real fake-agent with the constructed block to show the startup Ctrl+C reset still works.
+
+### C-07 — The sb-vt pipeline is a library; daemon wiring comes with C-09
+
+- **Spec reference:** [04 §8](04-session-host.md#8-terminal-query-answering), [04 §10](04-session-host.md#10-output-pipeline-scrollback-and-vt-mirror).
+- **What we did:**
+  - **Query detection.** `sb_vt::VtPipeline` detects queries with its own streaming ECMA-48 scanner instead of `vt100::Callbacks::unhandled_csi`/`unhandled_osc`. One scanner sees every CSI, OSC and DCS in stream order, including the ones vt100 handles internally (for example DA1). The mirror advances to each query's position before the query is answered.
+  - **Mode tracking.** DECRQM reads vt100 for modes 1, 25, 47/1049, 1000/1002/1003, 1006 and 2004. vt100 does not expose modes 7 and 1004, so the pipeline tracks them itself; RIS resets them.
+  - **Colour replies.** OSC colour replies always end with ST, as the 04 §8.1 table writes them.
+  - **UTF-8 at chunk ends.** The mirror holds back an incomplete UTF-8 sequence at the end of a read chunk until the next chunk arrives. vte 0.15.0 handles a C1 character such as U+0080 differently when it is split across two `advance` calls (it drops the following byte; the chunking proptest found this). Without the hold-back, the screen would depend on read boundaries.
+- **Why:** session spawning, the daemon reader thread and `term.*` notifications are C-09. IT-PTY-05/06 run the real pipeline as the responder in the reader loop of a real `ConPTY`, on both hosts. The `OpenConsole` query-matrix golden is the VT-02 measurement for 1.25.261109001 (`windows-conpty.md`, OpenConsole measurements item 9).

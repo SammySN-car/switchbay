@@ -582,3 +582,18 @@ the test's reader loop answers `ESC]7501;?` and DA1 in stream order).
    `?1004h` then `?9001h`) and reset (`?1004l`, `?9001l`) at exit.
 8. **Process lifetime.** After every run (including job kill) no `OpenConsole.exe` from the test bin dirs remained
    (only Windows Terminal's own instances under `WindowsApps` were running).
+9. **Query matrix (C-07, IT-PTY-05, `fake-agent vtq`, one query per write, 15 ms apart).** With the `sb-vt`
+   pipeline as the responder:
+   - **OpenConsole 1.25.261109001 (passthrough) forwards every query of the matrix**, in order, after its own startup
+     DA1: `da1(host) osc7501 da1 da2 da3 dsr cpr decxcpr osc10 osc11 osc12 osc4 decrqm2004 xtversion kitty 14t 18t
+     osc52 xtgettcap`. It answers none of them itself. The agent receives exactly the daemon's replies, OSC replies
+     included, in query order: `7501 reply, ?62;22c, >0;10;1c, 0n, 2;1R, ?2;1R, OSC 10/11/12 rgb, OSC 4;1 rgb,
+     ?2004;2$y, 4;510;960t, 8;30;120t`. The 7501 reply comes before the DA1 reply.
+   - **Inbox conhost (same machine, same run)** forwards only `osc7501 osc4 xtversion kitty 14t`, which matches the
+     04 §8.1 measurement exactly. Conhost answers DA1/DA2/DA3/DSR/CPR/DECXCPR/DECRQM/18t itself and swallows OSC
+     10/11/12/52 and XTGETTCAP. The daemon's 7501 and OSC 4 replies are dropped before the agent; the `CSI 14 t`
+     reply arrives.
+   - **OSC passthrough (IT-PTY-06, `fake-agent oscs`).** Both hosts:
+     - OSC 7501 / 9 / 777 / 7 / 1337 / `9;4` pass byte-exact (BEL-terminated forms).
+     - The `OSC 2` title arrives as a title.
+     - The order of OSC records is kept within one write and across writes.

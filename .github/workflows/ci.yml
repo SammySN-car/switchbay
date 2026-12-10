@@ -81,3 +81,5 @@ jobs:
         run: ./scripts/fetch-conpty.ps1
       - name: VT-02 OpenConsole host selection, passthrough and OSC 7501 handshake
         run: cargo test -p sb-testkit --test vt02_openconsole -- --test-threads=1 --nocapture
+      - name: IT-PTY-05/06 query matrix and OSC router on both hosts (VT-01/VT-02 goldens)
+        run: cargo test -p sb-testkit --test it_pty_05_06 -- --test-threads=1 --nocapture

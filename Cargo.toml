@@ -80,6 +80,7 @@ tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-window-state = "2.5.1"
 # dev
 proptest = "1.12.0"
+vt100 = "0.18.1"
 
 # Keep debug builds small: full debuginfo for workspace crates is rarely needed and
 # the target dir grew past 20 GB on Windows. Line tables keep usable backtraces.

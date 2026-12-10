@@ -52,4 +52,5 @@ regex = { workspace = true }
 proptest = { workspace = true }
 sb-daemon = { path = "../sb-daemon" }
 sb-protocol = { path = "../sb-protocol" }
+sb-vt = { path = "../sb-vt" }
 windows = { workspace = true }
