@@ -15,6 +15,11 @@ use std::time::{Duration, Instant};
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     record_invocation_if_requested("fake-agent", &args)?;
+    // IT-PTY-02 / VT-04 round trips: record argv only, never interpret generated args as modes.
+    if std::env::var_os("SWITCHBAY_FAKE_RECORD_ONLY").is_some() {
+        println!("RECORDED");
+        return Ok(());
+    }
 
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
     let mut plugin_dir: Option<PathBuf> = None;

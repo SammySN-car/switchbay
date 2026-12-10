@@ -4,18 +4,60 @@
 use std::path::Path;
 use thiserror::Error;
 
-/// Maximum Windows command-line length accepted through `cmd.exe`.
+/// Maximum Windows command-line length accepted through `cmd.exe` (`04 §3.3` step 3).
 pub const MAX_CMD_LINE_CHARS: usize = 8191;
+/// Maximum `CreateProcessW` command line in UTF-16 units, terminating NUL included (`04 §3.1`).
+pub const MAX_CREATE_PROCESS_CHARS: usize = 32_767;
 
 /// Validation error when an argument contains characters unsafe for `cmd.exe` shims (`-32017` / `-32013`).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ShimArgError {
-    /// Argument contains `"`, `%`, CR, LF, or NUL which cannot be safely passed through `cmd.exe`.
-    #[error("UnsafeArgumentForShim: {description}")]
-    UnsafeChar { description: &'static str },
-    /// Constructed command line exceeds Windows' 8191-character `cmd.exe` limit.
-    #[error("cmdline_too_long: {len} chars exceeds {MAX_CMD_LINE_CHARS}")]
-    TooLong { len: usize },
+    /// `-32017 UnsafeArgumentForShim` (`data.arg`, `data.char`): the argument contains `"`, `%`,
+    /// CR, LF or NUL (cmd mode), or NUL (any mode).
+    #[error("UnsafeArgumentForShim: argument contains {description}")]
+    UnsafeChar {
+        /// The offending argument.
+        arg: String,
+        /// The offending character.
+        ch: char,
+        /// Human-readable name of the character.
+        description: &'static str,
+    },
+    /// `-32013 {step:"cmdline_too_long"}`: the command line exceeds the limit (UTF-16 units).
+    #[error("cmdline_too_long: {len} UTF-16 units exceeds {limit}")]
+    TooLong { len: usize, limit: usize },
+}
+
+impl ShimArgError {
+    /// JSON-RPC error code (`03 §4.1`).
+    #[must_use]
+    pub fn rpc_code(&self) -> i32 {
+        match self {
+            Self::UnsafeChar { .. } => -32017,
+            Self::TooLong { .. } => -32013,
+        }
+    }
+}
+
+/// Number of UTF-16 code units in `s`.
+#[must_use]
+pub fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Rejects NUL in any argument (`04 §3.1`: NUL is rejected with `-32017` in every mode).
+///
+/// # Errors
+/// Returns [`ShimArgError::UnsafeChar`] naming NUL.
+pub fn reject_nul(arg: &str) -> Result<(), ShimArgError> {
+    if arg.contains('\0') {
+        return Err(ShimArgError::UnsafeChar {
+            arg: arg.to_string(),
+            ch: '\0',
+            description: "NUL",
+        });
+    }
+    Ok(())
 }
 
 /// Quotes a single argument using Windows MSVCRT / `CommandLineToArgvW` rules.
@@ -80,13 +122,17 @@ pub fn validate_shim_arg(arg: &str) -> Result<(), ShimArgError> {
         ('\0', "NUL"),
     ] {
         if arg.contains(ch) {
-            return Err(ShimArgError::UnsafeChar { description });
+            return Err(ShimArgError::UnsafeChar {
+                arg: arg.to_string(),
+                ch,
+                description,
+            });
         }
     }
     Ok(())
 }
 
-/// Builds `"<SystemRoot>\System32\cmd.exe" /d /v:off /s /c ""<shim>" "<a1>" ...""`.
+/// Builds `"<System32>\cmd.exe" /d /v:off /s /c ""<shim>" "<a1>" ...""`.
 ///
 /// Doubles any trailing backslash run inside quotes so MSVCRT does not consume `"`.
 ///
@@ -118,8 +164,12 @@ pub fn cmd_shim_command_line(
         cmd_exe.display(),
         inner.join(" ")
     );
-    if !skip_validation && line.len() > MAX_CMD_LINE_CHARS {
-        return Err(ShimArgError::TooLong { len: line.len() });
+    let len = utf16_len(&line);
+    if !skip_validation && len > MAX_CMD_LINE_CHARS {
+        return Err(ShimArgError::TooLong {
+            len,
+            limit: MAX_CMD_LINE_CHARS,
+        });
     }
     Ok(line)
 }

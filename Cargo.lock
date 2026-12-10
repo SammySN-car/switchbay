@@ -3519,6 +3519,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "proptest",
  "regex",
  "sb-ipc",
  "sb-pty",

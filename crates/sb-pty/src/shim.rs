@@ -222,3 +222,161 @@ fn normalize_join(base: &Path, rel: &str) -> PathBuf {
     }
     out
 }
+
+// ---- Launch builder (`04 §3.1`, `§3.3`; task C-05) ----
+
+use crate::quote::{
+    MAX_CREATE_PROCESS_CHARS, ShimArgError, cmd_shim_command_line, quote_msvcrt, reject_nul,
+    utf16_len,
+};
+
+/// Largest shim file read for template recognition (`04 §3.3` step 1).
+pub const MAX_SHIM_BYTES: u64 = 64 * 1024;
+
+/// `launcher.npm_shim_mode` (`04 §3.3` step 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpmShimMode {
+    /// Recognise npm templates (node-direct / npm exe), else cmd mode.
+    Auto,
+    /// Always cmd mode.
+    Cmd,
+}
+
+impl NpmShimMode {
+    /// Parses the config value (`auto` | `cmd`); anything else is `Auto`.
+    #[must_use]
+    pub fn from_config(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("cmd") {
+            Self::Cmd
+        } else {
+            Self::Auto
+        }
+    }
+}
+
+/// How the built launch runs the agent (`SessionCapabilities.launchMode`, `SC-H04`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuiltLaunchKind {
+    /// A native executable (also the npm *exe* template).
+    Direct,
+    /// `node.exe <script> …` from a recognised npm *node* template.
+    NodeDirect { script: PathBuf },
+    /// `cmd.exe /d /v:off /s /c ""<shim>" …"` with validated arguments.
+    Cmd,
+}
+
+/// Program and complete command line for a `SpawnRequest` (`04 §1.1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltLaunch {
+    /// Absolute path of the program actually executed.
+    pub program: PathBuf,
+    /// Complete command line (program included).
+    pub cmdline: String,
+    pub kind: BuiltLaunchKind,
+}
+
+/// `04 §3.1`: `quote(program) + " " + join(quote(arg))` with MSVCRT rules; NUL rejected
+/// (`-32017`); longer than 32,767 UTF-16 units (NUL terminator included) → `-32013`.
+///
+/// # Errors
+/// [`ShimArgError::UnsafeChar`] for NUL, [`ShimArgError::TooLong`] past the limit.
+pub fn build_direct_launch(program: &Path, args: &[String]) -> Result<BuiltLaunch, ShimArgError> {
+    build_quoted(program, &[], args, BuiltLaunchKind::Direct)
+}
+
+fn build_quoted(
+    program: &Path,
+    leading: &[String],
+    args: &[String],
+    kind: BuiltLaunchKind,
+) -> Result<BuiltLaunch, ShimArgError> {
+    let program_str = program.to_string_lossy();
+    reject_nul(&program_str)?;
+    let mut line = quote_msvcrt(&program_str);
+    for arg in leading.iter().chain(args) {
+        reject_nul(arg)?;
+        line.push(' ');
+        line.push_str(&quote_msvcrt(arg));
+    }
+    let len = utf16_len(&line) + 1;
+    if len > MAX_CREATE_PROCESS_CHARS {
+        return Err(ShimArgError::TooLong {
+            len,
+            limit: MAX_CREATE_PROCESS_CHARS,
+        });
+    }
+    Ok(BuiltLaunch {
+        program: program.to_path_buf(),
+        cmdline: line,
+        kind,
+    })
+}
+
+/// `04 §3.3` step 3: validated cmd mode for `shim` (`-32017` on `"` `%` CR LF NUL, `-32013` past
+/// 8,191 characters). The program is `<System32>\cmd.exe` from `GetSystemDirectoryW`.
+///
+/// # Errors
+/// See [`cmd_shim_command_line`].
+pub fn build_cmd_launch(shim: &Path, args: &[String]) -> Result<BuiltLaunch, ShimArgError> {
+    let line = cmd_shim_command_line(shim, args, false)?;
+    Ok(BuiltLaunch {
+        program: system_cmd_exe(),
+        cmdline: line,
+        kind: BuiltLaunchKind::Cmd,
+    })
+}
+
+/// Reads a shim for template recognition: ≤ 64 KiB, UTF-8, else decoded lossily (the template
+/// lines are ASCII; a non-UTF-8 script name then fails the existence check and falls back to
+/// cmd mode).
+#[must_use]
+pub fn read_shim_text(shim: &Path) -> Option<String> {
+    let meta = std::fs::metadata(shim).ok()?;
+    if meta.len() > MAX_SHIM_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(shim).ok()?;
+    Some(match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
+}
+
+/// `04 §3.3`: launches a `.cmd`/`.bat` shim. In `Auto` mode a recognised npm *node* template runs
+/// node-direct (`node.exe <script> …`, any argument except NUL), an npm *exe* template runs the
+/// target `.exe` directly, and anything else (or `NpmShimMode::Cmd`) uses validated cmd mode.
+/// `path_env` is the session `PATH` used to find `node.exe` when the shim dir has none.
+///
+/// # Errors
+/// [`ShimArgError`] from the selected mode's validation.
+pub fn build_shim_launch(
+    shim: &Path,
+    args: &[String],
+    mode: NpmShimMode,
+    path_env: &str,
+) -> Result<BuiltLaunch, ShimArgError> {
+    let is_cmd = shim
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if mode == NpmShimMode::Auto
+        && is_cmd
+        && let Some(text) = read_shim_text(shim)
+    {
+        match parse_npm_shim(&text, shim, path_env) {
+            ParsedNpmShim::Node { program, script } => {
+                let leading = [script.to_string_lossy().into_owned()];
+                return build_quoted(
+                    &program,
+                    &leading,
+                    args,
+                    BuiltLaunchKind::NodeDirect { script },
+                );
+            }
+            ParsedNpmShim::Exe { program } => return build_direct_launch(&program, args),
+            ParsedNpmShim::Unknown { reason } => {
+                tracing::debug!(check = "SC-H04", reason = %reason, "npm shim not recognised; cmd mode");
+            }
+        }
+    }
+    build_cmd_launch(shim, args)
+}
