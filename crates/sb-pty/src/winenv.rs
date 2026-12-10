@@ -160,19 +160,19 @@ pub struct CapturedRun {
     pub timed_out: bool,
 }
 
-struct Job(HANDLE);
+struct OwnedH(HANDLE);
 
-impl Drop for Job {
+impl Drop for OwnedH {
     fn drop(&mut self) {
-        // SAFETY: Owned job handle, closed once (`KILL_ON_JOB_CLOSE` ends any survivors).
+        // SAFETY: Owned handle, closed once (for a job, `KILL_ON_JOB_CLOSE` ends any survivors).
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
-fn kill_on_close_job() -> Option<Job> {
+fn kill_on_close_job() -> Option<OwnedH> {
     // SAFETY: Anonymous job object.
     let h = unsafe { CreateJobObjectW(None, None) }.ok()?;
-    let job = Job(h);
+    let job = OwnedH(h);
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     let len = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).ok()?;
@@ -267,4 +267,58 @@ pub fn run_captured(
         stderr,
         timed_out,
     })
+}
+
+/// `04 §4` step 1: the user's current environment as Explorer would provide it —
+/// `CreateEnvironmentBlock(token, inherit = FALSE)` for the calling process's own user token.
+/// Entries whose name starts with `=` (per-drive cwd markers) are skipped.
+///
+/// # Errors
+/// Returns the Win32 error if the token cannot be opened or the block cannot be created.
+pub fn user_environment_block()
+-> windows::core::Result<std::collections::BTreeMap<OsString, OsString>> {
+    use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    // SAFETY: Pseudo-handle of the current process; `token` receives an owned handle.
+    unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
+            &raw mut token,
+        )
+    }?;
+    let token_guard = OwnedH(token);
+    let mut block: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: Valid token; `block` receives a system-allocated UTF-16 environment block.
+    unsafe { CreateEnvironmentBlock(&raw mut block, Some(token_guard.0), false) }?;
+    let mut out = std::collections::BTreeMap::new();
+    let mut p = block.cast::<u16>();
+    // SAFETY: The block is a sequence of NUL-terminated UTF-16 strings ended by an empty string.
+    unsafe {
+        loop {
+            let mut len = 0_usize;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            if len == 0 {
+                break;
+            }
+            let entry = std::slice::from_raw_parts(p, len);
+            if entry.first() != Some(&u16::from(b'='))
+                && let Some(eq) = entry.iter().position(|&c| c == u16::from(b'='))
+            {
+                out.insert(
+                    OsString::from_wide(&entry[..eq]),
+                    OsString::from_wide(&entry[eq + 1..]),
+                );
+            }
+            p = p.add(len + 1);
+        }
+        let _ = DestroyEnvironmentBlock(block);
+    }
+    drop(token_guard);
+    Ok(out)
 }

@@ -70,3 +70,13 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [04 §3.3](04-session-host.md#33-npm-and-cmd-shim-launch) step 1 ("UTF-8, else ANSI code page").
 - **What we did:** `sb_pty::shim::read_shim_text` (and detection) decode a shim that is not valid UTF-8 with `String::from_utf8_lossy`. The npm template lines are ASCII, so recognition is unchanged; a script or exe name with non-ASCII ANSI bytes then fails the existence check and the launch falls back to validated cmd mode, which is the safe path.
 - **Why:** a correct ANSI decode needs `MultiByteToWideChar` (`Win32_Globalization`), and the only effect of the lossy decode is the safe cmd-mode fallback for such shims. The VT-04 proptests (`crates/sb-pty/tests/shim_launch.rs`, `crates/sb-testkit/tests/it_pty_02.rs`) use `proptest` 1.12.0 as pinned in [13 §3](13-repo-build-release.md#3-pinned-dependencies).
+
+### C-06 — Environment construction is a library; the launch path wires it in C-09
+
+- **Spec reference:** [04 §4](04-session-host.md#4-environment-construction), [11 §4](11-quota-inventory-profiles.md#4-per-pane-profiles), [12 §7.1](12-security-privacy.md).
+- **What we did:**
+  - `sb_daemon::session::env::build_session_env` implements steps 2–10 over a base map. Step 1 is `user_base_environment()`, which calls `CreateEnvironmentBlock(own token, FALSE)` through `sb_pty::winenv::user_environment_block`.
+  - Variable names are case-insensitive: `NO_PROXY`/`no_proxy` are one variable, so step 8 appends `127.0.0.1` once and keeps the user's spelling.
+  - Credential names come from `sb_config::{CLAUDE_CREDENTIAL_VARS, GEMINI_CREDENTIAL_VARS, is_credential_var}`. Besides the listed names, the env-map check also rejects any `*_API_KEY` / `*_OAUTH_TOKEN` name.
+  - `sb-store` gains `WriteOp::UpsertProfile` so the `keep_env` no-store test runs against the real `profiles` table.
+- **Why:** session spawning (C-09) is not in this wave. The Ctrl+C test (`crates/sb-testkit/tests/c06_env_spawn.rs`) spawns the real fake-agent with the constructed block to show the startup Ctrl+C reset still works.

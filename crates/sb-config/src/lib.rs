@@ -31,6 +31,65 @@ const RESERVED_AGENT_ENV_VARS: &[&str] = &[
     "GOOGLE_API_KEY",
 ];
 
+/// Claude credential variables stripped for non-default profiles (`04 §4` step 6).
+pub const CLAUDE_CREDENTIAL_VARS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_BASE_URL",
+];
+
+/// Gemini auth variables stripped for non-default profiles (`05 §4.3`).
+pub const GEMINI_CREDENTIAL_VARS: &[&str] = &[
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_PROJECT_ID",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+    "GOOGLE_GENAI_USE_GCA",
+];
+
+/// Further credential names Switchbay never sets or stores (`12 §7.1` rule 3).
+const OTHER_CREDENTIAL_VARS: &[&str] = &["OPENAI_API_KEY", "CODEX_API_KEY"];
+
+/// Credential variables stripped for `agent_id` under a non-default profile (`04 §4` step 6).
+#[must_use]
+pub fn profile_stripped_vars(agent_id: &str) -> &'static [&'static str] {
+    match agent_id {
+        "claude" => CLAUDE_CREDENTIAL_VARS,
+        "gemini" => GEMINI_CREDENTIAL_VARS,
+        _ => &[],
+    }
+}
+
+/// True for any credential variable name (`04 §4` step 6, `12 §7.1` rules 2–3): the listed
+/// Claude, Gemini, `OpenAI` and Codex names and any `*_API_KEY` / `*_OAUTH_TOKEN`. Such names may
+/// appear in a profile's `keep_env`, never in an env map.
+#[must_use]
+pub fn is_credential_var(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    CLAUDE_CREDENTIAL_VARS
+        .iter()
+        .chain(GEMINI_CREDENTIAL_VARS)
+        .chain(OTHER_CREDENTIAL_VARS)
+        .any(|c| *c == upper)
+        || upper.ends_with("_API_KEY")
+        || upper.ends_with("_OAUTH_TOKEN")
+}
+
+/// True for keys that profiles and adapters own and `agents.<id>.env` may not set (`10 §7`).
+#[must_use]
+pub fn is_reserved_env_key(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("SWITCHBAY_") || RESERVED_AGENT_ENV_VARS.contains(&upper.as_str())
+}
+
 const FORBIDDEN_ARG_PREFIXES: &[&str] = &[
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
@@ -685,8 +744,7 @@ impl SwitchbayConfig {
 
 fn validate_env_map(prefix: &str, env: &BTreeMap<String, String>) -> Result<(), ConfigError> {
     for key in env.keys() {
-        let upper = key.to_ascii_uppercase();
-        if upper.starts_with("SWITCHBAY_") || RESERVED_AGENT_ENV_VARS.contains(&upper.as_str()) {
+        if is_reserved_env_key(key) {
             return Err(invalid(
                 &format!("{prefix}.{key}"),
                 "reserved environment variable cannot be set in config",

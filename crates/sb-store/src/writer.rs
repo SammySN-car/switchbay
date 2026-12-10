@@ -14,6 +14,21 @@ const MAX_BATCH_DELAY: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
 pub enum WriteOp {
+    /// Inserts or updates a profile row (`10 §3`). `keep_env_json` holds credential variable
+    /// **names** only; values are never stored (`04 §4` step 6, `12 §7.1` rule 3).
+    UpsertProfile {
+        profile_id: String,
+        name: String,
+        color: String,
+        claude_config_dir: Option<String>,
+        codex_home: Option<String>,
+        gemini_cli_home: Option<String>,
+        gemini_share_trust: bool,
+        env_json: String,
+        keep_env_json: String,
+        created_at: i64,
+        updated_at: i64,
+    },
     UpsertSession {
         session_id: String,
         name: String,
@@ -346,6 +361,49 @@ fn flush_batch(
 #[allow(clippy::too_many_lines)]
 fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), StoreError> {
     match op {
+        WriteOp::UpsertProfile {
+            profile_id,
+            name,
+            color,
+            claude_config_dir,
+            codex_home,
+            gemini_cli_home,
+            gemini_share_trust,
+            env_json,
+            keep_env_json,
+            created_at,
+            updated_at,
+        } => {
+            let mut stmt = conn.prepare_cached(
+                "INSERT INTO profiles (
+                   profile_id, name, color, claude_config_dir, codex_home, gemini_cli_home,
+                   gemini_share_trust, env_json, keep_env_json, is_default, created_at, updated_at
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,?11)
+                 ON CONFLICT(profile_id) DO UPDATE SET
+                   name = excluded.name,
+                   color = excluded.color,
+                   claude_config_dir = excluded.claude_config_dir,
+                   codex_home = excluded.codex_home,
+                   gemini_cli_home = excluded.gemini_cli_home,
+                   gemini_share_trust = excluded.gemini_share_trust,
+                   env_json = excluded.env_json,
+                   keep_env_json = excluded.keep_env_json,
+                   updated_at = excluded.updated_at",
+            )?;
+            stmt.execute(params![
+                profile_id,
+                name,
+                color,
+                claude_config_dir,
+                codex_home,
+                gemini_cli_home,
+                i64::from(gemini_share_trust),
+                env_json,
+                keep_env_json,
+                created_at,
+                updated_at
+            ])?;
+        }
         WriteOp::UpsertSession {
             session_id,
             name,

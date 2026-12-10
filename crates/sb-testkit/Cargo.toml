@@ -50,4 +50,6 @@ regex = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+sb-daemon = { path = "../sb-daemon" }
+sb-protocol = { path = "../sb-protocol" }
 windows = { workspace = true }
