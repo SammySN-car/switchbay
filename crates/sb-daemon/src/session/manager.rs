@@ -15,7 +15,7 @@ use sb_adapters::generic::{
     HeuristicConfig, HeuristicEvaluator, expand_launch_args, expand_resume_args, is_resumable,
     map_generic_bell, map_generic_osc9, map_generic_osc777, map_generic_osc7501,
 };
-use sb_adapters::{claude, codex, detect};
+use sb_adapters::{claude, codex, detect, gemini as gemini_adapter};
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
@@ -214,9 +214,10 @@ struct RunHandle {
     next_git_poll: Option<Instant>,
     trust_deadline: Option<Instant>,
     http_arrival: Option<super::claude::HttpArrival>,
-    sideload_retry: Option<RunPlan>,
+    startup_retry: Option<RunPlan>,
     registry: Option<super::claude::RegistryWatch>,
     codex: Option<super::codex::Run>,
+    gemini: Option<super::gemini::Run>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -238,7 +239,7 @@ struct SessionInner {
     /// `SC-H06` failed for the current run: Ctrl+Break is hidden for it.
     ctrl_break_unavailable: bool,
     last_message: Option<String>,
-    sideload_retry: Option<RunPlan>,
+    startup_retry: Option<RunPlan>,
 }
 
 struct SessionEntry {
@@ -288,7 +289,7 @@ struct VendorPlan {
     worktree: Option<String>,
     name: Option<String>,
     model: Option<String>,
-    settings_only: bool,
+    retry_with_fallback: bool,
     codex_profile: Option<String>,
     new_worktree: bool,
 }
@@ -371,6 +372,44 @@ fn run_capabilities(
         capabilities.codex_mode = Some(CodexMode::Tui);
         capabilities.codex_transport = Some(CodexTransport::None);
     }
+    if agent == AgentId::Gemini {
+        capabilities.status_sources = vec![
+            Source::Title,
+            Source::Osc9,
+            Source::Heuristic,
+            Source::Process,
+        ];
+        capabilities.title_signal = Some(sb_protocol::TitleSignalCapability::Pending);
+        capabilities.resume = started
+            .agent_version
+            .as_deref()
+            .and_then(numeric_version)
+            .is_some_and(|v| v >= (0, 55, 0));
+        capabilities.hooks = HooksCapability::Disabled;
+        if let Some(gemini) = &started.run.gemini {
+            capabilities.self_checks.insert(
+                "SC-G04".into(),
+                if gemini.osc_notifications {
+                    SelfCheckStatus::Pass
+                } else {
+                    SelfCheckStatus::Fallback
+                },
+            );
+            capabilities.self_checks.insert(
+                "SC-G07".into(),
+                if gemini.consumer {
+                    SelfCheckStatus::Fallback
+                } else {
+                    SelfCheckStatus::Pass
+                },
+            );
+        }
+        if started.hooks_active_by_design {
+            capabilities.hooks = HooksCapability::Pending;
+            capabilities.status_sources.insert(0, Source::Hook);
+            capabilities.handoff_last_message = HandoffLastMessageSource::AfterAgentHook;
+        }
+    }
     capabilities
 }
 
@@ -411,6 +450,11 @@ fn osc7501_capability(status: Osc7501Status) -> Osc7501Capability {
         Osc7501Status::QuerySeen => Osc7501Capability::QuerySeen,
         Osc7501Status::Active => Osc7501Capability::Active,
     }
+}
+
+fn numeric_version(text: &str) -> Option<(u64, u64, u64)> {
+    let mut nums = text.split('.').map(str::parse::<u64>);
+    Some((nums.next()?.ok()?, nums.next()?.ok()?, nums.next()?.ok()?))
 }
 
 /// Rebuilds the `k=v:k=v` payload of an OSC 7501 record for the signal mappers.
@@ -513,7 +557,7 @@ impl SessionManager {
             });
             let resumable = preset.as_ref().is_some_and(is_resumable)
                 || agent == AgentId::Codex
-                || agent == AgentId::Claude
+                || matches!(agent, AgentId::Claude | AgentId::Gemini)
                     && row
                         .agent_session_id
                         .as_deref()
@@ -567,7 +611,7 @@ impl SessionManager {
                         heuristic: None,
                         ctrl_break_unavailable: false,
                         last_message: None,
-                        sideload_retry: None,
+                        startup_retry: None,
                     }),
                 }),
             );
@@ -825,6 +869,10 @@ impl SessionManager {
                 let claim = match &ev.event {
                     VtEvent::Osc(OscEvent::Title(title)) => {
                         titles.push(title.clone());
+                        if let Some(gemini) = inner.run.as_mut().and_then(|run| run.gemini.as_mut())
+                        {
+                            gemini.first_title.get_or_insert_with(Instant::now);
+                        }
                         None
                     }
                     VtEvent::Osc(OscEvent::Osc7501(rec)) => {
@@ -966,6 +1014,7 @@ impl SessionManager {
         outbox.push(("session.updated", json!({ "session": inner.summary })));
     }
 
+    #[allow(clippy::too_many_lines)]
     fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, event: &sb_hookd::HookEvent) {
         let at = now_ms();
         let outbox = {
@@ -984,32 +1033,80 @@ impl SessionManager {
             }
             if matches!(
                 event.name.as_str(),
-                "Stop" | "PostToolUse" | "PostToolUseFailure" | "CwdChanged"
+                "Stop"
+                    | "PostToolUse"
+                    | "PostToolUseFailure"
+                    | "CwdChanged"
+                    | "AfterAgent"
+                    | "AfterTool"
             ) {
                 run.next_git_poll = Some(Instant::now());
             }
-            let outcome = claude::on_hook(&event.name, &event.payload);
+            let is_gemini = run.gemini.is_some();
+            let mut worktree_mismatch = false;
+            let (claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
+                let outcome = gemini_adapter::on_hook(&event.name, &event.payload);
+                if event.name == "SessionStart" {
+                    gemini.active = true;
+                    if let (Some(tree), Some(cwd)) = (&gemini.tree, &outcome.cwd)
+                        && !tree.confirms(cwd)
+                    {
+                        worktree_mismatch = true;
+                    }
+                }
+                (
+                    outcome.claim,
+                    None,
+                    outcome.cwd,
+                    outcome.last_message,
+                    outcome.note,
+                )
+            } else {
+                let outcome = claude::on_hook(&event.name, &event.payload);
+                (
+                    outcome.claim,
+                    outcome.session_id,
+                    outcome.cwd,
+                    outcome.last_message,
+                    outcome.note,
+                )
+            };
             let mut changed = false;
             if event.name == "SessionStart" {
                 inner.summary.capabilities.hooks = HooksCapability::Active;
+                if is_gemini {
+                    inner
+                        .summary
+                        .capabilities
+                        .self_checks
+                        .insert("SC-G02".into(), SelfCheckStatus::Pass);
+                }
                 changed = true;
             }
-            if let Some(id) = outcome.session_id {
+            if worktree_mismatch {
+                inner.summary.worktree = None;
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-G05".into(), SelfCheckStatus::Fallback);
+            }
+            if let Some(id) = id {
                 inner.summary.agent_session_id = Some(id);
                 changed = true;
             }
-            if let Some(cwd) = outcome
-                .cwd
-                .filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
+            if let Some(cwd) = cwd.filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
             {
                 inner.summary.cwd = cwd;
                 changed = true;
             }
-            if let Some(message) = outcome.last_message {
+            if let Some(message) = last_message {
                 inner.last_message = Some(message);
             }
             let note = match event.name.as_str() {
-                "UserPromptSubmit" => Some((TimelineEventKind::Prompt, "Prompt submitted")),
+                "UserPromptSubmit" | "BeforeAgent" => {
+                    Some((TimelineEventKind::Prompt, "Prompt submitted"))
+                }
                 "PermissionRequest" => Some((
                     TimelineEventKind::ApprovalRequested,
                     "Claude requests input in its pane",
@@ -1019,9 +1116,11 @@ impl SessionManager {
                     TimelineEventKind::StopFailure,
                     "Claude reported a turn failure",
                 )),
-                _ => outcome
-                    .note
-                    .map(|note| (TimelineEventKind::Notification, note)),
+                "Notification" if is_gemini && claim.is_some() => Some((
+                    TimelineEventKind::ApprovalRequested,
+                    "Gemini requests approval in its pane",
+                )),
+                _ => note.map(|note| (TimelineEventKind::Notification, note)),
             };
             if let Some((kind, summary)) = note {
                 let _ = append_timeline_event(
@@ -1037,10 +1136,18 @@ impl SessionManager {
                     },
                 );
             }
-            let mut outbox = outcome
-                .claim
+            let mut outbox = claim
                 .as_ref()
                 .map_or_else(Vec::new, |claim| self.claim(&mut inner, claim, at));
+            if worktree_mismatch {
+                outbox.push((
+                    "daemon.notice",
+                    json!({
+                        "level":"warn", "code":"gemini_worktree_not_applied",
+                        "message":"Gemini worktree not applied", "sessionId":entry.id,
+                    }),
+                ));
+            }
             if changed {
                 self.persist_session(&inner);
                 outbox.push(("session.updated", json!({ "session": inner.summary })));
@@ -1051,6 +1158,7 @@ impl SessionManager {
     }
 
     /// Periodic tick: heuristic tier (`05 §5`) and engine timeouts (`06 §6`).
+    #[allow(clippy::too_many_lines)]
     pub fn tick(self: &Arc<Self>) {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
@@ -1064,6 +1172,28 @@ impl SessionManager {
                 self.poll_visible_git(&mut inner, now);
                 self.poll_claude_agents(&inner, now);
                 let mut outbox = Vec::new();
+                let gemini_inactive = inner
+                    .run
+                    .as_ref()
+                    .and_then(|r| r.gemini.as_ref())
+                    .filter(|r| {
+                        !r.active
+                            && r.first_title
+                                .is_some_and(|first| now - first >= Duration::from_secs(20))
+                    })
+                    .map(|r| r.hooks_inactive_reason);
+                if let Some(message) = gemini_inactive
+                    && inner.summary.capabilities.hooks == HooksCapability::Pending
+                {
+                    inner.summary.capabilities.hooks = HooksCapability::Degraded;
+                    inner
+                        .summary
+                        .capabilities
+                        .self_checks
+                        .insert("SC-G02".into(), SelfCheckStatus::Fallback);
+                    outbox.push(("session.updated", json!({ "session": inner.summary })));
+                    outbox.push(("daemon.notice", json!({ "level":"info", "code":"gemini_hooks_inactive", "message":message, "sessionId":entry.id })));
+                }
                 if inner
                     .run
                     .as_mut()
@@ -1560,9 +1690,12 @@ impl SessionManager {
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
     #[allow(clippy::too_many_lines)]
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
-        if !matches!(p.agent, AgentId::Generic | AgentId::Claude | AgentId::Codex)
-            || p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
+        if !matches!(
+            p.agent,
+            AgentId::Generic | AgentId::Claude | AgentId::Codex | AgentId::Gemini
+        ) || p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
             || p.agent == AgentId::Codex && !self.cfg.config.agents.codex.enabled
+            || p.agent == AgentId::Gemini && !self.cfg.config.agents.gemini.enabled
         {
             return Err(Self::vendor_unavailable(p.agent));
         }
@@ -1593,11 +1726,18 @@ impl SessionManager {
         let (cwd_param, worktree, worktree_new) = match &p.worktree {
             None | Some(WorktreeSpec::None) => (p.cwd.clone(), None, None),
             Some(WorktreeSpec::Existing { path }) => (path.clone(), Some(path.clone()), None),
-            Some(WorktreeSpec::New { name }) if p.agent == AgentId::Claude => (
-                p.cwd.clone(),
-                None,
-                Some(name.clone().unwrap_or_else(super::ids::new_ulid)),
-            ),
+            Some(WorktreeSpec::New { name })
+                if matches!(p.agent, AgentId::Claude | AgentId::Gemini) =>
+            {
+                (
+                    p.cwd.clone(),
+                    None,
+                    Some(
+                        name.clone()
+                            .unwrap_or_else(|| super::ids::new_ulid().to_ascii_lowercase()),
+                    ),
+                )
+            }
             Some(WorktreeSpec::New { .. }) if p.agent == AgentId::Codex => {
                 (p.cwd.clone(), None, None)
             }
@@ -1618,6 +1758,7 @@ impl SessionManager {
             match p.agent {
                 AgentId::Claude => claude::validate_extra(&extra),
                 AgentId::Codex => codex::validate_extra(&extra),
+                AgentId::Gemini => gemini_adapter::validate_extra(&extra),
                 _ => unreachable!("supported vendor"),
             }
             .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
@@ -1635,12 +1776,12 @@ impl SessionManager {
                     .file_name()
                     .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
                 let agent = preset.as_ref().map_or_else(
-                    || {
-                        if p.agent == AgentId::Codex {
-                            "Codex"
-                        } else {
-                            "Claude Code"
+                    || match p.agent {
+                        AgentId::Codex => "Codex",
+                        AgentId::Gemini => {
+                            "Gemini CLI (API key / Code Assist Standard & Enterprise)"
                         }
+                        _ => "Claude Code",
                     },
                     |p| &p.display_name,
                 );
@@ -1655,7 +1796,7 @@ impl SessionManager {
             } else {
                 Some(VendorPlan {
                     agent: p.agent,
-                    session_id: if p.agent == AgentId::Claude {
+                    session_id: if matches!(p.agent, AgentId::Claude | AgentId::Gemini) {
                         super::ids::new_vendor_uuid().map_err(|_| {
                             rpc_err(
                                 RpcErrorKind::InternalError,
@@ -1669,7 +1810,7 @@ impl SessionManager {
                     worktree: worktree_new.clone(),
                     name: p.name.clone(),
                     model: p.model.clone(),
-                    settings_only: false,
+                    retry_with_fallback: false,
                     codex_profile: p.codex_config_profile.clone(),
                     new_worktree: matches!(p.worktree, Some(WorktreeSpec::New { .. })),
                 })
@@ -1708,22 +1849,44 @@ impl SessionManager {
             preset_id,
             agent_version: started.agent_version.clone(),
             profile_id,
-            cwd: cwd.to_string_lossy().into_owned(),
+            cwd: started
+                .run
+                .gemini
+                .as_ref()
+                .and_then(|g| g.tree.as_ref())
+                .map_or_else(
+                    || cwd.to_string_lossy().into_owned(),
+                    |tree| {
+                        if tree.mode == gemini_adapter::WorktreeMode::B {
+                            tree.target.to_string_lossy().into_owned()
+                        } else {
+                            tree.root.to_string_lossy().into_owned()
+                        }
+                    },
+                ),
             repo_root: None,
             branch: None,
             head_commit: None,
             dirty_count: None,
-            worktree: worktree.map(|path| WorktreeInfo {
-                path,
-                name: None,
-                created_by: WorktreeCreatedBy::Existing,
-                is_main: false,
-            }),
+            worktree: started
+                .run
+                .gemini
+                .as_ref()
+                .and_then(|g| g.tree.as_ref())
+                .map(super::gemini::Worktree::info)
+                .or_else(|| {
+                    worktree.map(|path| WorktreeInfo {
+                        path,
+                        name: None,
+                        created_by: WorktreeCreatedBy::Existing,
+                        is_main: false,
+                    })
+                }),
             state: starting_state(created_at),
             agent_session_id: plan
                 .vendor
                 .as_ref()
-                .filter(|v| !v.session_id.is_empty())
+                .filter(|v| !v.session_id.is_empty() && resumable)
                 .map(|v| v.session_id.clone()),
             current_run_id: Some(started.run.run_id.clone()),
             pid: Some(started.run.pid),
@@ -1752,7 +1915,7 @@ impl SessionManager {
                 heuristic: None,
                 ctrl_break_unavailable: false,
                 last_message: None,
-                sideload_retry: None,
+                startup_retry: None,
             }),
         });
         lock(&self.sessions).insert(session_id.clone(), Arc::clone(&entry));
@@ -1784,7 +1947,10 @@ impl SessionManager {
                 inner.launch_options.clone(),
             )
         };
-        if !matches!(agent, AgentId::Generic | AgentId::Claude | AgentId::Codex) {
+        if !matches!(
+            agent,
+            AgentId::Generic | AgentId::Claude | AgentId::Codex | AgentId::Gemini
+        ) {
             return Err(rpc_err(
                 RpcErrorKind::NotResumable,
                 format!("the {} adapter is not available yet", enum_str(&agent)),
@@ -1817,21 +1983,38 @@ impl SessionManager {
                     worktree,
                     name: None,
                     model: None,
-                    settings_only: false,
+                    retry_with_fallback: false,
                     codex_profile: None,
                     new_worktree: false,
                 }),
             )
-        } else if agent == AgentId::Codex {
+        } else if matches!(agent, AgentId::Codex | AgentId::Gemini) {
+            if agent == AgentId::Gemini
+                && p.profile_id
+                    .as_deref()
+                    .is_some_and(|requested| requested != profile_id)
+            {
+                return Err(invalid_params(
+                    "profileId",
+                    "Gemini resumes under its original profile",
+                ));
+            }
+            let session_id = if agent == AgentId::Gemini {
+                agent_session_id
+                    .filter(|id| claude::is_session_id(id))
+                    .ok_or_else(missing)?
+            } else {
+                agent_session_id.unwrap_or_default()
+            };
             (
                 vec![],
                 Some(VendorPlan {
                     agent,
-                    session_id: agent_session_id.unwrap_or_default(),
+                    session_id,
                     worktree: None,
                     name: None,
                     model: None,
-                    settings_only: false,
+                    retry_with_fallback: false,
                     codex_profile: None,
                     new_worktree: false,
                 }),
@@ -1888,6 +2071,7 @@ impl SessionManager {
         let agent = plan.vendor.as_ref().map_or(AgentId::Generic, |v| v.agent);
         let claude_config = &config.agents.claude;
         let codex_config = &config.agents.codex;
+        let gemini_config = &config.agents.gemini;
         let (agent_name, names, config_path, user_env, keep_node_options) = match agent {
             AgentId::Claude => (
                 "claude",
@@ -1902,6 +2086,13 @@ impl SessionManager {
                 codex_config.path.as_str(),
                 &codex_config.env,
                 codex_config.keep_node_options,
+            ),
+            AgentId::Gemini => (
+                "gemini",
+                &["gemini.cmd", "gemini.exe"][..],
+                gemini_config.path.as_str(),
+                &gemini_config.env,
+                gemini_config.keep_node_options,
             ),
             _ => ("generic", &[][..], "", &claude_config.env, false),
         };
@@ -1962,12 +2153,26 @@ impl SessionManager {
 
         let base = user_base_environment().map_err(|e| internal("environment", &e))?;
         let mut adapter = AdapterEnv::default();
+        let gemini_base = (agent == AgentId::Gemini).then(|| base.clone());
         if agent == AgentId::Codex {
             adapter.remove = codex::ENV_REMOVE
                 .iter()
                 .copied()
                 .map(str::to_owned)
                 .collect();
+        }
+        if agent == AgentId::Gemini {
+            adapter.remove = super::gemini::ENV_REMOVE
+                .iter()
+                .copied()
+                .map(str::to_owned)
+                .collect();
+            adapter.set.push((
+                "GEMINI_CLI_SYSTEM_DEFAULTS_PATH".into(),
+                dir.join(super::gemini::DEFAULTS)
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
         }
         let env = build_session_env(
             base,
@@ -2006,15 +2211,15 @@ impl SessionManager {
                 _ => None,
             }
         });
-        let version = agent_version.as_deref().and_then(|text| {
-            let mut nums = text.split('.').map(str::parse::<u64>);
-            Some((nums.next()?.ok()?, nums.next()?.ok()?, nums.next()?.ok()?))
-        });
+        let version = agent_version.as_deref().and_then(numeric_version);
+        let gemini_policy = gemini_base
+            .as_ref()
+            .map(|base| super::gemini::Policy::read(&env, base, &plan.cwd));
         let mut policy = (agent == AgentId::Claude)
             .then(|| super::claude::Policy::read(&env, &plan.cwd, version));
         if let (Some(policy), Some(version)) = (&mut policy, &agent_version)
             && policy.injection == claude::Injection::Plugin
-            && (plan.vendor.as_ref().is_some_and(|v| v.settings_only)
+            && (plan.vendor.as_ref().is_some_and(|v| v.retry_with_fallback)
                 || SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
                     SelfCheckScope::Claude,
                     version,
@@ -2042,6 +2247,8 @@ impl SessionManager {
 
         let mut hooks_active_by_design = false;
         let mut http_arrival = None;
+        let mut gemini_runtime = None;
+        let mut launch_cwd = plan.cwd.clone();
         let args = if let (Some(vendor), Some(policy)) = (&plan.vendor, &policy) {
             let relay = self
                 .cfg
@@ -2095,6 +2302,60 @@ impl SessionManager {
             }
             .argv()
             .map_err(|e| invalid_params("extraArgs", e))?
+        } else if let (Some(vendor), Some(policy)) = (&plan.vendor, gemini_policy.as_ref()) {
+            let relay = self
+                .cfg
+                .paths
+                .bin_version_dir(&self.cfg.version)
+                .join("switchbay-hook.exe");
+            let supported = version.is_some_and(|v| v >= (0, 55, 0));
+            hooks_active_by_design = policy
+                .write(&dir, &relay, gemini_config.tool_hooks, supported)
+                .map_err(|e| internal("gemini_defaults", &e))?;
+            let tree = if let Some(name) = vendor.worktree.as_deref() {
+                let git = resolve_command("git", &search)?;
+                let mode_a_disabled = agent_version.as_ref().is_some_and(|version| {
+                    SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                        SelfCheckScope::Gemini,
+                        version,
+                        "worktreeFlagRejected",
+                    ) == Some(true)
+                });
+                let mode = if supported
+                    && policy.worktree_a
+                    && !vendor.retry_with_fallback
+                    && !mode_a_disabled
+                {
+                    gemini_adapter::WorktreeMode::A
+                } else {
+                    gemini_adapter::WorktreeMode::B
+                };
+                let tree = super::gemini::Worktree::prepare(&git.path, &plan.cwd, name, mode)?;
+                launch_cwd = if mode == gemini_adapter::WorktreeMode::A {
+                    tree.root.clone()
+                } else {
+                    tree.target.clone()
+                };
+                Some(tree)
+            } else {
+                None
+            };
+            let args = gemini_adapter::Plan {
+                id: supported.then_some(vendor.session_id.as_str()),
+                resume: plan.kind == "resume",
+                worktree: tree.as_ref().map(|tree| (tree.name.as_str(), tree.mode)),
+                model: vendor.model.as_deref(),
+                prompt: plan.initial_prompt.as_deref(),
+                extra: &plan.args,
+            }
+            .argv()
+            .map_err(|e| invalid_params("extraArgs", e))?;
+            gemini_runtime = Some(super::gemini::Run::new(
+                policy,
+                hooks_active_by_design,
+                tree,
+            ));
+            args
         } else {
             plan.args.clone()
         };
@@ -2124,7 +2385,7 @@ impl SessionManager {
             sb_pty::SpawnRequest {
                 program: built.program.clone(),
                 cmdline: built.cmdline.clone().into(),
-                cwd: plan.cwd.clone(),
+                cwd: launch_cwd.clone(),
                 env: vars,
                 size: PtySize {
                     cols: plan.size.cols,
@@ -2145,7 +2406,7 @@ impl SessionManager {
                 run_id: run_id.clone(),
                 program: built.program.to_string_lossy().into_owned(),
                 command_line: redact_prompt(&built.cmdline, prompt),
-                cwd: plan.cwd.to_string_lossy().into_owned(),
+                cwd: launch_cwd.to_string_lossy().into_owned(),
                 host: host_str.to_string(),
                 launch_mode: enum_str(&mode),
                 env_names: env_record.env_names,
@@ -2245,14 +2506,22 @@ impl SessionManager {
                 .filter(|p| !p.trusted)
                 .map(|_| Instant::now() + Duration::from_secs(2)),
             http_arrival,
-            sideload_retry: policy
+            startup_retry: policy
                 .as_ref()
                 .filter(|p| p.injection == claude::Injection::Plugin)
-                .map(|_| plan.clone()),
+                .map(|_| plan.clone())
+                .or_else(|| {
+                    gemini_runtime
+                        .as_ref()
+                        .and_then(|r| r.tree.as_ref())
+                        .filter(|tree| tree.mode == gemini_adapter::WorktreeMode::A)
+                        .map(|_| plan.clone())
+                }),
             registry,
             codex: (agent == AgentId::Codex).then(|| {
                 super::codex::Run::new(&env, &self.cfg.paths.cache_dir(), agent_version.as_deref())
             }),
+            gemini: gemini_runtime,
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
@@ -2319,10 +2588,19 @@ impl SessionManager {
         let weak = self.weak_self.clone();
         let sid = session_id.to_string();
         let run_id = run.run_id.clone();
-        let early_exit_deadline = run
-            .sideload_retry
-            .as_ref()
-            .map(|_| Instant::now() + Duration::from_secs(3));
+        let early_exit_check = run.startup_retry.as_ref().map(|_| {
+            if run.gemini.is_some() {
+                (
+                    Instant::now() + Duration::from_secs(15),
+                    "the --worktree flag is only available when experimental.worktrees",
+                )
+            } else {
+                (
+                    Instant::now() + Duration::from_secs(3),
+                    "disabled by your organization",
+                )
+            }
+        });
         let console = Arc::clone(&run.terminal);
         let executor = tokio::runtime::Handle::current();
         let _ = std::thread::Builder::new()
@@ -2330,8 +2608,11 @@ impl SessionManager {
             .spawn(move || {
                 let _ = process.wait(Duration::from_millis(u64::from(u32::MAX)));
                 let code = process.process_exit_code().ok().map(exit_code_i32);
-                let check_sideload = code == Some(1)
-                    && early_exit_deadline.is_some_and(|deadline| Instant::now() <= deadline);
+                let rejected_marker = early_exit_check
+                    .filter(|(deadline, _)| {
+                        code.is_some_and(|code| code != 0) && Instant::now() <= *deadline
+                    })
+                    .map(|(_, marker)| marker);
                 let lingering = match job.drain_until_empty(JOB_DRAIN_TIMEOUT) {
                     JobDrainOutcome::Empty => false,
                     JobDrainOutcome::Remaining { active_processes } => {
@@ -2350,19 +2631,12 @@ impl SessionManager {
                 }
                 if let Some(mgr) = weak.upgrade() {
                     mgr.capture_codex_id(&sid, &run_id, &console);
-                    let rejected = check_sideload
-                        && console.with_pipeline(|pipeline| {
-                            let screen = pipeline.screen();
-                            screen
-                                .rows(0, screen.size().1.get())
-                                .collect::<String>()
-                                .to_ascii_lowercase()
-                                .contains("disabled by your organization")
-                        });
+                    let rejected =
+                        rejected_marker.is_some_and(|marker| terminal_has(&console, marker));
                     mgr.finish_run(&sid, &run_id, code, lingering, rejected);
                     if rejected {
                         let _runtime = executor.enter();
-                        mgr.retry_sideload(&sid, &run_id);
+                        mgr.retry_startup(&sid, &run_id);
                     }
                 }
             });
@@ -2417,7 +2691,7 @@ impl SessionManager {
             inner.summary.pid = Some(run.pid);
             inner.summary.live = true;
             inner.summary.exit = None;
-            inner.sideload_retry = None;
+            inner.startup_retry = None;
             inner.summary.last_activity_at = at;
             inner.summary.state = starting_state(at);
             if run.trust_deadline.is_some() {
@@ -2430,7 +2704,17 @@ impl SessionManager {
                 .preset
                 .as_ref()
                 .map(|p| p.prompt_patterns.clone())
-                .or_else(|| run.codex.is_some().then(Vec::new));
+                .or_else(|| (run.codex.is_some() || run.gemini.is_some()).then(Vec::new));
+            if let Some(gemini) = &run.gemini {
+                for &(code, message) in &gemini.notices {
+                    outbox.push((
+                        "daemon.notice",
+                        json!({
+                            "level":"info", "code":code, "message":message, "sessionId":entry.id,
+                        }),
+                    ));
+                }
+            }
             inner.heuristic = prompt_patterns.and_then(|prompt_patterns| {
                 HeuristicEvaluator::new(HeuristicConfig {
                     working_ttl_ms: i64::try_from(self.cfg.config.state.heuristic_working_ttl_ms)
@@ -2485,7 +2769,7 @@ impl SessionManager {
         summary
     }
 
-    fn retry_sideload(&self, session_id: &str, finished_run: &str) {
+    fn retry_startup(&self, session_id: &str, finished_run: &str) {
         let Ok(entry) = self.entry(session_id) else {
             return;
         };
@@ -2499,20 +2783,35 @@ impl SessionManager {
             {
                 return;
             }
-            let Some(plan) = inner.sideload_retry.take() else {
+            let Some(plan) = inner.startup_retry.take() else {
                 return;
             };
             (plan, inner.summary.agent_version.clone())
         };
-        if let Some(vendor) = &mut plan.vendor {
-            vendor.settings_only = true;
-        }
+        let Some(vendor) = &mut plan.vendor else {
+            return;
+        };
+        vendor.retry_with_fallback = true;
+        let agent = vendor.agent;
+        let (scope, check, flag) = if agent == AgentId::Gemini {
+            (
+                SelfCheckScope::Gemini,
+                "SC-G05",
+                "worktreeFlagRejected".to_owned(),
+            )
+        } else {
+            (
+                SelfCheckScope::Claude,
+                "SC-C03",
+                sideload_key(&plan.profile.profile_id),
+            )
+        };
         if let Some(version) = &version {
             let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
-                SelfCheckScope::Claude,
+                scope,
                 version,
-                "SC-C03",
-                &sideload_key(&plan.profile.profile_id),
+                check,
+                &flag,
                 Some(true),
                 now_ms(),
                 Some(session_id),
@@ -2523,12 +2822,17 @@ impl SessionManager {
         if let Ok(started) = self.start_run(session_id, &plan) {
             {
                 let mut inner = lock(&entry.inner);
-                inner.summary.capabilities = run_capabilities(AgentId::Claude, None, &started);
+                inner.summary.capabilities = run_capabilities(agent, None, &started);
+                if let Some(tree) = started.run.gemini.as_ref().and_then(|g| g.tree.as_ref()) {
+                    inner.summary.worktree = Some(tree.info());
+                    inner.summary.cwd = tree.target.to_string_lossy().into_owned();
+                    inner.summary.repo_root = Some(tree.root.to_string_lossy().into_owned());
+                }
                 inner
                     .summary
                     .capabilities
                     .self_checks
-                    .insert("SC-C03".into(), SelfCheckStatus::Fallback);
+                    .insert(check.into(), SelfCheckStatus::Fallback);
             }
             self.attach_run(&entry, started, false);
         }
@@ -2541,7 +2845,7 @@ impl SessionManager {
         run_id: &str,
         code: Option<i32>,
         lingering: bool,
-        sideload_rejected: bool,
+        retryable_exit: bool,
     ) {
         let Ok(entry) = self.entry(session_id) else {
             return;
@@ -2574,8 +2878,8 @@ impl SessionManager {
             let Some(mut run) = inner.run.take() else {
                 return;
             };
-            if sideload_rejected && matches!(cause, EndCause::Exit) {
-                inner.sideload_retry = run.sideload_retry.take();
+            if retryable_exit && matches!(cause, EndCause::Exit) {
+                inner.startup_retry = run.startup_retry.take();
             }
             let exit = SessionExitInfo {
                 code,
@@ -3061,6 +3365,17 @@ impl SessionManager {
             )),
         }
     }
+}
+
+fn terminal_has(terminal: &TerminalSession, marker: &str) -> bool {
+    terminal.with_pipeline(|pipeline| {
+        let screen = pipeline.screen();
+        screen
+            .rows(0, screen.size().1.get())
+            .collect::<String>()
+            .to_ascii_lowercase()
+            .contains(marker)
+    })
 }
 
 impl Started {

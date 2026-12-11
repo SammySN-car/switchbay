@@ -1,0 +1,13 @@
+{
+  "general": { "enableNotifications": true, "notificationMethod": "osc9" },
+  "ui": { "dynamicWindowTitle": true, "showStatusInTitle": true },
+  "experimental": { "worktrees": true },
+  "hooks": {
+    "SessionStart": [ { "hooks": [ { "type": "command", "name": "switchbay-session-start", "command": "& '<RELAY>' gemini SessionStart --cfg '<CFG>'", "timeout": 10000 } ] } ],
+    "BeforeAgent":  [ { "hooks": [ { "type": "command", "name": "switchbay-before-agent",  "command": "& '<RELAY>' gemini BeforeAgent --cfg '<CFG>'",  "timeout": 10000 } ] } ],
+    "AfterAgent":   [ { "hooks": [ { "type": "command", "name": "switchbay-after-agent",   "command": "& '<RELAY>' gemini AfterAgent --cfg '<CFG>'",   "timeout": 10000 } ] } ],
+    "Notification": [ { "hooks": [ { "type": "command", "name": "switchbay-notification",  "command": "& '<RELAY>' gemini Notification --cfg '<CFG>'", "timeout": 10000 } ] } ],
+    "PreCompress":  [ { "hooks": [ { "type": "command", "name": "switchbay-pre-compress",  "command": "& '<RELAY>' gemini PreCompress --cfg '<CFG>'",  "timeout": 10000 } ] } ],
+    "SessionEnd":   [ { "hooks": [ { "type": "command", "name": "switchbay-session-end",   "command": "& '<RELAY>' gemini SessionEnd --cfg '<CFG>'",   "timeout": 10000 } ] } ]
+  }
+}

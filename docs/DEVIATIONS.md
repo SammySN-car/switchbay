@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### C-16 — Gemini status and consumer-login follow-up
+
+- **Spec references.** [05 §4.1–4.5](05-agent-adapters.md#4-gemini-cli-adapter), [SC-G06 and SC-G07](16-runtime-self-checks.md#5-gemini-cli).
+- **Current behavior.** Gemini launches with native hooks and alert-only approval claims. The consumer-account check issues the specified launch notice and allows the session to start. Eligibility-error classification and the handoff action remain open. The per-profile file-storage environment is applied. SC-G06's post-turn storage report still needs profile diagnostics wiring.
+
 ### C-15 — Codex TUI mode and follow-up checks
 
 - **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
@@ -165,10 +170,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - A power cut during the run (the laptop on battery) may have added to the slowdown.
 - **Remaining margin and follow-up:** inbox conhost has about 20–25 % headroom. Parsing runs inline on the ConPTY reader thread, so read time and parse time add up. If a later task needs more headroom, move the vt100 mirror to its own thread fed in stream order. The responder already keys replies to stream position, so that move is safe.
 
-### C-09 — Vendor adapters are not implemented yet
+### C-09 — Antigravity CLI adapter is pending
 
 - **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
-- **Current behavior:** The generic, Claude and Codex TUI adapters launch and resume. `session.launch` for `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for those agents returns `-32018 NotResumable` with the same reason.
+- **Current behavior:** The generic, Claude, Codex TUI and Gemini adapters launch and resume. `session.launch` for `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for `agy` returns `-32018 NotResumable` with the same reason. Antigravity CLI support is C-26.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
 ### C-09 — `hook.json` is written with `endpoint: null` (resolved)

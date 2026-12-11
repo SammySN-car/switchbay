@@ -15,6 +15,10 @@ fn main() -> anyhow::Result<()> {
     record_invocation_if_requested("fake-gemini", &args)?;
 
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    if script_path.is_none() {
+        script_path = std::env::var_os("SB_TESTKIT_GEMINI_SCRIPT").map(PathBuf::from);
+    }
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--script" && i + 1 < args.len() {

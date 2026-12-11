@@ -3,6 +3,7 @@
 mod claude;
 mod codex;
 pub mod env;
+mod gemini;
 pub mod ids;
 pub mod launch;
 pub mod manager;

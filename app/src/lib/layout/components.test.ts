@@ -28,6 +28,21 @@ function setup() {
 }
 
 describe('main window (09 §2)', () => {
+  it('shows and dismisses the Gemini consumer account notice', async () => {
+    const { stores } = setup();
+    const message = 'Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026.';
+    stores.notices.set([
+      { seq: 1, code: 'unrelated', message: 'Background notice', level: 'info' },
+      { seq: 2, code: 'gemini_consumer_login', sessionId: 'tests', message, level: 'info' },
+    ]);
+    await Promise.resolve();
+    const banner = screen.getByRole('complementary', { name: 'Gemini CLI account notice' });
+    expect(within(banner).getByText(message)).toBeTruthy();
+    await fireEvent.click(within(banner).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(message)).toBeNull();
+    expect(get(stores.notices).map((notice) => notice.code)).toEqual(['unrelated']);
+  });
+
   it('renders title bar, quota placeholder, sidebar groups and status bar', () => {
     const { stores } = setup();
     const nav = screen.getByRole('navigation', { name: 'Screens' });
