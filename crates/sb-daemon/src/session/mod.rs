@@ -9,6 +9,7 @@ mod gemini;
 pub mod ids;
 pub mod launch;
 pub mod manager;
+pub(crate) mod restore;
 pub mod runtime;
 
 pub use manager::{ManagerConfig, SessionManager};

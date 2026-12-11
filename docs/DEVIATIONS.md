@@ -273,3 +273,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - The daemon publishes limit-hit and opt-in task-done notices. The banner, dismissal UI, per-repo exclude consent, note entry and target picker are U-12. Optional summary capture is H-02.
 - The agy `idle` mapping now uses the prior status-command claim for the `working` → `idle` decision. The baseline PowerShell run at `1387805` saw one VT-11 failure when startup terminal output triggered a Working heuristic before the first `idle` title.
 - E2E-06 is deferred until the E2E harness task.
+
+### C-22 — Restart restoration
+
+- **Resolved:** A successful `session.launch` now commits the session and first run together before publishing them, closing the C-09 50 ms batch window. Startup reconciles the saved live sessions and runs before accepting IPC.
+- E2E-09 is deferred until the E2E harness task. Its daemon-side integration test crashes and restarts the daemon, then resumes isolated generic and Claude fixtures.

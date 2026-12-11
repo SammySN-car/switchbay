@@ -147,7 +147,7 @@ pub enum WriteOp {
 enum WriterCommand {
     Op(Box<WriteOp>),
     Commit(
-        Box<WriteOp>,
+        Vec<WriteOp>,
         std::sync::mpsc::Sender<Result<(), StoreError>>,
     ),
     Flush(oneshot::Sender<Result<(), StoreError>>),
@@ -172,9 +172,17 @@ impl StoreWriter {
     /// # Errors
     /// Returns a writer or SQLite error if the commit fails.
     pub fn commit(&self, op: WriteOp) -> Result<(), StoreError> {
+        self.commit_batch([op])
+    }
+
+    /// Commits related operations in one transaction, including any earlier enqueued writes.
+    ///
+    /// # Errors
+    /// Returns a writer or SQLite error if the commit fails.
+    pub fn commit_batch(&self, ops: impl IntoIterator<Item = WriteOp>) -> Result<(), StoreError> {
         let (reply, result) = std::sync::mpsc::channel();
         self.tx
-            .try_send(WriterCommand::Commit(Box::new(op), reply))
+            .try_send(WriterCommand::Commit(ops.into_iter().collect(), reply))
             .map_err(|_| StoreError::ChannelClosed)?;
         result.recv().map_err(|_| StoreError::ChannelClosed)?
     }
@@ -348,8 +356,8 @@ fn handle_writer_event(
                 *deadline = None;
             }
         }
-        Some(WriterCommand::Commit(op, reply)) => {
-            batch.push(*op);
+        Some(WriterCommand::Commit(ops, reply)) => {
+            batch.extend(ops);
             let result = flush_batch(conn, redactor, batch);
             *deadline = None;
             let _ = reply.send(result);
@@ -668,6 +676,11 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             stmt.execute(params![key, value_json, updated_at])?;
         }
         WriteOp::MarkLiveSessionsExited { at, state_json } => {
+            conn.execute(
+                "UPDATE runs SET ended_at = ?1, end_reason = 'daemon_exit'
+                 WHERE ended_at IS NULL AND session_id IN (SELECT session_id FROM sessions WHERE live = 1)",
+                [at],
+            )?;
             let mut stmt = conn.prepare_cached(
                 "UPDATE sessions SET live = 0, state = 'exited', state_json = ?2, updated_at = ?1 WHERE live = 1",
             )?;

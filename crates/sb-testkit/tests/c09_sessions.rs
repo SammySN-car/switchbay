@@ -542,8 +542,6 @@ async fn c09_sessions_persist_across_daemon_restart() {
         .expect("id")
         .to_string();
     ui.wait_screen(&id, "SAME_READY", DEADLINE).await;
-    // Writes are batched (50 ms); `session.get` flushes them before the simulated crash.
-    ui.rpc("session.get", json!({ "sessionId": id })).await;
     drop(ui);
     // Crash the daemon, then start a new one on the same data dir.
     let data = daemon.take_data();

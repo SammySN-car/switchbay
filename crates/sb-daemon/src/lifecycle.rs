@@ -16,7 +16,7 @@ use sb_protocol::{
     DiagCollectParams, JsonRpcError, PROTOCOL_VERSION, RpcErrorKind, SessionTimelineParams,
 };
 
-use sb_store::{Store, WriteOp};
+use sb_store::Store;
 use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::sync::watch;
@@ -313,23 +313,6 @@ fn epoch_ms_now() -> i64 {
         .map_or(0_i64, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-async fn mark_sessions_exited(store: &Store, reason: &str) {
-    let state_json = json!({
-        "state": "exited",
-        "source": "daemon",
-        "detail": reason,
-    })
-    .to_string();
-    let _ = store
-        .writer()
-        .send(WriteOp::MarkLiveSessionsExited {
-            at: epoch_ms_now(),
-            state_json,
-        })
-        .await;
-    let _ = store.writer().flush().await;
-}
-
 /// Runs the complete `switchbayd` lifecycle until clean shutdown (`0`) or startup refusal (`3`/`4`/`70`).
 #[must_use]
 pub fn run_daemon(opts: &DaemonOptions) -> i32 {
@@ -466,8 +449,7 @@ async fn run_async_loop(
         host,
     } = inputs;
     let store = Arc::new(Store::open(&paths.db_path())?);
-    mark_sessions_exited(&store, "daemon_lost").await;
-    let _ = store.writer().flush().await;
+    crate::session::restore::mark_lost(&store, epoch_ms_now())?;
 
     let listener = match NamedPipeServerListener::bind(&pipe_name) {
         Ok(l) => l,
@@ -534,7 +516,7 @@ async fn run_async_loop(
         res = tokio::signal::ctrl_c() => {
             if res.is_ok() {
                 tracing::info!(event = "daemon_ctrl_c", "shutting down on console signal");
-                mark_sessions_exited(&store, "os_shutdown").await;
+                let _ = crate::session::restore::mark_exited(&store, epoch_ms_now(), "os_shutdown");
                 let _ = shutdown_tx.send(true);
             }
         }

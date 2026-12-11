@@ -598,17 +598,13 @@ impl SessionManager {
                 });
             let exit = row.run.as_ref().map(|r| SessionExitInfo {
                 code: r.exit_code.and_then(|c| i32::try_from(c).ok()),
-                reason: match r.end_reason.as_deref() {
-                    Some("exit" | "stopped") => SessionExitReason::Exited,
-                    Some("killed") => SessionExitReason::Killed,
-                    Some("launch_failed") => SessionExitReason::LaunchFailed,
-                    _ => SessionExitReason::DaemonLost,
-                },
+                reason: super::restore::exit_reason(r.end_reason.as_deref(), &state),
                 at: r.ended_at.unwrap_or(row.updated_at),
                 detail: None,
             });
-            let resumable = preset.as_ref().is_some_and(is_resumable)
-                || matches!(agent, AgentId::Codex | AgentId::Agy)
+            let resumable = preset.as_ref().is_some_and(|preset| {
+                expand_resume_args(preset, row.agent_session_id.as_deref(), None).is_ok()
+            }) || matches!(agent, AgentId::Codex | AgentId::Agy)
                 || matches!(agent, AgentId::Claude | AgentId::Gemini)
                     && row
                         .agent_session_id
@@ -846,8 +842,12 @@ impl SessionManager {
     // ---------------------------------------------------------------- persistence
 
     fn persist_session(&self, inner: &SessionInner) {
+        let _ = self.store.writer().try_send(Self::session_write(inner));
+    }
+
+    fn session_write(inner: &SessionInner) -> WriteOp {
         let s = &inner.summary;
-        let _ = self.store.writer().try_send(WriteOp::UpsertSession {
+        WriteOp::UpsertSession {
             session_id: s.session_id.clone(),
             name: s.name.clone(),
             agent: enum_str(&s.agent),
@@ -866,7 +866,7 @@ impl SessionManager {
             created_at: s.created_at,
             updated_at: now_ms(),
             last_activity_at: Some(s.last_activity_at),
-        });
+        }
     }
 
     fn persist_run(
@@ -875,7 +875,18 @@ impl SessionManager {
         run: &RunHandle,
         end: Option<(i64, Option<i32>, &str)>,
     ) {
-        let _ = self.store.writer().try_send(WriteOp::UpsertRun {
+        let _ = self
+            .store
+            .writer()
+            .try_send(Self::run_write(inner, run, end));
+    }
+
+    fn run_write(
+        inner: &SessionInner,
+        run: &RunHandle,
+        end: Option<(i64, Option<i32>, &str)>,
+    ) -> WriteOp {
+        WriteOp::UpsertRun {
             run_id: run.run_id.clone(),
             session_id: inner.summary.session_id.clone(),
             kind: run.kind.to_string(),
@@ -890,7 +901,7 @@ impl SessionManager {
             hook_port: None,
             capabilities_json: serde_json::to_string(&inner.summary.capabilities)
                 .unwrap_or_else(|_| "{}".to_string()),
-        });
+        }
     }
 
     fn timeline(
@@ -2656,6 +2667,24 @@ impl SessionManager {
                 startup_retry: None,
             }),
         });
+        let writes = {
+            let inner = lock(&entry.inner);
+            [
+                Self::session_write(&inner),
+                Self::run_write(&inner, &started.run, None),
+            ]
+        };
+        if blocking(|| self.store.writer().commit_batch(writes)).is_err() {
+            let _ = started.run.job.terminate();
+            drop(started.io.reader);
+            (started.io.closer)();
+            self.terminal.remove_session(&session_id);
+            return Err(rpc_err(
+                RpcErrorKind::LaunchFailed,
+                "could not persist the new session",
+                json!({"step":"store","win32Error":null}),
+            ));
+        }
         lock(&self.sessions).insert(session_id, Arc::clone(&entry));
         let summary = self.attach_run(&entry, started, true);
         if agy_default_account {
@@ -4589,9 +4618,12 @@ impl SessionManager {
                 filter.resumable_after_loss.is_none_or(|want| {
                     let lost = !s.live
                         && s.resumable
-                        && s.exit
-                            .as_ref()
-                            .is_some_and(|e| e.reason == SessionExitReason::DaemonLost);
+                        && s.exit.as_ref().is_some_and(|e| {
+                            matches!(
+                                e.reason,
+                                SessionExitReason::DaemonLost | SessionExitReason::OsShutdown
+                            )
+                        });
                     lost == want
                 })
             })
