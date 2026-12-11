@@ -11,5 +11,6 @@ pub mod logging;
 pub mod paths;
 pub mod selfcheck;
 pub mod session;
+mod settings;
 pub mod term;
 pub mod timeline;

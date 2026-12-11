@@ -303,4 +303,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - E2E-06 stays deferred until the E2E harness task.
 - The dialog submits the optional task note and pasted agent summary through `handoff.update` as `userNote` and `summaryText`. Both stay in draft memory until package creation. Return packages and the chain board remain later tasks.
+
+### U-13 — Settings and capability data
+
+- Settings render controls from the typed F-03 configuration and save validated merge patches. Daemon startup settings take effect after restart. Keyboard preferences are local to the webview.
+- About renders the check descriptions and capability text from doc 16. It uses reported daemon and session results and shows pending check where a result is unavailable.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.

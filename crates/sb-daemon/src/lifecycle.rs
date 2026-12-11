@@ -194,6 +194,12 @@ pub fn cleanup_old_bin_dirs(
 
 struct DaemonRpcHandler {
     version: String,
+    settings: crate::settings::Settings,
+    paths: SwitchbayPaths,
+    started_at: i64,
+    pipe: String,
+    host: &'static sb_pty::host::HostSelection,
+    clients: Arc<AtomicU32>,
     store: Arc<Store>,
     live_sessions: Arc<AtomicU32>,
     shutdown_tx: watch::Sender<bool>,
@@ -217,6 +223,20 @@ impl RpcHandler for DaemonRpcHandler {
         params: Value,
     ) -> Result<Value, JsonRpcError> {
         match method {
+            "config.get" => Ok(self.settings.get()),
+            "config.set" => self.settings.set(params),
+            "daemon.info" => {
+                let open = self.host.is_openconsole();
+                Ok(json!({
+                    "daemonVersion": self.version, "protocolVersion": PROTOCOL_VERSION,
+                    "pid": std::process::id(), "startedAt": self.started_at,
+                    "dataDir": self.paths.data_dir, "logDir": self.paths.logs_dir(), "dbPath": self.paths.db_path(),
+                    "liveSessions": self.live_sessions.load(Ordering::Relaxed),
+                    "clients": self.clients.load(Ordering::Relaxed), "pipe": self.pipe,
+                    "consoleHost": if open { format!("OpenConsole {}", sb_pty::host::OPENCONSOLE_VERSION) } else { "Windows inbox conhost".into() },
+                    "checks": {"SC-H01": if open { "pass" } else { "fallback" }},
+                }))
+            }
             "daemon.ping" => Ok(json!({
                 "ok": true,
                 "version": self.version,
@@ -483,6 +503,7 @@ async fn run_async_loop(
         features: vec!["lifecycle".to_string()],
     });
     let terminal = Arc::new(crate::term::TerminalService::default());
+    let settings = crate::settings::Settings::new(paths.config_path(), config.clone());
     let sessions = SessionManager::new(
         ManagerConfig {
             paths: paths.clone(),
@@ -500,6 +521,12 @@ async fn run_async_loop(
         terminal,
         sessions: Arc::clone(&sessions),
         version,
+        settings,
+        paths: paths.clone(),
+        started_at: meta.started_at,
+        pipe: meta.pipe,
+        host,
+        clients: Arc::clone(&active_clients),
         store: Arc::clone(&store),
         live_sessions: Arc::clone(&live_sessions),
         shutdown_tx: shutdown_tx.clone(),

@@ -23,6 +23,8 @@
   import TimelineDrawer from '../lib/timeline/Drawer.svelte';
   import HandoffDialog from '../lib/handoff/Dialog.svelte';
   import type { HandoffReason } from '../lib/protocol/generated';
+  import Settings from '../lib/settings/Settings.svelte';
+  import Diagnostics from '../lib/settings/Diagnostics.svelte';
   import pkg from '../../package.json';
 
   let {
@@ -136,6 +138,8 @@
       { id: 'new', label: 'New session', run: () => showLaunch = true },
       { id: 'inbox', label: 'Open inbox', run: () => layout.setScreen('inbox') },
       { id: 'palette', label: 'Open command palette', run: () => showPalette = true },
+      { id: 'settings', label: 'Open settings', run: () => layout.setScreen('settings') },
+      { id: 'diagnostics', label: 'About and diagnostics', run: () => layout.setScreen('diagnostics') },
       { id: 'fleet', label: 'Fleet grid', run: () => layout.setMode('grid') },
       { id: 'next', label: 'Next session', run: () => cycle(1) },
       { id: 'previous', label: 'Previous session', run: () => cycle(-1) },
@@ -203,6 +207,10 @@
         ontimeline={(id) => timelineId = id} onhandoff={handoff} />
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
+    {:else if $layout.screen === 'settings'}
+      <main class="workspace"><Settings /></main>
+    {:else if $layout.screen === 'diagnostics'}
+      <main class="workspace"><Diagnostics {sessions} /></main>
     {:else}
       <main class="workspace">
         <h1>{screenTitle[$layout.screen]}</h1>

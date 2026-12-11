@@ -40,4 +40,6 @@
     <button type="button" aria-keyshortcuts="Control+Shift+N" onclick={onnew}>New session</button>
   {/if}
   {#if onpalette}<button type="button" aria-keyshortcuts="Control+K" onclick={onpalette}>Commands</button>{/if}
+  <button type="button" onclick={() => layout.setScreen('settings')}>Settings</button>
+  <button type="button" onclick={() => layout.setScreen('diagnostics')}>About</button>
 </header>

@@ -21,6 +21,10 @@ const appKeys: Record<string, string> = {
   'Ctrl+Tab': 'next', 'Ctrl+Shift+Tab': 'previous', 'Ctrl+Shift+W': 'stop',
   'Ctrl+Shift+M': 'seen', 'Ctrl+Shift+E': 'timeline', F11: 'fullscreen',
 };
+export const defaultBindings = {
+  ...Object.fromEntries(Object.entries(appKeys).map(([chord, action]) => [action, chord])),
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`session-${index + 1}`, `Ctrl+Shift+${index + 1}`])),
+};
 const terminalKeys: Record<string, string> = {
   'Ctrl+C': 'copy-or-interrupt', 'Ctrl+Shift+C': 'copy',
   'Ctrl+V': 'paste', 'Ctrl+Shift+V': 'paste', 'Ctrl+F': 'find',

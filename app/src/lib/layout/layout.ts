@@ -4,7 +4,7 @@ import { get, writable, type Readable } from 'svelte/store';
 
 export type LayoutMode = 'focus' | 'split' | 'grid';
 /** Title-bar screens (09 §2). */
-export type Screen = 'fleet' | 'inbox' | 'handoffs' | 'inventory' | 'profiles';
+export type Screen = 'fleet' | 'inbox' | 'handoffs' | 'inventory' | 'profiles' | 'settings' | 'diagnostics';
 
 /** Up to 4 panes in split view (2×2 grid). */
 export const MAX_SPLIT = 4;
@@ -48,7 +48,7 @@ export interface LayoutStore extends Readable<LayoutState> {
 function sanitize(value: unknown): LayoutState {
   const v = (value ?? {}) as Partial<Record<keyof LayoutState, unknown>>;
   const modes: LayoutMode[] = ['focus', 'split', 'grid'];
-  const screens: Screen[] = ['fleet', 'inbox', 'handoffs', 'inventory', 'profiles'];
+  const screens: Screen[] = ['fleet', 'inbox', 'handoffs', 'inventory', 'profiles', 'settings', 'diagnostics'];
   const strings = (x: unknown): string[] =>
     Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : [];
   const split = [...new Set(strings(v.split))].slice(0, MAX_SPLIT);
