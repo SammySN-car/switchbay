@@ -14,6 +14,7 @@
     lastClaims,
     quotas,
     timelines,
+    ontimeline,
   }: {
     sessions: Writable<Record<string, SessionSummary>>;
     layout: LayoutStore;
@@ -21,6 +22,7 @@
     lastClaims?: Writable<Record<string, StateClaimRecord>>;
     quotas?: Readable<Record<string, QuotaEntry>>;
     timelines?: Readable<Record<string, TimelineEvent[]>>;
+    ontimeline?: (sessionId: string) => void;
   } = $props();
 
   function historyOf(id: string): StateClaimRecord[] {
@@ -65,6 +67,7 @@
       <div class="pane-head">
         <span class="title">{header(s)}</span>
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
+        {#if ontimeline}<button type="button" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
       </div>
       {#key s.currentRunId ?? s.sessionId}
         <TerminalPane session={s} focused={$layout.focused === s.sessionId} />

@@ -20,6 +20,7 @@
   import { nextWaiting, shortcut, type Command } from '../lib/commands/commands';
   import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
   import { keyboard } from '../lib/commands/preferences';
+  import TimelineDrawer from '../lib/timeline/Drawer.svelte';
   import pkg from '../../package.json';
 
   let {
@@ -190,13 +191,18 @@
     <Sidebar sessions={stores.sessions} {layout} />
     {#if $layout.screen === 'fleet'}
       <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
-        quotas={stores.quota} timelines={stores.timelines} {layout} />
+        quotas={stores.quota} timelines={stores.timelines} {layout} ontimeline={(id) => timelineId = id} />
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
     {:else}
       <main class="workspace">
         <h1>{screenTitle[$layout.screen]}</h1>
       </main>
+    {/if}
+    {#if timelineId && $sessions[timelineId]}
+      {#key timelineId}
+        <TimelineDrawer sessionId={timelineId} name={$sessions[timelineId].name} onclose={() => timelineId = undefined} />
+      {/key}
     {/if}
   </div>
   <StatusBar {daemon} sessions={stores.sessions} footprint={stores.footprint} {version} />
@@ -207,9 +213,6 @@
 {/if}
 {#if showPalette}
   <Palette items={actions.filter((item) => item.id !== 'palette')} onclose={() => showPalette = false} />
-{/if}
-{#if timelineId}
-  <aside aria-label="Timeline"><button type="button" onclick={() => timelineId = undefined}>Close timeline</button></aside>
 {/if}
 {#if handoffId}
   <dialog open aria-label="Handoff"><p>Handoff editor is unavailable.</p><button type="button" onclick={() => handoffId = undefined}>Close handoff</button></dialog>
