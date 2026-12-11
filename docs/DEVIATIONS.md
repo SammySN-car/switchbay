@@ -182,3 +182,13 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - **Settings:** `notifications.enabled` / `on_done` use their defaults until the UI reads config (U-13). The focused session comes from the webview (`notify_set_focus`), window foreground from `WindowEvent::Focused`.
   - **Tray "Jump to next waiting" / "Quit Switchbay":** emitted to the webview as `sb://tray {action}`; the webview owns the session list and the confirm dialog that lists live sessions (U-09 / U-04).
 - **Why:** no new packages; tests never build the Tauri app, so no real toast fires and no system notification setting is touched.
+
+### U-04 — Layout frames before terminals and fleet cards
+
+- **Spec reference:** [09 §2–3](09-monitor-ui.md#2-main-window-layout), [14 §4.4 U-04](14-implementation-plan.md).
+- **What we did:**
+  - `app/src/routes/Main.svelte` composes the title bar (screen tabs, Inbox count), the quota strip placeholder, the sidebar (groups by repo root or cwd, fleet order, glyph + text state, collapsible groups), the workspace and the status bar (`daemon ok · N sessions · N needs you · footprint ok (HH:MM)` + version).
+  - Layout state (`app/src/lib/layout/layout.ts`): Focus / Split (up to 4, Space in the grid) / Grid (double-click or Enter opens focus). It is persisted with `ui.state.set {key:"layout"}` and restored with `ui.state.get`; the value also holds the current screen and the collapsed sidebar groups.
+  - Panes render the session header and state plus an empty terminal host (`data-session-id`); xterm.js is U-03 (not started). Grid cells are minimal cards until U-06. The quota strip shows one text label per (agent, profile) until Q-02.
+  - Component tests use jsdom per file (`// @vitest-environment jsdom`); store and logic tests stay in the node environment.
+- **Why:** U-03, U-06 and Q-02 own those parts; this task provides the frame and the state they plug into.

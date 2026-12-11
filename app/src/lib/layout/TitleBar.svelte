@@ -1,0 +1,34 @@
+<script lang="ts">
+  // 09 §2 title bar: app name and screen tabs (Inbox shows the pending count).
+  import type { Readable } from 'svelte/store';
+  import type { Approval } from '../protocol/generated';
+  import type { LayoutStore, Screen } from './layout';
+
+  let { layout, pendingApprovals }: { layout: LayoutStore; pendingApprovals: Readable<Approval[]> } =
+    $props();
+
+  const tabs: { screen: Screen; label: string }[] = [
+    { screen: 'fleet', label: 'Fleet' },
+    { screen: 'inbox', label: 'Inbox' },
+    { screen: 'handoffs', label: 'Handoffs' },
+    { screen: 'inventory', label: 'Inventory' },
+    { screen: 'profiles', label: 'Profiles' },
+  ];
+</script>
+
+<header class="titlebar">
+  <span class="app-name">Switchbay</span>
+  <nav aria-label="Screens">
+    {#each tabs as tab (tab.screen)}
+      <button
+        type="button"
+        aria-current={$layout.screen === tab.screen ? 'page' : undefined}
+        onclick={() => layout.setScreen(tab.screen)}
+      >
+        {tab.label}{#if tab.screen === 'inbox' && $pendingApprovals.length > 0}
+          <span class="count" aria-label="{$pendingApprovals.length} pending">{$pendingApprovals.length}</span>
+        {/if}
+      </button>
+    {/each}
+  </nav>
+</header>
