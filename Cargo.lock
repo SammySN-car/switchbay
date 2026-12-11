@@ -3426,6 +3426,9 @@ dependencies = [
 [[package]]
 name = "sb-ctrl"
 version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "sb-daemon"
@@ -3434,6 +3437,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "directories",
+ "sb-adapters",
  "sb-config",
  "sb-ipc",
  "sb-protocol",

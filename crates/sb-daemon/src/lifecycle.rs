@@ -15,12 +15,19 @@ use sb_ipc::security::{
 use sb_protocol::{
     DiagCollectParams, JsonRpcError, PROTOCOL_VERSION, RpcErrorKind, SessionTimelineParams,
 };
+
 use sb_store::{Store, WriteOp};
 use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::sync::watch;
 
 use crate::logging::init_daemon_logging;
+use crate::session::{ManagerConfig, SessionManager};
+
+/// Session tick: heuristic tier and state timeouts (`05 §5`, `06 §6`).
+const SESSION_TICK: Duration = Duration::from_millis(500);
+/// Runtime-dir sweep period in ticks (hourly).
+const SWEEP_EVERY_TICKS: u64 = 7200;
 use crate::paths::{DaemonMetadata, PathsError, SwitchbayPaths};
 
 /// Process exit codes specified in `02 §5` and `02 §7.1`.
@@ -191,7 +198,8 @@ struct DaemonRpcHandler {
     store: Arc<Store>,
     live_sessions: Arc<AtomicU32>,
     shutdown_tx: watch::Sender<bool>,
-    terminal: crate::term::TerminalService,
+    terminal: Arc<crate::term::TerminalService>,
+    sessions: Arc<SessionManager>,
 }
 
 fn rpc_error(kind: RpcErrorKind, message: String) -> JsonRpcError {
@@ -222,15 +230,20 @@ impl RpcHandler for DaemonRpcHandler {
                     .unwrap_or(false);
                 let live = self.live_sessions.load(Ordering::SeqCst);
                 if live > 0 && !force {
-                    return Err(rpc_error(
-                        RpcErrorKind::SessionsLive,
-                        format!("{live} live session(s) active; pass force=true to shut down"),
-                    ));
+                    return Err(JsonRpcError {
+                        code: RpcErrorKind::SessionsLive.code(),
+                        message: format!("{live} sessions are live"),
+                        data: Some(json!({
+                            "kind": RpcErrorKind::SessionsLive,
+                            "sessionIds": self.sessions.live_session_ids(),
+                        })),
+                    });
                 }
+                // `03 §6.4`: a forced shutdown stops every live session first.
+                let stopped = self.sessions.kill_all(false);
                 let _ = self.shutdown_tx.send(true);
-                Ok(json!({ "ok": true }))
+                Ok(json!({ "stoppedSessions": stopped }))
             }
-            "session.list" => Ok(json!({ "sessions": [] })),
             "diag.collect" => {
                 let _: DiagCollectParams = serde_json::from_value(params).map_err(|e| {
                     rpc_error(RpcErrorKind::InvalidParams, format!("invalid params: {e}"))
@@ -251,6 +264,7 @@ impl RpcHandler for DaemonRpcHandler {
             "term.attach" | "term.detach" | "term.resize" | "term.snapshotText" => {
                 self.terminal.handle_request(conn, method, params)
             }
+            m if m.starts_with("session.") => self.sessions.handle(m, params),
             _ => Err(rpc_error(
                 RpcErrorKind::MethodNotFound,
                 format!("unknown method `{method}`"),
@@ -272,6 +286,11 @@ impl RpcHandler for DaemonRpcHandler {
 
     fn on_disconnect(&self, conn: &ConnectionHandle) {
         self.terminal.on_disconnect(conn);
+        self.sessions.on_disconnect(conn);
+    }
+
+    fn on_subscribe(&self, conn: &ConnectionHandle, topics: &[String]) {
+        self.sessions.on_subscribe(conn, topics);
     }
 }
 
@@ -390,25 +409,52 @@ fn run_daemon_inner(opts: &DaemonOptions) -> Result<(), LifecycleError> {
 
     let live_sessions = Arc::new(AtomicU32::new(opts.initial_live_sessions));
     rt.block_on(run_async_loop(
-        paths,
-        version,
-        pipe_name,
-        token,
+        LoopInputs {
+            paths,
+            config: cfg,
+            version,
+            pipe_name,
+            token,
+            host,
+        },
         live_sessions,
         idle_timeout,
     ))
 }
 
-async fn run_async_loop(
+struct LoopInputs {
     paths: SwitchbayPaths,
+    config: SwitchbayConfig,
     version: String,
     pipe_name: String,
     token: String,
+    host: &'static sb_pty::HostSelection,
+}
+
+/// `switchbay-ctrl.exe` next to the running `switchbayd.exe` (`04 §6`).
+fn ctrl_helper_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join("switchbay-ctrl.exe")))
+        .unwrap_or_else(|| PathBuf::from("switchbay-ctrl.exe"))
+}
+
+async fn run_async_loop(
+    inputs: LoopInputs,
     live_sessions: Arc<AtomicU32>,
     idle_timeout: Duration,
 ) -> Result<(), LifecycleError> {
+    let LoopInputs {
+        paths,
+        config,
+        version,
+        pipe_name,
+        token,
+        host,
+    } = inputs;
     let store = Arc::new(Store::open(&paths.db_path())?);
     mark_sessions_exited(&store, "daemon_lost").await;
+    let _ = store.writer().flush().await;
 
     let listener = match NamedPipeServerListener::bind(&pipe_name) {
         Ok(l) => l,
@@ -437,14 +483,30 @@ async fn run_async_loop(
         daemon_version: version.clone(),
         features: vec!["lifecycle".to_string()],
     });
+    let terminal = Arc::new(crate::term::TerminalService::default());
+    let sessions = SessionManager::new(
+        ManagerConfig {
+            paths: paths.clone(),
+            config,
+            version: version.clone(),
+            host,
+            ctrl_exe: ctrl_helper_path(),
+            live_counter: Arc::clone(&live_sessions),
+        },
+        Arc::clone(&store),
+        Arc::clone(&terminal),
+    );
+    let _ = sessions.sweep_runtime_dirs();
     let handler: Arc<dyn RpcHandler> = Arc::new(DaemonRpcHandler {
-        terminal: crate::term::TerminalService::default(),
+        terminal,
+        sessions: Arc::clone(&sessions),
         version,
         cache_dir: paths.cache_dir(),
         store: Arc::clone(&store),
         live_sessions: Arc::clone(&live_sessions),
         shutdown_tx: shutdown_tx.clone(),
     });
+    let tick_task = spawn_session_tick(Arc::clone(&sessions));
 
     let server_task = tokio::spawn(listener.run(server_cfg, handler, shutdown_rx));
     let idle_tx = shutdown_tx.clone();
@@ -472,11 +534,31 @@ async fn run_async_loop(
         } => {}
     }
 
+    // `NFR-013`: no orphans. Kill every live run before the store closes.
+    tick_task.abort();
+    let killer = Arc::clone(&sessions);
+    let _ = tokio::task::spawn_blocking(move || killer.kill_all(true)).await;
     let _ = store.writer().flush().await;
     idle_task.abort();
     let _ = server_task.await;
     let _ = std::fs::remove_file(paths.daemon_json_path());
     Ok(())
+}
+
+/// Session tick and the hourly runtime-dir sweep.
+fn spawn_session_tick(sessions: Arc<SessionManager>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(SESSION_TICK);
+        let mut ticks: u64 = 0;
+        loop {
+            interval.tick().await;
+            sessions.tick();
+            ticks += 1;
+            if ticks.is_multiple_of(SWEEP_EVERY_TICKS) {
+                let _ = sessions.sweep_runtime_dirs();
+            }
+        }
+    })
 }
 
 async fn monitor_idle_exit(

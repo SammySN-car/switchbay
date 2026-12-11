@@ -259,3 +259,69 @@ fn nfr020_batch_write_latency_under_5ms_p95() {
         "NFR-020 failed: p95 {p95_ms:.3}ms exceeded 5.0ms"
     );
 }
+
+/// C-09: `query_sessions` returns non-removed sessions with their latest run; `RemoveSession`
+/// hides (or purges) a session.
+#[tokio::test]
+async fn query_sessions_returns_latest_run_and_honours_remove() {
+    let dir = DatabaseTempDir::new("sb-store-sessions-");
+    let store = Store::open(&dir.path().join("switchbay.db")).expect("open store");
+    let writer = store.writer();
+    seed_session(&writer, "ses_a").await;
+    seed_session(&writer, "ses_b").await;
+    for (run_id, started_at, end) in [("run_1", 1_000, Some("exit")), ("run_2", 2_000, None)] {
+        writer
+            .send(WriteOp::UpsertRun {
+                run_id: run_id.to_string(),
+                session_id: "ses_a".to_string(),
+                kind: "launch".to_string(),
+                agent_version: None,
+                program: "fake.exe".to_string(),
+                args_json: "[]".to_string(),
+                pid: Some(42),
+                started_at,
+                ended_at: end.map(|_| started_at + 5),
+                exit_code: end.map(|_| 0),
+                end_reason: end.map(str::to_string),
+                hook_port: None,
+                capabilities_json: "{\"approvals\":\"alert\"}".to_string(),
+            })
+            .await
+            .expect("enqueue run");
+    }
+    writer.flush().await.expect("flush");
+    {
+        let conn = store.read_conn().expect("read conn");
+        let rows = sb_store::queries::query_sessions(&conn).expect("query sessions");
+        let ids: Vec<&str> = rows.iter().map(|r| r.session_id.as_str()).collect();
+        assert_eq!(ids, ["ses_a", "ses_b"]);
+        let run = rows[0].run.as_ref().expect("latest run");
+        assert_eq!(run.run_id, "run_2");
+        assert_eq!(run.pid, Some(42));
+        assert!(rows[1].run.is_none());
+    }
+    writer
+        .send(WriteOp::RemoveSession {
+            session_id: "ses_a".to_string(),
+            at: 3_000,
+            purge: false,
+        })
+        .await
+        .expect("remove");
+    writer
+        .send(WriteOp::RemoveSession {
+            session_id: "ses_b".to_string(),
+            at: 3_000,
+            purge: true,
+        })
+        .await
+        .expect("purge");
+    writer.flush().await.expect("flush");
+    let conn = store.read_conn().expect("read conn");
+    let left = sb_store::queries::query_sessions(&conn).expect("query");
+    assert_eq!(left.len(), 0, "removed sessions are not listed");
+    let kept: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(kept, 1, "soft-removed row stays; purged row is deleted");
+}

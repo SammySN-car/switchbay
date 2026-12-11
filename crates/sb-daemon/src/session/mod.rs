@@ -1,3 +1,9 @@
-//! Session hosting (`04`).
+//! Session hosting (`04`) and the session manager (`03 §6.6–§6.11`, task C-09).
 
 pub mod env;
+pub mod ids;
+pub mod launch;
+pub mod manager;
+pub mod runtime;
+
+pub use manager::{ManagerConfig, SessionManager};

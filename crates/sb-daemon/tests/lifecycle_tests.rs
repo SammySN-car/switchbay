@@ -130,7 +130,7 @@ async fn single_instance_mutex_rejects_second_daemon_with_exit_code_3() {
         .call_raw("daemon.shutdown", json!({ "force": true }))
         .await
         .expect("shutdown");
-    assert_eq!(res["ok"], json!(true));
+    assert_eq!(res["stoppedSessions"], json!([]), "03 §6.4 result shape");
     drop(client);
 
     assert_eq!(
@@ -213,7 +213,7 @@ async fn shutdown_refuses_live_sessions_unless_force_true() {
         .call_raw("daemon.shutdown", json!({ "force": true }))
         .await
         .expect("forced shutdown must succeed");
-    assert_eq!(ok["ok"], json!(true));
+    assert_eq!(ok["stoppedSessions"], json!([]), "03 §6.4 result shape");
     drop(client);
 
     assert_eq!(wait_for_exit(&mut d_guard, Duration::from_secs(5)), EXIT_OK);

@@ -194,3 +194,146 @@ pub fn query_state_transitions(
     }
     Ok(out)
 }
+
+/// A `profiles` row (`10 §3`). `keep_env` holds credential variable **names** only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredProfile {
+    pub profile_id: String,
+    pub name: String,
+    pub claude_config_dir: Option<String>,
+    pub codex_home: Option<String>,
+    pub gemini_cli_home: Option<String>,
+    pub gemini_share_trust: bool,
+    pub env: BTreeMap<String, String>,
+    pub keep_env: Vec<String>,
+    pub is_default: bool,
+}
+
+/// Reads one profile (`session.launch` `profileId`, `03 §6.6`).
+///
+/// # Errors
+/// Returns [`StoreError`] on SQL or JSON decode failure.
+pub fn query_profile(
+    conn: &Connection,
+    profile_id: &str,
+) -> Result<Option<StoredProfile>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT profile_id, name, claude_config_dir, codex_home, gemini_cli_home,
+                gemini_share_trust, env_json, keep_env_json, is_default
+         FROM profiles WHERE profile_id = ?1",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![profile_id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let env_json: String = row.get(6)?;
+    let keep_json: String = row.get(7)?;
+    let decode = |e: serde_json::Error| {
+        StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            e.to_string(),
+        ))
+    };
+    Ok(Some(StoredProfile {
+        profile_id: row.get(0)?,
+        name: row.get(1)?,
+        claude_config_dir: row.get(2)?,
+        codex_home: row.get(3)?,
+        gemini_cli_home: row.get(4)?,
+        gemini_share_trust: row.get::<_, i64>(5)? != 0,
+        env: serde_json::from_str(&env_json).map_err(decode)?,
+        keep_env: serde_json::from_str(&keep_json).map_err(decode)?,
+        is_default: row.get::<_, i64>(8)? != 0,
+    }))
+}
+
+/// A `sessions` row that is not removed, with its latest run (`10 §3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSession {
+    pub session_id: String,
+    pub name: String,
+    pub agent: String,
+    pub preset_id: Option<String>,
+    pub profile_id: String,
+    pub cwd: String,
+    pub repo_root: Option<String>,
+    pub worktree_path: Option<String>,
+    pub worktree_name: Option<String>,
+    pub agent_session_id: Option<String>,
+    pub launch_options_json: String,
+    pub state_json: String,
+    pub live: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub last_activity_at: Option<i64>,
+    pub run: Option<StoredRun>,
+}
+
+/// The latest `runs` row of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRun {
+    pub run_id: String,
+    pub agent_version: Option<String>,
+    pub pid: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub end_reason: Option<String>,
+    pub capabilities_json: String,
+}
+
+/// Reads every session with `removed = 0`, oldest first, each with its latest run.
+///
+/// # Errors
+/// Returns [`StoreError`] on SQL failure.
+pub fn query_sessions(conn: &Connection) -> Result<Vec<StoredSession>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT s.session_id, s.name, s.agent, s.preset_id, s.profile_id, s.cwd, s.repo_root,
+                s.worktree_path, s.worktree_name, s.agent_session_id, s.launch_options,
+                s.state_json, s.live, s.created_at, s.updated_at, s.last_activity_at,
+                r.run_id, r.agent_version, r.pid, r.ended_at, r.exit_code, r.end_reason,
+                r.capabilities_json
+         FROM sessions s
+         LEFT JOIN runs r ON r.run_id = (
+             SELECT run_id FROM runs WHERE session_id = s.session_id
+             ORDER BY started_at DESC, rowid DESC LIMIT 1)
+         WHERE s.removed = 0
+         ORDER BY s.created_at, s.session_id",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let run_id: Option<String> = row.get(16)?;
+        let run = match run_id {
+            Some(run_id) => Some(StoredRun {
+                run_id,
+                agent_version: row.get(17)?,
+                pid: row.get(18)?,
+                ended_at: row.get(19)?,
+                exit_code: row.get(20)?,
+                end_reason: row.get(21)?,
+                capabilities_json: row.get(22)?,
+            }),
+            None => None,
+        };
+        out.push(StoredSession {
+            session_id: row.get(0)?,
+            name: row.get(1)?,
+            agent: row.get(2)?,
+            preset_id: row.get(3)?,
+            profile_id: row.get(4)?,
+            cwd: row.get(5)?,
+            repo_root: row.get(6)?,
+            worktree_path: row.get(7)?,
+            worktree_name: row.get(8)?,
+            agent_session_id: row.get(9)?,
+            launch_options_json: row.get(10)?,
+            state_json: row.get(11)?,
+            live: row.get::<_, i64>(12)? != 0,
+            created_at: row.get(13)?,
+            updated_at: row.get(14)?,
+            last_activity_at: row.get(15)?,
+            run,
+        });
+    }
+    Ok(out)
+}

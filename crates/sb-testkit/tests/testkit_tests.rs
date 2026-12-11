@@ -512,3 +512,26 @@ fn fake_codex_app_server_unix_and_proxy_stdio_bridge() {
         "unexpected proxy response: {resp_str}"
     );
 }
+
+#[test]
+fn json_script_accepts_spawn_children() {
+    use sb_testkit::script::{ScriptStep, parse_script_str};
+    let parsed = parse_script_str(
+        r#"{"steps":[{"spawn_children":3},{"spawn_children":{"count":"2","hold_ms":500}}]}"#,
+    )
+    .expect("parse spawn_children");
+    assert_eq!(
+        parsed.steps,
+        vec![
+            ScriptStep::SpawnChildren {
+                count: 3,
+                hold_ms: None
+            },
+            ScriptStep::SpawnChildren {
+                count: 2,
+                hold_ms: Some(500)
+            },
+        ]
+    );
+    assert!(parse_script_str(r#"{"steps":[{"spawn_children":"x"}]}"#).is_err());
+}

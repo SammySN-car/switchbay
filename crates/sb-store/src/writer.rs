@@ -117,6 +117,13 @@ pub enum WriteOp {
         source: String,
         reason: String,
     },
+    /// `session.remove` (`03 §6.10`): marks the session `removed = 1` (rows kept until
+    /// retention), or deletes it with every dependent row when `purge` is set.
+    RemoveSession {
+        session_id: String,
+        at: i64,
+        purge: bool,
+    },
 }
 
 enum WriterCommand {
@@ -631,6 +638,21 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             stmt.execute(params![
                 session_id, run_id, at, from_state, to_state, to_kind, source, reason,
             ])?;
+        }
+        WriteOp::RemoveSession {
+            session_id,
+            at,
+            purge,
+        } => {
+            if purge {
+                let mut stmt = conn.prepare_cached("DELETE FROM sessions WHERE session_id = ?1")?;
+                stmt.execute(params![session_id])?;
+            } else {
+                let mut stmt = conn.prepare_cached(
+                    "UPDATE sessions SET removed = 1, live = 0, updated_at = ?2 WHERE session_id = ?1",
+                )?;
+                stmt.execute(params![session_id, at])?;
+            }
         }
     }
     Ok(())

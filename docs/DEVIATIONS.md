@@ -52,11 +52,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **What we did:** `crates/sb-testkit/tests/vt02_openconsole.rs` runs in the normal `cargo test --workspace` and fails (it does not skip) when the payload from `scripts/fetch-conpty.ps1` is missing; `SWITCHBAY_CONPTY_DIR` can point at another payload dir.
 - **Why:** a silently skipped VT-02 would hide a host regression. A fresh clone needs one `scripts/fetch-conpty.ps1` run before `cargo test`.
 
-### C-24 — `launch.json` `host` field pending C-09
+### C-24 — `launch.json` `host` field pending C-09 (resolved)
 
 - **Spec reference:** [04 §1.2 step 2, §9](04-session-host.md#9-per-session-runtime-directory).
 - **What we did:** the host is reported in `SpawnedPty.host` and recorded in `host-caps.json` (SC-H01 `openconsole`, SC-H02 `passthrough`) at daemon start. `ConsoleHost::kind_str()` gives the `launch.json` / `conptyHost` value (`openconsole` / `inbox`); `launch.json` itself is written by the session manager (C-09), which does not exist yet.
 - **Why:** C-24 depends only on C-03; the per-session runtime directory is C-09.
+- **Status:** resolved by `feat(C-09): session manager, runtime dirs and switchbay-ctrl`. `launch.json` carries `host` from `SpawnedPty.host.kind_str()`; `c09_sessions.rs` asserts it on both hosts.
 
 ### C-04 — Registry `PATH` order is machine then user; VT-18 tests live in `tests/detect_tests.rs`
 
@@ -71,7 +72,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **What we did:** `sb_pty::shim::read_shim_text` (and detection) decode a shim that is not valid UTF-8 with `String::from_utf8_lossy`. The npm template lines are ASCII, so recognition is unchanged; a script or exe name with non-ASCII ANSI bytes then fails the existence check and the launch falls back to validated cmd mode, which is the safe path.
 - **Why:** a correct ANSI decode needs `MultiByteToWideChar` (`Win32_Globalization`), and the only effect of the lossy decode is the safe cmd-mode fallback for such shims. The VT-04 proptests (`crates/sb-pty/tests/shim_launch.rs`, `crates/sb-testkit/tests/it_pty_02.rs`) use `proptest` 1.12.0 as pinned in [13 §3](13-repo-build-release.md#3-pinned-dependencies).
 
-### C-06 — Environment construction is a library; the launch path wires it in C-09
+### C-06 — Environment construction is a library; the launch path wires it in C-09 (resolved)
 
 - **Spec reference:** [04 §4](04-session-host.md#4-environment-construction), [11 §4](11-quota-inventory-profiles.md#4-per-pane-profiles), [12 §7.1](12-security-privacy.md).
 - **What we did:**
@@ -80,8 +81,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Credential names come from `sb_config::{CLAUDE_CREDENTIAL_VARS, GEMINI_CREDENTIAL_VARS, is_credential_var}`. Besides the listed names, the env-map check also rejects any `*_API_KEY` / `*_OAUTH_TOKEN` name.
   - `sb-store` gains `WriteOp::UpsertProfile` so the `keep_env` no-store test runs against the real `profiles` table.
 - **Why:** session spawning (C-09) is not in this wave. The Ctrl+C test (`crates/sb-testkit/tests/c06_env_spawn.rs`) spawns the real fake-agent with the constructed block to show the startup Ctrl+C reset still works.
+- **Status:** resolved by `feat(C-09): session manager, runtime dirs and switchbay-ctrl`. `session.launch` / `session.resume` build the block with `user_base_environment()` + `build_session_env` (preset `env` as `user_env`, `hook.json` path, theme from config) and pass it to `spawn_with_host`; `launch.json` records only the names.
 
-### C-07 — The sb-vt pipeline is a library; daemon wiring comes with C-09
+### C-07 — The sb-vt pipeline is a library; daemon wiring comes with C-09 (resolved)
 
 - **Spec reference:** [04 §8](04-session-host.md#8-terminal-query-answering), [04 §10](04-session-host.md#10-output-pipeline-scrollback-and-vt-mirror).
 - **What we did:**
@@ -90,6 +92,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - **Colour replies.** OSC colour replies always end with ST, as the 04 §8.1 table writes them.
   - **UTF-8 at chunk ends.** The mirror holds back an incomplete UTF-8 sequence at the end of a read chunk until the next chunk arrives. vte 0.15.0 handles a C1 character such as U+0080 differently when it is split across two `advance` calls (it drops the following byte; the chunking proptest found this). Without the hold-back, the screen would depend on read boundaries.
 - **Why:** session spawning, the daemon reader thread and `term.*` notifications are C-09. IT-PTY-05/06 run the real pipeline as the responder in the reader loop of a real `ConPTY`, on both hosts. The `OpenConsole` query-matrix golden is the VT-02 measurement for 1.25.261109001 (`windows-conpty.md`, OpenConsole measurements item 9).
+- **Status:** resolved by `feat(C-09): session manager, runtime dirs and switchbay-ctrl`. Each run's reader thread feeds output through the C-08 `TerminalSession` (`ingest`), writes every responder reply to the ConPTY input in stream order before the next chunk, and emits `term.output` / `term.titleChanged` / `term.closed {reason:"exited"}`. The OSC 7501 handshake completes through this path on `OpenConsole` (`c09_osc7501_handshake_through_daemon`).
 
 ### U-02 — The notification method map is hand-written over the generated types
 
@@ -125,3 +128,46 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Fix, a spec addition: the daemon opts out of execution-speed power throttling at startup (04 §10.1, `sb_pty::power`). IT-PTY-08 does the same, because the test process plays the daemon.
   - A power cut during the run (the laptop on battery) may have added to the slowdown.
 - **Remaining margin and follow-up:** inbox conhost has about 20–25 % headroom. Parsing runs inline on the ConPTY reader thread, so read time and parse time add up. If a later task needs more headroom, move the vt100 mirror to its own thread fed in stream order. The responder already keys replies to stream position, so that move is safe.
+
+### C-09 — Vendor adapters are not implemented yet
+
+- **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
+- **What we did:** `session.launch` for `claude`, `codex`, `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`; `session.resume` of such a session returns `-32018 NotResumable` with the same reason. Only the generic adapter (05 §5) launches. No vendor behaviour is stubbed.
+- **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
+
+### C-09 — `hook.json` is written with `endpoint: null`
+
+- **Spec reference:** [04 §9](04-session-host.md#9-per-session-runtime-directory), [05 §2.3](05-agent-adapters.md).
+- **What we did:** every run gets `run\sessions\<id>\hook.json` (user-only ACL) with `sessionId`, `runId`, `agent`, `daemonPid` and `endpoint: null`; `SWITCHBAY_HOOK_CFG` points at it.
+- **Why:** the hook receiver (C-10) does not exist yet; generic agents do not use hooks (`capabilities.hooks = "n/a"`).
+
+### C-09 — `launch.json` is written right after spawn
+
+- **Spec reference:** [04 §1.2](04-session-host.md), [04 §9](04-session-host.md#9-per-session-runtime-directory).
+- **What we did:** `launch.json` is written immediately after `spawn_with_host` returns instead of before it.
+- **Why:** SC-H02 can fall back to the inbox host at spawn time, so the `host` field is only known after the spawn. The file holds env names only (no values), and the initial prompt is redacted to `<prompt:N chars>` in `commandLine` and in `runs.args_json`.
+
+### C-09 — `worktree: {mode:"new"}` and `session.resume` of a live session
+
+- **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [08](08-handoff.md).
+- **What we did:** `worktree.mode = "new"` returns `-32099 Unavailable {reason:"worktree_new_unsupported"}` (`existing` is accepted as the cwd). `session.resume` of a session that is still live returns `-32602 InvalidParams` (`sessionId`), because 03 §4.1 has no dedicated code for it.
+- **Why:** worktree creation belongs to the worktree/handoff tasks; the spec defines no error code for resuming a live session.
+
+### C-09 — `session.interrupt {kind:"ctrl_c"}` always writes `0x03`
+
+- **Spec reference:** [04 §6](04-session-host.md).
+- **What we did:** Ctrl+C is written as `0x03` to the ConPTY input. The `switchbay-ctrl.exe --event c` path for agents that disabled processed input is not used by the daemon yet (the helper supports it). Ctrl+Break always goes through `switchbay-ctrl.exe` (group 0, real handler); a failure or 5 s timeout returns `-32099 {reason:"ctrl_helper_failed"}` and sets `SC-H06 = fallback` for the run.
+- **Additional finding:** after `GenerateConsoleCtrlEvent`, the agent can exit and the daemon close the pseudoconsole while the helper is still attached; Windows then sends `CTRL_CLOSE_EVENT` and ends the helper with `0xC000013A` even though its handler returns TRUE. The helper's handler therefore exits with the delivery result (0 once the event was generated) on `CTRL_CLOSE_EVENT`. VT-06 through the daemon (`vt06_ctrl_break_and_ctrl_c_via_session_interrupt`) covers both hosts.
+- **Why:** the generic fakes keep processed input on; the cooked-mode fallback is needed only for vendor agents.
+
+### C-09 — `daemon.shutdown` result shape
+
+- **Spec reference:** [03 §6.4](03-ipc-protocol.md).
+- **What we did:** the result is now `{stoppedSessions: [...]}` as specified (was the placeholder `{ok: true}`); a non-forced shutdown with live sessions returns `-32015` with `data.sessionIds`. `lifecycle_tests.rs` assertions were updated to the spec shape.
+- **Why:** the earlier placeholder predates the session manager.
+
+### E2E-01 / E2E-11 — deferred
+
+- **Spec reference:** [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c), [09](09-monitor-ui.md).
+- **What we did:** E2E-01/E2E-11 deferred until the E2E harness task. The C-09 daemon behaviour they exercise is covered by the sb-testkit integration tests (`c09_sessions.rs`, `ipc_contract.rs`) against the real `switchbayd.exe`.
+- **Why:** they need the WebdriverIO harness, which does not exist yet.

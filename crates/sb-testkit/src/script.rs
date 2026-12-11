@@ -258,9 +258,29 @@ fn parse_key_value_step(key: &str, v: &Value) -> Result<ScriptStep, TestkitError
             let timeout_ms = v.get("timeout_ms").and_then(Value::as_u64);
             Ok(ScriptStep::ExpectInput { regex, timeout_ms })
         }
+        "spawn_children" => parse_spawn_children(v),
         "http_hook" | "gemini_hook" | "statusline" | "agy_title" => parse_hook_or_line_step(key, v),
         _ => Err(TestkitError::Parse(format!("unknown step key: {key}"))),
     }
+}
+
+/// JSON `spawn_children`: a count (`3`, `"3"`) or `{count, hold_ms}`.
+fn parse_spawn_children(v: &Value) -> Result<ScriptStep, TestkitError> {
+    let number = |v: &Value| -> Option<u64> {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    };
+    let (count, hold_ms) = match v {
+        Value::Object(map) => (
+            map.get("count").and_then(number),
+            map.get("hold_ms").and_then(number),
+        ),
+        other => (number(other), None),
+    };
+    let count = count
+        .and_then(|c| u32::try_from(c).ok())
+        .ok_or_else(|| TestkitError::Parse("spawn_children expects a child count".to_string()))?;
+    Ok(ScriptStep::SpawnChildren { count, hold_ms })
 }
 
 fn parse_hook_or_line_step(key: &str, v: &Value) -> Result<ScriptStep, TestkitError> {

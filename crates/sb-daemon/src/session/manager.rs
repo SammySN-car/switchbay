@@ -1,0 +1,2017 @@
+//! Session manager (`03 §6.6–§6.11`, `04`, task C-09): launch, resume, list/get, stop, kill,
+//! interrupt, rename, remove, markSeen, sendText; `session.*` notifications.
+//!
+//! Only the generic adapter (`05 §5`) exists so far; vendor agents return the errors listed
+//! in `docs/DEVIATIONS.md` (C-09).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use sb_adapters::generic::GenericAdapterError;
+use sb_adapters::generic::{
+    HeuristicConfig, HeuristicEvaluator, expand_launch_args, expand_resume_args, is_resumable,
+    map_generic_bell, map_generic_osc9, map_generic_osc777, map_generic_osc7501,
+};
+use sb_config::{GenericPreset, SwitchbayConfig};
+use sb_ipc::pipe::ConnectionHandle;
+use sb_protocol::{
+    AgentId, ApprovalCapability, ConptyHostKind, HandoffLastMessageSource, HooksCapability,
+    InterruptKind, JsonRpcError, LaunchMode, NeedsYouKind, Osc7501Capability, QuotaCapability,
+    RpcErrorKind, SelfCheckStatus, SendTextVia, SessionCapabilities, SessionExitInfo,
+    SessionExitReason, SessionGetParams, SessionGetResult, SessionInterruptParams,
+    SessionKillParams, SessionLaunchParams, SessionListParams, SessionListResult,
+    SessionMarkSeenParams, SessionMarkSeenResult, SessionRemoveParams, SessionRenameParams,
+    SessionResumeParams, SessionSendTextParams, SessionSendTextResult, SessionStopParams,
+    SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo, StateName, TermSize,
+    TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
+};
+use sb_pty::shim::NpmShimMode;
+use sb_pty::{ConsoleHost, HostSelection, JobDrainOutcome, JobHandle, OwnedHandle, PtySize};
+use sb_state::{ClaimInput, ParsedSignal, StateConfig, StateEngine, StateEvent};
+use sb_store::{Store, WriteOp};
+use sb_vt::{HostKind, HostTitleFilter, Osc7501Status, OscEvent, PipelineConfig, Theme, VtEvent};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::env::{
+    AdapterEnv, DEFAULT_PROFILE_ID, EnvRequest, ProfileEnv, TerminalTheme, build_session_env,
+    user_base_environment,
+};
+use super::launch::{
+    MAX_INITIAL_PROMPT_CHARS, Resolved, build_launch, find_preset, invalid_params, launch_mode,
+    redact_prompt, resolve_command, rpc_err, search_env, spawn_error,
+};
+use super::runtime::{self, HookConfig, LaunchRecord};
+use crate::paths::SwitchbayPaths;
+use crate::term::{TerminalService, TerminalSession};
+use crate::timeline::{
+    NewTimelineEvent, append_timeline_event, get_state_history, persist_state_claim,
+    persist_state_transition,
+};
+
+/// Scrollback lines replayed in a snapshot (`03 §8.3`, `term.replay_lines` default).
+const REPLAY_LINES: u16 = 5000;
+/// `session.sendText` limit (`03 §6.11`).
+const MAX_SEND_TEXT_CHARS: usize = 8000;
+/// `session.stop` default grace (`03 §6.9`).
+const DEFAULT_GRACE_MS: u64 = 3000;
+/// Grace cap so `session.stop` answers inside the 10 s request limit (`03 §4`).
+const MAX_GRACE_MS: u64 = 8000;
+/// Pause between the two Ctrl+C of a graceful stop (`04 §6`).
+const STOP_CTRL_C_GAP: Duration = Duration::from_millis(500);
+/// How long kill/remove/shutdown wait for a run to finish its exit bookkeeping.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// `switchbay-ctrl.exe` timeout (`04 §6`, `SC-H06`).
+const CTRL_HELPER_TIMEOUT: Duration = Duration::from_secs(5);
+/// `SC-H05`: wait for `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` after the direct child exits.
+const JOB_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+/// A repeated heuristic claim is re-submitted at most this often (keeps its TTL fresh).
+const HEURISTIC_REFRESH_MS: i64 = 1000;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Current time in epoch milliseconds.
+#[must_use]
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn enum_str<T: Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        _ => String::new(),
+    }
+}
+
+fn parse<T: DeserializeOwned>(params: Value) -> Result<T, JsonRpcError> {
+    serde_json::from_value(params).map_err(|e| {
+        rpc_err(
+            RpcErrorKind::InvalidParams,
+            format!("invalid params: {e}"),
+            json!({}),
+        )
+    })
+}
+
+fn to_value<T: Serialize>(v: &T) -> Result<Value, JsonRpcError> {
+    serde_json::to_value(v)
+        .map_err(|e| rpc_err(RpcErrorKind::InternalError, e.to_string(), json!({})))
+}
+
+fn not_found(session_id: &str) -> JsonRpcError {
+    rpc_err(
+        RpcErrorKind::SessionNotFound,
+        "session not found",
+        json!({ "sessionId": session_id }),
+    )
+}
+
+fn not_running(session_id: &str) -> JsonRpcError {
+    rpc_err(
+        RpcErrorKind::SessionNotRunning,
+        "session has no live run",
+        json!({ "sessionId": session_id }),
+    )
+}
+
+fn exit_code_i32(code: u32) -> i32 {
+    i32::from_ne_bytes(code.to_ne_bytes())
+}
+
+/// Runs a blocking wait without stalling other tasks of a multi-thread runtime.
+fn blocking<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+/// Fixed inputs of the session manager.
+pub struct ManagerConfig {
+    pub paths: SwitchbayPaths,
+    pub config: SwitchbayConfig,
+    pub version: String,
+    /// `SC-H01` result for this daemon.
+    pub host: &'static HostSelection,
+    /// `switchbay-ctrl.exe` next to `switchbayd.exe` (`04 §6`).
+    pub ctrl_exe: PathBuf,
+    /// Live-session count used by idle exit and `daemon.shutdown`.
+    pub live_counter: Arc<AtomicU32>,
+}
+
+/// The exit code a finished run reported (`None` when it could not be read).
+#[derive(Clone, Copy)]
+struct RunExit {
+    code: Option<i32>,
+}
+
+/// Exit bookkeeping finished for a run.
+#[derive(Default)]
+struct Finished {
+    done: Mutex<Option<RunExit>>,
+    cv: Condvar,
+}
+
+impl Finished {
+    fn set(&self, code: Option<i32>) {
+        *lock(&self.done) = Some(RunExit { code });
+        self.cv.notify_all();
+    }
+
+    fn wait(&self, timeout: Duration) -> Option<RunExit> {
+        let guard = lock(&self.done);
+        let (guard, _) = self
+            .cv
+            .wait_timeout_while(guard, timeout, |d| d.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard
+    }
+}
+
+/// Handles `stop`, `kill` and `remove` use without holding the session lock.
+struct RunControl {
+    process: Arc<OwnedHandle>,
+    job: Arc<JobHandle>,
+    cause: Arc<Mutex<EndCause>>,
+    finished: Arc<Finished>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EndCause {
+    Exit,
+    Stopped,
+    Killed,
+    DaemonExit,
+}
+
+/// A live run (`00 §4`: one process lifetime).
+struct RunHandle {
+    run_id: String,
+    kind: &'static str,
+    pid: u32,
+    program: String,
+    args_json: String,
+    started_at: i64,
+    process: Arc<OwnedHandle>,
+    job: Arc<JobHandle>,
+    terminal: Arc<TerminalSession>,
+    cause: Arc<Mutex<EndCause>>,
+    finished: Arc<Finished>,
+}
+
+struct SessionInner {
+    summary: SessionSummary,
+    preset: Option<GenericPreset>,
+    launch_options: Value,
+    engine: StateEngine,
+    /// Whether `engine` holds this session's state (a run started in this daemon).
+    engine_active: bool,
+    transitions_seen: usize,
+    run: Option<RunHandle>,
+    /// `SC-H05`: processes left in the job after the direct child exited.
+    lingering_job: Option<Arc<JobHandle>>,
+    last_output_at: Option<i64>,
+    last_heuristic: Option<(StateName, Option<NeedsYouKind>, i64)>,
+    heuristic: Option<HeuristicEvaluator>,
+    /// `SC-H06` failed for the current run: Ctrl+Break is hidden for it.
+    ctrl_break_unavailable: bool,
+}
+
+struct SessionEntry {
+    id: String,
+    inner: Mutex<SessionInner>,
+}
+
+struct Subscriber {
+    conn: ConnectionHandle,
+    topics: HashSet<String>,
+}
+
+/// One notification to send to `sessions` subscribers after the entry lock is released.
+type Outbox = Vec<(&'static str, Value)>;
+
+/// The session manager.
+pub struct SessionManager {
+    cfg: ManagerConfig,
+    store: Arc<Store>,
+    terminal: Arc<TerminalService>,
+    sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
+    subscribers: Mutex<HashMap<u64, Subscriber>>,
+    weak_self: Weak<SessionManager>,
+}
+
+/// What a run starts with.
+struct RunPlan {
+    kind: &'static str,
+    preset: GenericPreset,
+    args: Vec<String>,
+    profile: ProfileEnv,
+    cwd: PathBuf,
+    size: TermSize,
+    initial_prompt: Option<String>,
+}
+
+/// A started run plus what the summary needs.
+struct Started {
+    run: RunHandle,
+    host: ConptyHostKind,
+    launch_mode: LaunchMode,
+    host_check: SelfCheckStatus,
+}
+
+fn state_config(cfg: &SwitchbayConfig) -> StateConfig {
+    StateConfig {
+        starting_timeout_s: cfg.state.starting_timeout_s,
+        override_grace_ms: i64::try_from(cfg.state.override_grace_ms).unwrap_or(2000),
+        hint_ttl_s: cfg.state.hint_ttl_s,
+        heuristic_working_ttl_ms: cfg.state.heuristic_working_ttl_ms,
+        heuristic_quiet_ms: cfg.state.heuristic_quiet_ms,
+        working_unknown_after_s: cfg.state.working_unknown_after_s,
+        stale_badge_after_s: cfg.state.stale_badge_after_s,
+        ..StateConfig::default()
+    }
+}
+
+fn theme(cfg: &SwitchbayConfig) -> TerminalTheme {
+    if cfg.terminal.theme.to_ascii_lowercase().contains("light") {
+        TerminalTheme::Light
+    } else {
+        TerminalTheme::Dark
+    }
+}
+
+fn generic_capabilities(
+    preset: &GenericPreset,
+    host: ConptyHostKind,
+    launch_mode: LaunchMode,
+    host_check: SelfCheckStatus,
+) -> SessionCapabilities {
+    SessionCapabilities {
+        status_sources: vec![
+            Source::Osc7501,
+            Source::Osc9,
+            Source::Osc777,
+            Source::Bell,
+            Source::Heuristic,
+            Source::Process,
+        ],
+        approvals: ApprovalCapability::Alert,
+        quota: QuotaCapability::None,
+        resume: is_resumable(preset),
+        handoff_last_message: HandoffLastMessageSource::None,
+        hooks: HooksCapability::Na,
+        osc7501: Osc7501Capability::NotSeen,
+        conpty_host: host,
+        launch_mode,
+        codex_mode: None,
+        codex_transport: None,
+        status_cmd: None,
+        title_signal: None,
+        self_checks: BTreeMap::from([("SC-H01".to_string(), host_check)]),
+    }
+}
+
+fn osc7501_capability(status: Osc7501Status) -> Osc7501Capability {
+    match status {
+        Osc7501Status::NotSeen => Osc7501Capability::NotSeen,
+        Osc7501Status::QuerySeen => Osc7501Capability::QuerySeen,
+        Osc7501Status::Active => Osc7501Capability::Active,
+    }
+}
+
+/// Rebuilds the `k=v:k=v` payload of an OSC 7501 record for the signal mappers.
+fn osc7501_payload(fields: &[(String, String)]) -> String {
+    fields
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn starting_state(at: i64) -> StateInfo {
+    StateInfo {
+        state: StateName::Starting,
+        needs_you_kind: None,
+        error_kind: None,
+        source: Source::Process,
+        since: at,
+        detail: None,
+        seen: true,
+        stale: None,
+    }
+}
+
+impl SessionManager {
+    /// Creates the manager and loads the non-removed sessions persisted by earlier runs.
+    pub fn new(cfg: ManagerConfig, store: Arc<Store>, terminal: Arc<TerminalService>) -> Arc<Self> {
+        let mgr = Arc::new_cyclic(|weak| Self {
+            cfg,
+            store,
+            terminal,
+            sessions: Mutex::new(BTreeMap::new()),
+            subscribers: Mutex::new(HashMap::new()),
+            weak_self: weak.clone(),
+        });
+        mgr.load_persisted();
+        mgr
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn load_persisted(&self) {
+        let rows = match self
+            .store
+            .read_conn()
+            .and_then(|conn| sb_store::queries::query_sessions(&conn))
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(error = %e, "persisted sessions could not be loaded");
+                return;
+            }
+        };
+        tracing::info!(count = rows.len(), "persisted sessions loaded");
+        let mut sessions = lock(&self.sessions);
+        for row in rows {
+            let Ok(agent) = serde_json::from_value::<AgentId>(json!(row.agent)) else {
+                continue;
+            };
+            let launch_options: Value =
+                serde_json::from_str(&row.launch_options_json).unwrap_or_else(|_| json!({}));
+            let preset = row
+                .preset_id
+                .as_deref()
+                .and_then(|id| find_preset(&self.cfg.config, id).ok());
+            let state = serde_json::from_str::<StateInfo>(&row.state_json).unwrap_or(StateInfo {
+                state: StateName::Exited,
+                needs_you_kind: None,
+                error_kind: None,
+                source: Source::Daemon,
+                since: row.updated_at,
+                detail: None,
+                seen: true,
+                stale: None,
+            });
+            let capabilities = row
+                .run
+                .as_ref()
+                .and_then(|r| serde_json::from_str(&r.capabilities_json).ok())
+                .unwrap_or_else(|| {
+                    generic_capabilities(
+                        preset.as_ref().unwrap_or(&GenericPreset::default()),
+                        ConptyHostKind::Inbox,
+                        LaunchMode::Direct,
+                        SelfCheckStatus::PendingCheck,
+                    )
+                });
+            let exit = row.run.as_ref().map(|r| SessionExitInfo {
+                code: r.exit_code.and_then(|c| i32::try_from(c).ok()),
+                reason: match r.end_reason.as_deref() {
+                    Some("exit" | "stopped") => SessionExitReason::Exited,
+                    Some("killed") => SessionExitReason::Killed,
+                    Some("launch_failed") => SessionExitReason::LaunchFailed,
+                    _ => SessionExitReason::DaemonLost,
+                },
+                at: r.ended_at.unwrap_or(row.updated_at),
+                detail: None,
+            });
+            let resumable = agent == AgentId::Generic && preset.as_ref().is_some_and(is_resumable);
+            let summary = SessionSummary {
+                session_id: row.session_id.clone(),
+                name: row.name,
+                agent,
+                preset_id: row.preset_id,
+                agent_version: row.run.as_ref().and_then(|r| r.agent_version.clone()),
+                profile_id: row.profile_id,
+                cwd: row.cwd,
+                repo_root: row.repo_root,
+                branch: None,
+                head_commit: None,
+                dirty_count: None,
+                worktree: row.worktree_path.map(|path| WorktreeInfo {
+                    path,
+                    name: row.worktree_name,
+                    created_by: WorktreeCreatedBy::Existing,
+                    is_main: false,
+                }),
+                state,
+                agent_session_id: row.agent_session_id,
+                current_run_id: row.run.as_ref().map(|r| r.run_id.clone()),
+                pid: None,
+                created_at: row.created_at,
+                last_activity_at: row.last_activity_at.unwrap_or(row.updated_at),
+                resumable,
+                live: false,
+                capabilities,
+                pending_approvals: 0,
+                exit,
+            };
+            sessions.insert(
+                row.session_id.clone(),
+                Arc::new(SessionEntry {
+                    id: row.session_id,
+                    inner: Mutex::new(SessionInner {
+                        summary,
+                        preset,
+                        launch_options,
+                        engine: StateEngine::new(state_config(&self.cfg.config)),
+                        engine_active: false,
+                        transitions_seen: 0,
+                        run: None,
+                        lingering_job: None,
+                        last_output_at: None,
+                        last_heuristic: None,
+                        heuristic: None,
+                        ctrl_break_unavailable: false,
+                    }),
+                }),
+            );
+        }
+    }
+
+    fn entry(&self, session_id: &str) -> Result<Arc<SessionEntry>, JsonRpcError> {
+        lock(&self.sessions)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| not_found(session_id))
+    }
+
+    // ---------------------------------------------------------------- notifications
+
+    /// Records the topics a connection subscribed to and sends the `sessions` initial sync.
+    pub fn on_subscribe(&self, conn: &ConnectionHandle, topics: &[String]) {
+        let topics: HashSet<String> = topics.iter().cloned().collect();
+        let wants_sessions = topics.contains("sessions");
+        lock(&self.subscribers).insert(
+            conn.id(),
+            Subscriber {
+                conn: conn.clone(),
+                topics,
+            },
+        );
+        if wants_sessions {
+            for summary in self.summaries() {
+                conn.send_notification("session.updated", json!({ "session": summary }));
+            }
+            conn.send_notification("daemon.synced", json!({ "topic": "sessions" }));
+        }
+    }
+
+    /// Forgets a closed connection.
+    pub fn on_disconnect(&self, conn: &ConnectionHandle) {
+        lock(&self.subscribers).remove(&conn.id());
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn broadcast(&self, outbox: Outbox) {
+        if outbox.is_empty() {
+            return;
+        }
+        let subs = lock(&self.subscribers);
+        for sub in subs.values().filter(|s| s.topics.contains("sessions")) {
+            for (method, params) in &outbox {
+                sub.conn.send_notification(method, params.clone());
+            }
+        }
+    }
+
+    fn summaries(&self) -> Vec<SessionSummary> {
+        let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
+        let mut out: Vec<SessionSummary> = entries
+            .iter()
+            .map(|e| lock(&e.inner).summary.clone())
+            .collect();
+        out.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then(a.session_id.cmp(&b.session_id))
+        });
+        out
+    }
+
+    // ---------------------------------------------------------------- persistence
+
+    fn persist_session(&self, inner: &SessionInner) {
+        let s = &inner.summary;
+        let _ = self.store.writer().try_send(WriteOp::UpsertSession {
+            session_id: s.session_id.clone(),
+            name: s.name.clone(),
+            agent: enum_str(&s.agent),
+            preset_id: s.preset_id.clone(),
+            profile_id: s.profile_id.clone(),
+            cwd: s.cwd.clone(),
+            repo_root: s.repo_root.clone(),
+            worktree_path: s.worktree.as_ref().map(|w| w.path.clone()),
+            worktree_name: s.worktree.as_ref().and_then(|w| w.name.clone()),
+            worktree_created_by_agent: false,
+            agent_session_id: s.agent_session_id.clone(),
+            launch_options_json: inner.launch_options.to_string(),
+            state: enum_str(&s.state.state),
+            state_json: serde_json::to_string(&s.state).unwrap_or_else(|_| "{}".to_string()),
+            live: s.live,
+            created_at: s.created_at,
+            updated_at: now_ms(),
+            last_activity_at: Some(s.last_activity_at),
+        });
+    }
+
+    fn persist_run(
+        &self,
+        inner: &SessionInner,
+        run: &RunHandle,
+        end: Option<(i64, Option<i32>, &str)>,
+    ) {
+        let _ = self.store.writer().try_send(WriteOp::UpsertRun {
+            run_id: run.run_id.clone(),
+            session_id: inner.summary.session_id.clone(),
+            kind: run.kind.to_string(),
+            agent_version: inner.summary.agent_version.clone(),
+            program: run.program.clone(),
+            args_json: run.args_json.clone(),
+            pid: Some(run.pid),
+            started_at: run.started_at,
+            ended_at: end.map(|(at, _, _)| at),
+            exit_code: end.and_then(|(_, code, _)| code),
+            end_reason: end.map(|(_, _, reason)| reason.to_string()),
+            hook_port: None,
+            capabilities_json: serde_json::to_string(&inner.summary.capabilities)
+                .unwrap_or_else(|_| "{}".to_string()),
+        });
+    }
+
+    fn timeline(
+        &self,
+        session_id: &str,
+        run_id: Option<&str>,
+        kind: TimelineEventKind,
+        summary: &str,
+    ) {
+        let _ = append_timeline_event(
+            &self.store,
+            NewTimelineEvent {
+                session_id,
+                run_id,
+                at: now_ms(),
+                kind,
+                source: Source::Process,
+                summary,
+                data: None,
+            },
+        );
+    }
+
+    fn flush_store(&self) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current()
+            && handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+        {
+            let writer = self.store.writer();
+            tokio::task::block_in_place(|| {
+                let _ = handle.block_on(writer.flush());
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- state
+
+    /// Applies a state event; returns `session.stateChanged` when the state changed.
+    fn apply_state(
+        &self,
+        inner: &mut SessionInner,
+        event: StateEvent,
+        claim: Option<&ClaimInput>,
+        at: i64,
+    ) -> Outbox {
+        if !inner.engine_active {
+            return Vec::new();
+        }
+        let res = inner.engine.apply(event);
+        let run_id = inner
+            .run
+            .as_ref()
+            .map(|r| r.run_id.clone())
+            .or_else(|| inner.summary.current_run_id.clone())
+            .unwrap_or_default();
+        let session_id = inner.summary.session_id.clone();
+        if let Some(c) = claim {
+            let accepted = res.source == c.source && res.state == c.state;
+            let _ = persist_state_claim(&self.store, &session_id, &run_id, at, c, accepted);
+        }
+        let prev = inner.summary.state.clone();
+        let changed_kind = prev.state != res.state || prev.needs_you_kind != res.needs_you_kind;
+        let next = StateInfo {
+            state: res.state,
+            needs_you_kind: res.needs_you_kind,
+            error_kind: res.error_kind,
+            source: res.source,
+            since: if changed_kind { at } else { prev.since },
+            detail: res.detail.clone(),
+            seen: res.seen,
+            stale: res.stale.then_some(true),
+        };
+        let transitions = inner.engine.transitions();
+        for record in transitions.iter().skip(inner.transitions_seen) {
+            let kind = (record.to == StateName::NeedsYou)
+                .then_some(res.needs_you_kind)
+                .flatten();
+            let _ = persist_state_transition(&self.store, &session_id, &run_id, record, kind);
+        }
+        inner.transitions_seen = transitions.len();
+        if next == prev {
+            return Vec::new();
+        }
+        inner.summary.state = next.clone();
+        self.persist_session(inner);
+        let record = claim.map_or_else(
+            || StateClaimRecord {
+                state: next.state,
+                needs_you_kind: next.needs_you_kind,
+                source: next.source,
+                at,
+                accepted: true,
+                detail: next.detail.clone(),
+            },
+            |c| StateClaimRecord {
+                state: c.state,
+                needs_you_kind: c.needs_you_kind,
+                source: c.source,
+                at,
+                accepted: res.source == c.source && res.state == c.state,
+                detail: c.detail.clone(),
+            },
+        );
+        vec![(
+            "session.stateChanged",
+            json!({
+                "sessionId": session_id,
+                "state": next,
+                "previous": prev,
+                "claim": record,
+            }),
+        )]
+    }
+
+    fn claim(&self, inner: &mut SessionInner, claim: &ClaimInput, at: i64) -> Outbox {
+        self.apply_state(
+            inner,
+            StateEvent::Claim {
+                at,
+                claim: claim.clone(),
+            },
+            Some(claim),
+            at,
+        )
+    }
+
+    /// Handles everything the VT pipeline found in one output chunk (`04 §8`, `05 §5`).
+    fn on_output(&self, entry: &SessionEntry, events: &[sb_vt::StampedEvent], at: i64) {
+        let mut outbox = Vec::new();
+        let mut titles = Vec::new();
+        {
+            let mut inner = lock(&entry.inner);
+            inner.last_output_at = Some(at);
+            inner.summary.last_activity_at = at;
+            outbox.extend(self.apply_state(&mut inner, StateEvent::Activity { at }, None, at));
+            for ev in events {
+                let claim = match &ev.event {
+                    VtEvent::Osc(OscEvent::Title(title)) => {
+                        titles.push(title.clone());
+                        None
+                    }
+                    VtEvent::Osc(OscEvent::Osc7501(rec)) if rec.is_root() => {
+                        match map_generic_osc7501(&osc7501_payload(&rec.fields)) {
+                            ParsedSignal::Claim(c) => Some(c),
+                            _ => None,
+                        }
+                    }
+                    VtEvent::Osc(OscEvent::Notification { osc: 9, body, .. }) => {
+                        match map_generic_osc9(body) {
+                            ParsedSignal::Claim(c) => Some(c),
+                            _ => None,
+                        }
+                    }
+                    VtEvent::Osc(OscEvent::Notification { osc: 777, body, .. }) => {
+                        Some(map_generic_osc777(body))
+                    }
+                    VtEvent::Bell => Some(map_generic_bell()),
+                    _ => None,
+                };
+                if let Some(c) = claim {
+                    outbox.extend(self.claim(&mut inner, &c, ev.at_ms));
+                }
+            }
+            // OSC 7501 handshake state (04 §8.2, SC-H03).
+            if let Some(run) = &inner.run {
+                let status = run
+                    .terminal
+                    .with_pipeline(sb_vt::VtPipeline::osc7501_status);
+                let cap = osc7501_capability(status);
+                if inner.summary.capabilities.osc7501 != cap {
+                    inner.summary.capabilities.osc7501 = cap;
+                    outbox.push((
+                        "session.updated",
+                        json!({ "session": inner.summary.clone() }),
+                    ));
+                }
+            }
+        }
+        for title in titles {
+            self.terminal.broadcast_title(&entry.id, &title);
+        }
+        self.broadcast(outbox);
+    }
+
+    fn on_user_input(&self, session_id: &str) {
+        let Ok(entry) = self.entry(session_id) else {
+            return;
+        };
+        let at = now_ms();
+        let outbox = {
+            let mut inner = lock(&entry.inner);
+            self.apply_state(&mut inner, StateEvent::UserInput { at }, None, at)
+        };
+        self.broadcast(outbox);
+    }
+
+    /// Periodic tick: heuristic tier (`05 §5`) and engine timeouts (`06 §6`).
+    pub fn tick(&self) {
+        let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
+        let at = now_ms();
+        for entry in entries {
+            let outbox = {
+                let mut inner = lock(&entry.inner);
+                if inner.run.is_none() {
+                    continue;
+                }
+                let mut outbox = Vec::new();
+                let heuristic_claim = match (&inner.heuristic, &inner.run) {
+                    (Some(eval), Some(run)) => {
+                        let rows: Vec<String> = run.terminal.with_pipeline(|p| {
+                            let screen = p.screen();
+                            let cols = screen.size().1.get();
+                            screen.rows(0, cols).collect()
+                        });
+                        let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+                        eval.evaluate(at, inner.last_output_at, &refs)
+                    }
+                    _ => None,
+                };
+                if let Some(c) = heuristic_claim {
+                    let fresh = inner.last_heuristic.is_none_or(|(state, kind, last)| {
+                        state != c.state
+                            || kind != c.needs_you_kind
+                            || at - last >= HEURISTIC_REFRESH_MS
+                    });
+                    if fresh {
+                        inner.last_heuristic = Some((c.state, c.needs_you_kind, at));
+                        outbox.extend(self.claim(&mut inner, &c, at));
+                    }
+                }
+                outbox.extend(self.apply_state(&mut inner, StateEvent::Tick { at }, None, at));
+                outbox
+            };
+            self.broadcast(outbox);
+        }
+    }
+
+    /// Deletes expired runtime directories (`04 §9`, `10 §5`).
+    pub fn sweep_runtime_dirs(&self) -> Vec<PathBuf> {
+        let live: HashSet<String> = lock(&self.sessions)
+            .values()
+            .filter(|e| lock(&e.inner).run.is_some())
+            .map(|e| e.id.clone())
+            .collect();
+        runtime::sweep(&self.cfg.paths.sessions_run_dir(), &live, now_ms())
+    }
+
+    // ---------------------------------------------------------------- launch / resume
+
+    fn load_profile(&self, profile_id: Option<&str>) -> Result<ProfileEnv, JsonRpcError> {
+        let id = profile_id.unwrap_or(DEFAULT_PROFILE_ID);
+        if id == DEFAULT_PROFILE_ID {
+            return Ok(ProfileEnv::default_profile());
+        }
+        let missing = || {
+            rpc_err(
+                RpcErrorKind::ProfileNotFound,
+                "profile not found",
+                json!({ "profileId": id }),
+            )
+        };
+        let conn = self
+            .store
+            .read_conn()
+            .map_err(|e| rpc_err(RpcErrorKind::InternalError, e.to_string(), json!({})))?;
+        let row = sb_store::queries::query_profile(&conn, id)
+            .map_err(|e| rpc_err(RpcErrorKind::InternalError, e.to_string(), json!({})))?
+            .ok_or_else(missing)?;
+        Ok(ProfileEnv {
+            profile_id: row.profile_id,
+            claude_config_dir: row.claude_config_dir.map(PathBuf::from),
+            codex_home: row.codex_home.map(PathBuf::from),
+            gemini_cli_home: row.gemini_cli_home.map(PathBuf::from),
+            gemini_share_trust: row.gemini_share_trust,
+            env: row.env,
+            keep_env: row.keep_env,
+        })
+    }
+
+    fn check_size(size: TermSize) -> Result<(), JsonRpcError> {
+        if (2..=1000).contains(&size.cols) && (1..=500).contains(&size.rows) {
+            Ok(())
+        } else {
+            Err(invalid_params("size", "terminal size is out of range"))
+        }
+    }
+
+    fn check_prompt(prompt: Option<&str>) -> Result<(), JsonRpcError> {
+        if prompt.is_some_and(|p| p.chars().count() > MAX_INITIAL_PROMPT_CHARS) {
+            return Err(invalid_params(
+                "initialPrompt",
+                "initialPrompt is longer than 2000 characters",
+            ));
+        }
+        Ok(())
+    }
+
+    /// `04 §3.2`: the cwd must exist and be a directory; canonicalised, `\\?\` stripped when short.
+    fn canonical_cwd(cwd: &str) -> Result<PathBuf, JsonRpcError> {
+        let invalid = || {
+            rpc_err(
+                RpcErrorKind::InvalidCwd,
+                "directory is missing or not a directory",
+                json!({ "cwd": cwd }),
+            )
+        };
+        let path = Path::new(cwd);
+        if cwd.trim().is_empty() || !path.is_dir() {
+            return Err(invalid());
+        }
+        let canonical = std::fs::canonicalize(path).map_err(|_| invalid())?;
+        let text = canonical.to_string_lossy();
+        Ok(match text.strip_prefix(r"\\?\") {
+            Some(short) if short.len() < 260 && !short.starts_with("UNC\\") => PathBuf::from(short),
+            _ => canonical,
+        })
+    }
+
+    fn forbidden(err: &GenericAdapterError) -> JsonRpcError {
+        match err {
+            GenericAdapterError::ForbiddenArgument(arg) => rpc_err(
+                RpcErrorKind::ForbiddenArgument,
+                "argument is forbidden by Switchbay policy",
+                json!({ "arg": arg }),
+            ),
+            GenericAdapterError::NotResumable(preset) => rpc_err(
+                RpcErrorKind::NotResumable,
+                format!("preset `{preset}` has no resume_args"),
+                json!({ "presetId": preset }),
+            ),
+        }
+    }
+
+    fn vendor_unavailable(agent: AgentId) -> JsonRpcError {
+        rpc_err(
+            RpcErrorKind::Unavailable,
+            format!("the {} adapter is not available yet", enum_str(&agent)),
+            json!({ "reason": "adapter_not_implemented", "agent": agent }),
+        )
+    }
+
+    /// `session.launch` (`03 §6.6`).
+    ///
+    /// # Errors
+    /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
+    #[allow(clippy::too_many_lines)]
+    pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
+        if p.agent != AgentId::Generic {
+            return Err(Self::vendor_unavailable(p.agent));
+        }
+        Self::check_size(p.size)?;
+        Self::check_prompt(p.initial_prompt.as_deref())?;
+        let preset_id = p
+            .preset_id
+            .clone()
+            .ok_or_else(|| invalid_params("presetId", "generic sessions need a presetId"))?;
+        if p.codex_config_profile.is_some() {
+            return Err(invalid_params(
+                "codexConfigProfile",
+                "codexConfigProfile applies to Codex only",
+            ));
+        }
+        let profile = self.load_profile(p.profile_id.as_deref())?;
+        let (cwd_param, worktree) = match &p.worktree {
+            None | Some(WorktreeSpec::None) => (p.cwd.clone(), None),
+            Some(WorktreeSpec::Existing { path }) => (path.clone(), Some(path.clone())),
+            Some(WorktreeSpec::New { .. }) => {
+                return Err(rpc_err(
+                    RpcErrorKind::Unavailable,
+                    "new worktrees for generic agents are not available yet",
+                    json!({ "reason": "worktree_new_unsupported" }),
+                ));
+            }
+        };
+        let cwd = Self::canonical_cwd(&cwd_param)?;
+        let preset = find_preset(&self.cfg.config, &preset_id)?;
+        let extra = p.extra_args.clone().unwrap_or_default();
+        let args = expand_launch_args(&preset, p.initial_prompt.as_deref(), &extra)
+            .map_err(|e| Self::forbidden(&e))?;
+
+        let session_id = super::ids::new_session_id();
+        let created_at = now_ms();
+        let name = p
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| {
+                let leaf = cwd
+                    .file_name()
+                    .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+                format!("{} · {leaf}", preset.display_name)
+            });
+        let profile_id = profile.profile_id.clone();
+        let plan = RunPlan {
+            kind: "launch",
+            preset: preset.clone(),
+            args,
+            profile,
+            cwd: cwd.clone(),
+            size: p.size,
+            initial_prompt: p.initial_prompt.clone(),
+        };
+        let started = match self.start_run(&session_id, &plan) {
+            Ok(s) => s,
+            Err(err) => {
+                let _ =
+                    std::fs::remove_dir_all(self.cfg.paths.sessions_run_dir().join(&session_id));
+                return Err(err);
+            }
+        };
+        let capabilities = generic_capabilities(
+            &preset,
+            started.host,
+            started.launch_mode,
+            started.host_check,
+        );
+        let launch_options = json!({
+            "presetId": preset.id,
+            "model": p.model,
+            "extraArgs": extra,
+            "launchMode": started.launch_mode,
+            "conptyHost": started.host,
+            "worktree": p.worktree,
+        });
+        let summary = SessionSummary {
+            session_id: session_id.clone(),
+            name,
+            agent: AgentId::Generic,
+            preset_id: Some(preset.id.clone()),
+            agent_version: None,
+            profile_id,
+            cwd: cwd.to_string_lossy().into_owned(),
+            repo_root: None,
+            branch: None,
+            head_commit: None,
+            dirty_count: None,
+            worktree: worktree.map(|path| WorktreeInfo {
+                path,
+                name: None,
+                created_by: WorktreeCreatedBy::Existing,
+                is_main: false,
+            }),
+            state: starting_state(created_at),
+            agent_session_id: None,
+            current_run_id: Some(started.run.run_id.clone()),
+            pid: Some(started.run.pid),
+            created_at,
+            last_activity_at: created_at,
+            resumable: is_resumable(&preset),
+            live: true,
+            capabilities,
+            pending_approvals: 0,
+            exit: None,
+        };
+        let entry = Arc::new(SessionEntry {
+            id: session_id.clone(),
+            inner: Mutex::new(SessionInner {
+                summary,
+                preset: Some(preset),
+                launch_options,
+                engine: StateEngine::new(state_config(&self.cfg.config)),
+                engine_active: false,
+                transitions_seen: 0,
+                run: None,
+                lingering_job: None,
+                last_output_at: None,
+                last_heuristic: None,
+                heuristic: None,
+                ctrl_break_unavailable: false,
+            }),
+        });
+        lock(&self.sessions).insert(session_id.clone(), Arc::clone(&entry));
+        let summary = self.attach_run(&entry, started, true);
+        Ok(summary)
+    }
+
+    /// `session.resume` (`03 §6.7`): a new run of a non-live session.
+    ///
+    /// # Errors
+    /// `-32010`, `-32018`, `-32602` (session live), plus the launch errors.
+    pub fn resume(&self, p: &SessionResumeParams) -> Result<SessionSummary, JsonRpcError> {
+        let entry = self.entry(&p.session_id)?;
+        Self::check_size(p.size)?;
+        Self::check_prompt(p.initial_prompt.as_deref())?;
+        let (agent, preset, agent_session_id, cwd, profile_id) = {
+            let inner = lock(&entry.inner);
+            if inner.run.is_some() {
+                return Err(invalid_params("sessionId", "the session is live"));
+            }
+            (
+                inner.summary.agent,
+                inner.preset.clone(),
+                inner.summary.agent_session_id.clone(),
+                inner.summary.cwd.clone(),
+                inner.summary.profile_id.clone(),
+            )
+        };
+        if agent != AgentId::Generic {
+            return Err(rpc_err(
+                RpcErrorKind::NotResumable,
+                format!("the {} adapter is not available yet", enum_str(&agent)),
+                json!({ "reason": "adapter_not_implemented", "agent": agent }),
+            ));
+        }
+        let preset = preset.ok_or_else(|| {
+            rpc_err(
+                RpcErrorKind::NotResumable,
+                "the session's preset is no longer configured",
+                json!({}),
+            )
+        })?;
+        let args = expand_resume_args(
+            &preset,
+            agent_session_id.as_deref(),
+            p.initial_prompt.as_deref(),
+        )
+        .map_err(|e| Self::forbidden(&e))?;
+        let profile = self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?;
+        let cwd = Self::canonical_cwd(&cwd)?;
+        let plan = RunPlan {
+            kind: "resume",
+            preset,
+            args,
+            profile,
+            cwd,
+            size: p.size,
+            initial_prompt: p.initial_prompt.clone(),
+        };
+        let started = self.start_run(&entry.id, &plan)?;
+        {
+            let mut inner = lock(&entry.inner);
+            inner
+                .summary
+                .profile_id
+                .clone_from(&plan.profile.profile_id);
+            inner.summary.capabilities.conpty_host = started.host;
+            inner.summary.capabilities.launch_mode = started.launch_mode;
+            inner.summary.capabilities.osc7501 = Osc7501Capability::NotSeen;
+            inner
+                .summary
+                .capabilities
+                .self_checks
+                .insert("SC-H01".to_string(), started.host_check);
+            inner.summary.capabilities.self_checks.remove("SC-H06");
+        }
+        Ok(self.attach_run(&entry, started, false))
+    }
+
+    /// Spawns the agent for `plan` (`04 §1.2`, `§3`, `§4`, `§9`).
+    #[allow(clippy::too_many_lines)]
+    fn start_run(&self, session_id: &str, plan: &RunPlan) -> Result<Started, JsonRpcError> {
+        let config = &self.cfg.config;
+        let search = search_env(config);
+        let resolved: Resolved = resolve_command(&plan.preset.command, &search)?;
+
+        let run_id = super::ids::new_run_id();
+        let internal = |step: &str, e: &dyn std::fmt::Display| {
+            rpc_err(
+                RpcErrorKind::LaunchFailed,
+                format!("{step}: {e}"),
+                json!({ "step": step, "win32Error": null }),
+            )
+        };
+        let dir = runtime::create(&self.cfg.paths.sessions_run_dir(), session_id)
+            .map_err(|e| internal("runtime_dir", &e))?;
+        let hook_cfg = runtime::write_hook_json(
+            &dir,
+            &HookConfig {
+                session_id: session_id.to_string(),
+                run_id: run_id.clone(),
+                agent: "generic".to_string(),
+                endpoint: None,
+                statusline_chain: None,
+                title_chain: None,
+                strip_keys: Vec::new(),
+                daemon_pid: std::process::id(),
+            },
+        )
+        .map_err(|e| internal("hook_json", &e))?;
+
+        let base = user_base_environment().map_err(|e| internal("environment", &e))?;
+        let adapter = AdapterEnv::default();
+        let env = build_session_env(
+            base,
+            &EnvRequest {
+                agent: AgentId::Generic,
+                version: &self.cfg.version,
+                session_id,
+                run_id: &run_id,
+                hook_cfg: &hook_cfg,
+                theme: theme(config),
+                keep_node_options: false,
+                profile: &plan.profile,
+                adapter: &adapter,
+                user_env: &plan.preset.env,
+            },
+        )
+        .map_err(|e| {
+            let super::env::EnvError::ConfigInvalid { key, reason } = &e;
+            rpc_err(
+                RpcErrorKind::ConfigInvalid,
+                e.to_string(),
+                json!({ "key": key, "reason": reason }),
+            )
+        })?;
+        let path_env = env
+            .get("PATH")
+            .map_or_else(String::new, |v| v.to_string_lossy().into_owned());
+        let shim_mode = NpmShimMode::from_config(&config.launcher.npm_shim_mode);
+        let built = build_launch(&resolved, &plan.args, shim_mode, &path_env)?;
+        let mode = launch_mode(&built.kind);
+        let env_record = env.launch_record();
+        let comspec = env.get("COMSPEC").map(|v| v.to_string_lossy().into_owned());
+
+        let pty = sb_pty::spawn_with_host(
+            sb_pty::SpawnRequest {
+                program: built.program.clone(),
+                cmdline: built.cmdline.clone().into(),
+                cwd: plan.cwd.clone(),
+                env: env.into_block(),
+                size: PtySize {
+                    cols: plan.size.cols,
+                    rows: plan.size.rows,
+                },
+            },
+            self.cfg.host,
+        )
+        .map_err(|e| spawn_error(&e))?;
+        let started_at = now_ms();
+
+        let prompt = plan.initial_prompt.as_deref();
+        let host_str = pty.host.kind_str();
+        let _ = runtime::write_launch_json(
+            &dir,
+            &LaunchRecord {
+                session_id: session_id.to_string(),
+                run_id: run_id.clone(),
+                program: built.program.to_string_lossy().into_owned(),
+                command_line: redact_prompt(&built.cmdline, prompt),
+                cwd: plan.cwd.to_string_lossy().into_owned(),
+                host: host_str.to_string(),
+                launch_mode: enum_str(&mode),
+                env_names: env_record.env_names,
+                credential_env_stripped: env_record.credential_env_stripped,
+                credential_env_kept: env_record.credential_env_kept,
+                started_at,
+            },
+        );
+
+        let (host, host_kind) = match &pty.host {
+            ConsoleHost::OpenConsole { .. } => (ConptyHostKind::Openconsole, HostKind::OpenConsole),
+            ConsoleHost::Inbox => (ConptyHostKind::Inbox, HostKind::Inbox),
+        };
+        let host_check = if self.cfg.host.is_openconsole() && host == ConptyHostKind::Openconsole {
+            SelfCheckStatus::Pass
+        } else {
+            SelfCheckStatus::Fallback
+        };
+        let mut pipeline_cfg = PipelineConfig::new(plan.size.rows, plan.size.cols, host_kind);
+        pipeline_cfg.scrollback_lines =
+            usize::try_from(config.terminal.scrollback_lines).unwrap_or(10_000);
+        pipeline_cfg.raw_ring_bytes = config.terminal.raw_ring_bytes;
+        pipeline_cfg.theme = match theme(config) {
+            TerminalTheme::Dark => Theme::dark(),
+            TerminalTheme::Light => Theme::light(),
+        };
+        pipeline_cfg.title_filter = HostTitleFilter {
+            child_image: Some(built.program.to_string_lossy().into_owned()),
+            system_cmd: Some(
+                sb_pty::shim::system_cmd_exe()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            comspec,
+        };
+
+        let writer = Arc::new(Mutex::new(pty.writer));
+        let input_writer = Arc::clone(&writer);
+        let weak = self.weak_self.clone();
+        let sid = session_id.to_string();
+        let resizer = pty.resizer;
+        let terminal = Arc::new(TerminalSession::new(
+            sb_vt::VtPipeline::new(pipeline_cfg),
+            REPLAY_LINES,
+            move |bytes: Bytes| {
+                {
+                    let mut w = lock(&input_writer);
+                    w.write_all(&bytes)
+                        .and_then(|()| w.flush())
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(mgr) = weak.upgrade() {
+                    mgr.on_user_input(&sid);
+                }
+                Ok(())
+            },
+            move |size: TermSize| {
+                resizer(PtySize {
+                    cols: size.cols,
+                    rows: size.rows,
+                })
+                .map_err(|e| e.to_string())
+            },
+        ));
+        self.terminal
+            .insert_session(session_id.to_string(), Arc::clone(&terminal));
+
+        let args_json = serde_json::to_string(
+            &plan
+                .args
+                .iter()
+                .map(|a| redact_prompt(a, prompt))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".to_string());
+        let run = RunHandle {
+            run_id,
+            kind: plan.kind,
+            pid: pty.pid,
+            program: built.program.to_string_lossy().into_owned(),
+            args_json,
+            started_at,
+            process: Arc::new(pty.process),
+            job: Arc::new(pty.job),
+            terminal,
+            cause: Arc::new(Mutex::new(EndCause::Exit)),
+            finished: Arc::new(Finished::default()),
+        };
+        self.spawn_threads(session_id, &run, pty.reader, writer, pty.closer);
+        Ok(Started {
+            run,
+            host,
+            launch_mode: mode,
+            host_check,
+        })
+    }
+
+    /// Reader (`04 §1.2` step 5) and waiter (step 12) threads of a run.
+    fn spawn_threads(
+        &self,
+        session_id: &str,
+        run: &RunHandle,
+        mut reader: Box<dyn std::io::Read + Send>,
+        writer: Arc<Mutex<Box<dyn std::io::Write + Send>>>,
+        closer: Box<dyn FnOnce() + Send>,
+    ) {
+        let terminal = Arc::clone(&run.terminal);
+        let weak = self.weak_self.clone();
+        let sid = session_id.to_string();
+        let reader_thread = std::thread::Builder::new()
+            .name(format!("sb-session-reader-{sid}"))
+            .spawn(move || {
+                let mut buf = vec![0_u8; 64 * 1024];
+                loop {
+                    let n = match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    let at = now_ms();
+                    let events = terminal.ingest(&buf[..n], at);
+                    // The responder's replies go to the ConPTY input in stream order, before
+                    // the next output chunk is processed (04 §8.1).
+                    for ev in &events {
+                        if let VtEvent::Query {
+                            reply: Some(reply), ..
+                        } = &ev.event
+                        {
+                            let mut w = lock(&writer);
+                            let _ = w.write_all(reply).and_then(|()| w.flush());
+                        }
+                    }
+                    if let Some(mgr) = weak.upgrade()
+                        && let Ok(entry) = mgr.entry(&sid)
+                    {
+                        mgr.on_output(&entry, &events, at);
+                    }
+                }
+                terminal.mark_ended();
+            })
+            .ok();
+
+        let process = Arc::clone(&run.process);
+        let job = Arc::clone(&run.job);
+        let weak = self.weak_self.clone();
+        let sid = session_id.to_string();
+        let run_id = run.run_id.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("sb-session-waiter-{session_id}"))
+            .spawn(move || {
+                let _ = process.wait(Duration::from_millis(u64::from(u32::MAX)));
+                let code = process.process_exit_code().ok().map(exit_code_i32);
+                let lingering = match job.drain_until_empty(JOB_DRAIN_TIMEOUT) {
+                    JobDrainOutcome::Empty => false,
+                    JobDrainOutcome::Remaining { active_processes } => {
+                        tracing::info!(
+                            check = "SC-H05",
+                            active_processes,
+                            "background processes still running after exit"
+                        );
+                        true
+                    }
+                };
+                // Output EOF only arrives after ClosePseudoConsole (04 §1.3).
+                closer();
+                if let Some(t) = reader_thread {
+                    let _ = t.join();
+                }
+                if let Some(mgr) = weak.upgrade() {
+                    mgr.finish_run(&sid, &run_id, code, lingering);
+                }
+            });
+    }
+
+    /// Installs a started run in its entry and announces it.
+    fn attach_run(
+        &self,
+        entry: &Arc<SessionEntry>,
+        started: Started,
+        created: bool,
+    ) -> SessionSummary {
+        let at = now_ms();
+        let mut outbox = Vec::new();
+        let label = started.launch_mode_label();
+        let summary = {
+            let mut inner = lock(&entry.inner);
+            let run = started.run;
+            inner.summary.current_run_id = Some(run.run_id.clone());
+            inner.summary.pid = Some(run.pid);
+            inner.summary.live = true;
+            inner.summary.exit = None;
+            inner.summary.last_activity_at = at;
+            inner.summary.state = starting_state(at);
+            inner.last_output_at = None;
+            inner.last_heuristic = None;
+            inner.ctrl_break_unavailable = false;
+            inner.heuristic = inner.preset.as_ref().and_then(|p| {
+                HeuristicEvaluator::new(HeuristicConfig {
+                    working_ttl_ms: i64::try_from(self.cfg.config.state.heuristic_working_ttl_ms)
+                        .unwrap_or(1500),
+                    quiet_ms: i64::try_from(self.cfg.config.state.heuristic_quiet_ms)
+                        .unwrap_or(3000),
+                    prompt_patterns: p.prompt_patterns.clone(),
+                })
+                .ok()
+            });
+            if let Some(job) = inner.lingering_job.take() {
+                let _ = job.terminate();
+            }
+            inner.engine_active = true;
+            inner.transitions_seen = inner.engine.transitions().len();
+            self.persist_session(&inner);
+            self.persist_run(&inner, &run, None);
+            let run_id = run.run_id.clone();
+            inner.run = Some(run);
+            let _ = inner.engine.apply(StateEvent::RunStarted { at });
+            inner.transitions_seen = inner.engine.transitions().len();
+            self.timeline(
+                &entry.id,
+                Some(&run_id),
+                TimelineEventKind::SessionStart,
+                &format!("Run started ({label})"),
+            );
+            let summary = inner.summary.clone();
+            outbox.push((
+                if created {
+                    "session.created"
+                } else {
+                    "session.updated"
+                },
+                json!({ "session": summary }),
+            ));
+            summary
+        };
+        self.cfg.live_counter.fetch_add(1, Ordering::SeqCst);
+        self.broadcast(outbox);
+        summary
+    }
+
+    /// Exit bookkeeping (waiter thread): state, run row, `session.exited`.
+    fn finish_run(&self, session_id: &str, run_id: &str, code: Option<i32>, lingering: bool) {
+        let Ok(entry) = self.entry(session_id) else {
+            return;
+        };
+        let at = now_ms();
+        let mut outbox = Vec::new();
+        let finished = {
+            let mut inner = lock(&entry.inner);
+            let Some(run) = inner.run.take_if(|r| r.run_id == run_id) else {
+                return;
+            };
+            let cause = *lock(&run.cause);
+            let (reason, end_reason) = match cause {
+                EndCause::Exit => (SessionExitReason::Exited, "exit"),
+                EndCause::Stopped => (SessionExitReason::Exited, "stopped"),
+                EndCause::Killed => (SessionExitReason::Killed, "killed"),
+                EndCause::DaemonExit => (SessionExitReason::Killed, "daemon_exit"),
+            };
+            // Put the run back while the state engine records the exit under its run id.
+            inner.run = Some(run);
+            outbox.extend(self.apply_state(
+                &mut inner,
+                StateEvent::Exited {
+                    at,
+                    code: code.unwrap_or(-1),
+                },
+                None,
+                at,
+            ));
+            let Some(run) = inner.run.take() else {
+                return;
+            };
+            let exit = SessionExitInfo {
+                code,
+                reason,
+                at,
+                detail: None,
+            };
+            inner.summary.live = false;
+            inner.summary.exit = Some(exit.clone());
+            inner.summary.last_activity_at = at;
+            if lingering {
+                inner.lingering_job = Some(Arc::clone(&run.job));
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-H05".to_string(), SelfCheckStatus::Fallback);
+            }
+            self.persist_run(&inner, &run, Some((at, code, end_reason)));
+            self.persist_session(&inner);
+            self.timeline(
+                session_id,
+                Some(run_id),
+                TimelineEventKind::SessionEnd,
+                &format!(
+                    "Run ended ({end_reason}, exit code {})",
+                    code.map_or_else(|| "unknown".to_string(), |c| c.to_string())
+                ),
+            );
+            outbox.push((
+                "session.exited",
+                json!({
+                    "sessionId": session_id,
+                    "runId": run_id,
+                    "exit": exit,
+                    "resumable": inner.summary.resumable,
+                }),
+            ));
+            Arc::clone(&run.finished)
+        };
+        self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
+        runtime::mark_ended(&self.cfg.paths.sessions_run_dir(), session_id, at);
+        self.broadcast(outbox);
+        finished.set(code);
+    }
+
+    // ---------------------------------------------------------------- live run control
+
+    fn live_run<R>(
+        &self,
+        session_id: &str,
+        f: impl FnOnce(&mut SessionInner) -> Result<R, JsonRpcError>,
+    ) -> Result<R, JsonRpcError> {
+        let entry = self.entry(session_id)?;
+        let mut inner = lock(&entry.inner);
+        if inner.run.is_none() {
+            return Err(not_running(session_id));
+        }
+        f(&mut inner)
+    }
+
+    fn write_input(&self, session_id: &str, bytes: &[u8]) -> Result<(), JsonRpcError> {
+        let terminal = self.live_run(session_id, |inner| {
+            Ok(inner.run.as_ref().map(|r| Arc::clone(&r.terminal)))
+        })?;
+        let terminal = terminal.ok_or_else(|| not_running(session_id))?;
+        terminal
+            .write_input(Bytes::copy_from_slice(bytes))
+            .map_err(|e| {
+                rpc_err(
+                    RpcErrorKind::InternalError,
+                    format!("input could not be written: {e}"),
+                    json!({}),
+                )
+            })
+    }
+
+    /// `session.interrupt` (`03 §6.9`, `04 §6`).
+    ///
+    /// # Errors
+    /// `-32010`, `-32011`; `-32099` when `switchbay-ctrl.exe` failed (`SC-H06`).
+    pub fn interrupt(&self, p: &SessionInterruptParams) -> Result<(), JsonRpcError> {
+        match p.kind {
+            InterruptKind::CtrlC => self.write_input(&p.session_id, b"\x03"),
+            InterruptKind::CtrlBreak => self.ctrl_break(&p.session_id),
+        }
+    }
+
+    fn ctrl_break(&self, session_id: &str) -> Result<(), JsonRpcError> {
+        let (pid, unavailable) = self.live_run(session_id, |inner| {
+            Ok((
+                inner.run.as_ref().map_or(0, |r| r.pid),
+                inner.ctrl_break_unavailable,
+            ))
+        })?;
+        let undeliverable = |extra: Value| {
+            rpc_err(
+                RpcErrorKind::Unavailable,
+                "Ctrl+Break could not be delivered",
+                extra,
+            )
+        };
+        if unavailable {
+            return Err(undeliverable(
+                json!({ "reason": "ctrl_break_unavailable_for_run" }),
+            ));
+        }
+        let outcome = blocking(|| run_ctrl_helper(&self.cfg.ctrl_exe, pid, "break"));
+        match outcome {
+            Ok(0) => Ok(()),
+            other => {
+                let helper = match other {
+                    Ok(code) => json!(code),
+                    Err(e) => json!(e),
+                };
+                tracing::warn!(check = "SC-H06", %helper, "Ctrl+Break could not be delivered");
+                let outbox = self.entry(session_id).map_or_else(
+                    |_| Vec::new(),
+                    |entry| {
+                        let mut inner = lock(&entry.inner);
+                        inner.ctrl_break_unavailable = true;
+                        inner
+                            .summary
+                            .capabilities
+                            .self_checks
+                            .insert("SC-H06".to_string(), SelfCheckStatus::Fallback);
+                        vec![(
+                            "session.updated",
+                            json!({ "session": inner.summary.clone() }),
+                        )]
+                    },
+                );
+                self.broadcast(outbox);
+                Err(undeliverable(
+                    json!({ "reason": "ctrl_helper_failed", "helper": helper }),
+                ))
+            }
+        }
+    }
+
+    fn run_control(&self, session_id: &str) -> Result<RunControl, JsonRpcError> {
+        self.live_run(session_id, |inner| {
+            let run = inner.run.as_ref().ok_or_else(|| not_running(session_id))?;
+            Ok(RunControl {
+                process: Arc::clone(&run.process),
+                job: Arc::clone(&run.job),
+                cause: Arc::clone(&run.cause),
+                finished: Arc::clone(&run.finished),
+            })
+        })
+    }
+
+    /// `session.stop` (`03 §6.9`): Ctrl+C twice 500 ms apart, wait `graceMs`, then kill.
+    ///
+    /// # Errors
+    /// `-32010`, `-32011`.
+    pub fn stop(&self, p: &SessionStopParams) -> Result<SessionStopResult, JsonRpcError> {
+        let RunControl {
+            process,
+            job,
+            cause,
+            finished,
+        } = self.run_control(&p.session_id)?;
+        let grace = Duration::from_millis(p.grace_ms.unwrap_or(DEFAULT_GRACE_MS).min(MAX_GRACE_MS));
+        *lock(&cause) = EndCause::Stopped;
+        let _ = self.write_input(&p.session_id, b"\x03");
+        let exited = blocking(|| {
+            if process.wait(STOP_CTRL_C_GAP).unwrap_or(false) {
+                return true;
+            }
+            let _ = self.write_input(&p.session_id, b"\x03");
+            process.wait(grace).unwrap_or(false)
+        });
+        let killed = if exited {
+            false
+        } else {
+            *lock(&cause) = EndCause::Killed;
+            let _ = job.terminate();
+            true
+        };
+        let code = blocking(|| finished.wait(EXIT_WAIT)).and_then(|e| e.code);
+        Ok(SessionStopResult {
+            exit_code: code,
+            killed,
+        })
+    }
+
+    /// `session.kill` (`03 §6.9`): `TerminateJobObject(job, 1)`.
+    ///
+    /// # Errors
+    /// `-32010`, `-32011`.
+    pub fn kill(&self, session_id: &str) -> Result<(), JsonRpcError> {
+        let RunControl { job, cause, .. } = self.run_control(session_id)?;
+        *lock(&cause) = EndCause::Killed;
+        job.terminate().map_err(|e| {
+            rpc_err(
+                RpcErrorKind::InternalError,
+                format!("TerminateJobObject failed: {e}"),
+                json!({}),
+            )
+        })
+    }
+
+    /// Kills every live run (daemon shutdown) and waits for their exit bookkeeping.
+    pub fn kill_all(&self, daemon_exit: bool) -> Vec<String> {
+        let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
+        let mut waits = Vec::new();
+        for entry in entries {
+            let mut inner = lock(&entry.inner);
+            if let Some(job) = inner.lingering_job.take() {
+                let _ = job.terminate();
+            }
+            if let Some(run) = &inner.run {
+                *lock(&run.cause) = if daemon_exit {
+                    EndCause::DaemonExit
+                } else {
+                    EndCause::Killed
+                };
+                let _ = run.job.terminate();
+                waits.push((entry.id.clone(), Arc::clone(&run.finished)));
+            }
+        }
+        let deadline = Instant::now() + EXIT_WAIT;
+        blocking(|| {
+            for (_, finished) in &waits {
+                let _ = finished.wait(deadline.saturating_duration_since(Instant::now()));
+            }
+        });
+        waits.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Session IDs with a live run.
+    #[must_use]
+    pub fn live_session_ids(&self) -> Vec<String> {
+        lock(&self.sessions)
+            .values()
+            .filter(|e| lock(&e.inner).run.is_some())
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    /// `session.sendText` (`03 §6.11`): bracketed paste, then `\r` when `submit`.
+    ///
+    /// # Errors
+    /// `-32010`, `-32011`, `-32602`, `-32099` for `via: app_server`.
+    pub fn send_text(
+        &self,
+        p: &SessionSendTextParams,
+    ) -> Result<SessionSendTextResult, JsonRpcError> {
+        if p.text.chars().count() > MAX_SEND_TEXT_CHARS {
+            return Err(invalid_params(
+                "text",
+                "text is longer than 8000 characters",
+            ));
+        }
+        if p.via == Some(SendTextVia::AppServer) {
+            self.live_run(&p.session_id, |_| Ok(()))?;
+            return Err(rpc_err(
+                RpcErrorKind::Unavailable,
+                "this session has no app-server connection",
+                json!({ "reason": "app_server_unavailable" }),
+            ));
+        }
+        let mut bytes = Vec::with_capacity(p.text.len() + 13);
+        bytes.extend_from_slice(b"\x1b[200~");
+        bytes.extend_from_slice(p.text.as_bytes());
+        bytes.extend_from_slice(b"\x1b[201~");
+        if p.submit {
+            bytes.push(b'\r');
+        }
+        self.write_input(&p.session_id, &bytes)?;
+        Ok(SessionSendTextResult {
+            via: SendTextVia::Pty,
+        })
+    }
+
+    // ---------------------------------------------------------------- fleet operations
+
+    /// `session.list` (`03 §6.8`).
+    #[must_use]
+    pub fn list(&self, p: &SessionListParams) -> Vec<SessionSummary> {
+        let filter = p.filter.clone().unwrap_or_default();
+        self.summaries()
+            .into_iter()
+            .filter(|s| filter.live.is_none_or(|live| s.live == live))
+            .filter(|s| filter.agent.is_none_or(|a| s.agent == a))
+            .filter(|s| {
+                filter
+                    .profile_id
+                    .as_ref()
+                    .is_none_or(|p| &s.profile_id == p)
+            })
+            .filter(|s| {
+                filter.resumable_after_loss.is_none_or(|want| {
+                    let lost = !s.live
+                        && s.resumable
+                        && s.exit
+                            .as_ref()
+                            .is_some_and(|e| e.reason == SessionExitReason::DaemonLost);
+                    lost == want
+                })
+            })
+            .collect()
+    }
+
+    /// `session.get` (`03 §6.8`): the summary plus the last 20 claims.
+    ///
+    /// # Errors
+    /// `-32010`.
+    pub fn get(&self, session_id: &str) -> Result<SessionGetResult, JsonRpcError> {
+        let entry = self.entry(session_id)?;
+        let session = lock(&entry.inner).summary.clone();
+        self.flush_store();
+        let state_history = get_state_history(&self.store, session_id, 20).unwrap_or_default();
+        Ok(SessionGetResult {
+            session,
+            state_history,
+        })
+    }
+
+    /// `session.rename` (`03 §6.10`).
+    ///
+    /// # Errors
+    /// `-32010`, `-32602` for an empty or over-long name.
+    pub fn rename(&self, p: &SessionRenameParams) -> Result<SessionSummary, JsonRpcError> {
+        let name = p.name.trim();
+        if name.is_empty() || name.chars().count() > 200 {
+            return Err(invalid_params("name", "name must be 1 to 200 characters"));
+        }
+        let entry = self.entry(&p.session_id)?;
+        let summary = {
+            let mut inner = lock(&entry.inner);
+            inner.summary.name = name.to_string();
+            self.persist_session(&inner);
+            inner.summary.clone()
+        };
+        self.broadcast(vec![("session.updated", json!({ "session": summary }))]);
+        Ok(summary)
+    }
+
+    /// `session.markSeen` (`03 §6.10`): Done → Idle; Error stays Error with `seen = true`.
+    ///
+    /// # Errors
+    /// `-32010`.
+    pub fn mark_seen(&self, session_id: &str) -> Result<StateInfo, JsonRpcError> {
+        let entry = self.entry(session_id)?;
+        let at = now_ms();
+        let (state, outbox) = {
+            let mut inner = lock(&entry.inner);
+            let outbox = if inner.engine_active {
+                self.apply_state(&mut inner, StateEvent::MarkSeen { at }, None, at)
+            } else {
+                let prev = inner.summary.state.clone();
+                inner.summary.state.seen = true;
+                if prev == inner.summary.state {
+                    Vec::new()
+                } else {
+                    self.persist_session(&inner);
+                    let state = inner.summary.state.clone();
+                    vec![(
+                        "session.stateChanged",
+                        json!({
+                            "sessionId": session_id,
+                            "state": state,
+                            "previous": prev,
+                            "claim": StateClaimRecord {
+                                state: state.state,
+                                needs_you_kind: state.needs_you_kind,
+                                source: Source::User,
+                                at,
+                                accepted: true,
+                                detail: None,
+                            },
+                        }),
+                    )]
+                }
+            };
+            (inner.summary.state.clone(), outbox)
+        };
+        self.broadcast(outbox);
+        Ok(state)
+    }
+
+    /// `session.remove` (`03 §6.10`).
+    ///
+    /// # Errors
+    /// `-32010`; `-32011` when live and `killIfLive` is not true.
+    pub fn remove(&self, p: &SessionRemoveParams) -> Result<(), JsonRpcError> {
+        let entry = self.entry(&p.session_id)?;
+        let live = {
+            let inner = lock(&entry.inner);
+            inner.run.as_ref().map(|r| {
+                (
+                    Arc::clone(&r.cause),
+                    Arc::clone(&r.job),
+                    Arc::clone(&r.finished),
+                )
+            })
+        };
+        if let Some((cause, job, finished)) = live {
+            if p.kill_if_live != Some(true) {
+                return Err(rpc_err(
+                    RpcErrorKind::SessionNotRunning,
+                    "the session is live; pass killIfLive to remove it",
+                    json!({ "sessionId": p.session_id }),
+                ));
+            }
+            *lock(&cause) = EndCause::Killed;
+            let _ = job.terminate();
+            blocking(|| finished.wait(EXIT_WAIT));
+        }
+        if let Some(job) = lock(&entry.inner).lingering_job.take() {
+            let _ = job.terminate();
+        }
+        lock(&self.sessions).remove(&p.session_id);
+        let at = now_ms();
+        let _ = self.store.writer().try_send(WriteOp::RemoveSession {
+            session_id: p.session_id.clone(),
+            at,
+            purge: p.purge == Some(true),
+        });
+        self.terminal.remove_session(&p.session_id);
+        runtime::mark_ended(&self.cfg.paths.sessions_run_dir(), &p.session_id, at);
+        self.broadcast(vec![(
+            "session.removed",
+            json!({ "sessionId": p.session_id }),
+        )]);
+        Ok(())
+    }
+
+    /// Dispatches `session.*` methods other than `session.timeline`.
+    ///
+    /// # Errors
+    /// The method's `03 §4.1` errors; `-32601` for an unknown method.
+    pub fn handle(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
+        match method {
+            "session.launch" => {
+                let summary = self.launch(&parse(params)?)?;
+                to_value(&json!({ "session": summary }))
+            }
+            "session.resume" => {
+                let summary = self.resume(&parse(params)?)?;
+                to_value(&json!({ "session": summary }))
+            }
+            "session.list" => {
+                let p: SessionListParams = parse(params)?;
+                to_value(&SessionListResult {
+                    sessions: self.list(&p),
+                })
+            }
+            "session.get" => to_value(&self.get(&parse::<SessionGetParams>(params)?.session_id)?),
+            "session.stop" => to_value(&self.stop(&parse(params)?)?),
+            "session.kill" => {
+                self.kill(&parse::<SessionKillParams>(params)?.session_id)?;
+                Ok(json!({}))
+            }
+            "session.interrupt" => {
+                self.interrupt(&parse(params)?)?;
+                Ok(json!({}))
+            }
+            "session.rename" => {
+                let summary = self.rename(&parse(params)?)?;
+                to_value(&json!({ "session": summary }))
+            }
+            "session.remove" => {
+                self.remove(&parse(params)?)?;
+                Ok(json!({}))
+            }
+            "session.markSeen" => {
+                let state = self.mark_seen(&parse::<SessionMarkSeenParams>(params)?.session_id)?;
+                to_value(&SessionMarkSeenResult { state })
+            }
+            "session.sendText" => to_value(&self.send_text(&parse(params)?)?),
+            _ => Err(rpc_err(
+                RpcErrorKind::MethodNotFound,
+                format!("unknown method `{method}`"),
+                json!({}),
+            )),
+        }
+    }
+}
+
+impl Started {
+    fn launch_mode_label(&self) -> String {
+        format!("{}, {}", enum_str(&self.launch_mode), enum_str(&self.host))
+    }
+}
+
+/// Runs `switchbay-ctrl.exe --pid <pid> --event <event>` without a console (`04 §6`).
+fn run_ctrl_helper(exe: &Path, pid: u32, event: &str) -> Result<i32, String> {
+    use std::os::windows::process::CommandExt;
+    if !exe.is_file() {
+        return Err(format!("{} is missing", exe.display()));
+    }
+    let mut child = std::process::Command::new(exe)
+        .args(["--pid", &pid.to_string(), "--event", event])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + CTRL_HELPER_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(status.code().unwrap_or(-1));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("timeout".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

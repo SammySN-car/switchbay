@@ -94,6 +94,10 @@ pub trait RpcHandler: Send + Sync + 'static {
 
     /// Releases all work owned by the authenticated connection.
     fn on_disconnect(&self, _conn: &ConnectionHandle) {}
+
+    /// Runs after a successful `daemon.subscribe` reply was queued, with the now-active topic
+    /// set (`03 §6.3`: the initial sync for `sessions` follows the reply).
+    fn on_subscribe(&self, _conn: &ConnectionHandle, _topics: &[String]) {}
 }
 
 /// Queued priority writer handle (`JsonResponse` > `JsonNotification` > `TermFrame`, `03 §2`).
@@ -494,11 +498,14 @@ async fn dispatch_authenticated_rpc(
                     subs.insert(t.clone());
                 }
             }
-            let res = DaemonSubscribeResult { topics: p.topics };
+            let res = DaemonSubscribeResult {
+                topics: p.topics.clone(),
+            };
             conn.send_response(&ok_resp(
                 req.id,
                 serde_json::to_value(res).unwrap_or(Value::Null),
             ));
+            handler.on_subscribe(conn, &p.topics);
         } else {
             conn.send_response(&err_resp(
                 req.id,

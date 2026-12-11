@@ -1,6 +1,7 @@
 //! Daemon terminal streams over the connection-local named-pipe protocol.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -54,6 +55,8 @@ pub struct TerminalSession {
     input: Box<dyn Fn(Bytes) -> Result<(), String> + Send + Sync>,
     resize_pty: Box<dyn Fn(TermSize) -> Result<(), String> + Send + Sync>,
     updates: watch::Sender<()>,
+    /// Set once the run's output reached EOF; live streams then end with `term.closed`.
+    ended: AtomicBool,
 }
 
 struct TerminalState {
@@ -91,7 +94,42 @@ impl TerminalSession {
             input: Box::new(input),
             resize_pty: Box::new(resize),
             updates: watch::channel(()).0,
+            ended: AtomicBool::new(false),
         }
+    }
+
+    /// Writes bytes to the session's input (the `ConPTY` input pipe).
+    ///
+    /// # Errors
+    /// Returns the write error text.
+    pub fn write_input(&self, bytes: Bytes) -> Result<(), String> {
+        (self.input)(bytes)
+    }
+
+    /// Marks the run's output as complete: every stream ends with `term.closed {reason:"exited"}`
+    /// after its last output byte (`03 §7`).
+    pub fn mark_ended(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        self.updates.send_replace(());
+    }
+
+    /// Whether [`Self::mark_ended`] was called.
+    #[must_use]
+    pub fn is_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Runs `f` with the VT pipeline (screen, ring, OSC 7501 status) locked.
+    pub fn with_pipeline<R>(&self, f: impl FnOnce(&VtPipeline) -> R) -> R {
+        f(&lock(&self.state).pipeline)
+    }
+
+    /// Resizes the `ConPTY` and the mirror (`term.resize` rules, `03 §6.15`).
+    ///
+    /// # Errors
+    /// `-32602` for an out-of-range size, `-32603` when the resize fails.
+    pub fn resize_to(&self, size: TermSize) -> Result<TermSize, JsonRpcError> {
+        self.resize(size)
     }
 
     /// Processes bytes from `ConPTY` and wakes consumers without waiting on a client queue.
@@ -187,6 +225,7 @@ struct Stream {
 }
 
 struct Attachment {
+    conn: ConnectionHandle,
     stream: Arc<Stream>,
     initial: Option<TerminalImage>,
     updates: watch::Receiver<()>,
@@ -231,20 +270,57 @@ impl TerminalService {
         }
     }
 
-    /// Removes a session and cancels all of its terminal sender tasks.
+    /// Removes a session, cancels all of its terminal sender tasks and sends
+    /// `term.closed {reason:"removed"}` for each of its streams (`03 §7`).
     pub fn remove_session(&self, session_id: &str) {
         let mut registry = lock(&self.registry);
         if let Some(session) = registry.sessions.remove(session_id) {
-            Self::detach_session(&mut registry, &session);
+            for (conn, stream_id) in Self::detach_session(&mut registry, &session) {
+                conn.send_notification(
+                    "term.closed",
+                    json!({ "streamId": stream_id, "reason": "removed" }),
+                );
+            }
         }
     }
 
-    fn detach_session(registry: &mut TermRegistry, session: &Arc<TerminalSession>) {
-        for client in registry.clients.values_mut() {
-            client
-                .streams
-                .retain(|_, attachment| !Arc::ptr_eq(&attachment.stream.session, session));
+    /// Sends `term.titleChanged` to every stream of `session_id` (`03 §7`, `04 §10`).
+    pub fn broadcast_title(&self, session_id: &str, title: &str) {
+        let registry = lock(&self.registry);
+        let Some(session) = registry.sessions.get(session_id) else {
+            return;
+        };
+        for attachment in registry.clients.values().flat_map(|c| c.streams.values()) {
+            if Arc::ptr_eq(&attachment.stream.session, session) {
+                attachment.conn.send_notification(
+                    "term.titleChanged",
+                    json!({ "streamId": attachment.stream.id, "title": title }),
+                );
+            }
         }
+    }
+
+    /// The terminal of `session_id`, if registered.
+    #[must_use]
+    pub fn get(&self, session_id: &str) -> Option<Arc<TerminalSession>> {
+        lock(&self.registry).sessions.get(session_id).cloned()
+    }
+
+    fn detach_session(
+        registry: &mut TermRegistry,
+        session: &Arc<TerminalSession>,
+    ) -> Vec<(ConnectionHandle, u32)> {
+        let mut closed = Vec::new();
+        for client in registry.clients.values_mut() {
+            client.streams.retain(|id, attachment| {
+                let keep = !Arc::ptr_eq(&attachment.stream.session, session);
+                if !keep {
+                    closed.push((attachment.conn.clone(), *id));
+                }
+                keep
+            });
+        }
+        closed
     }
 
     fn session(&self, id: &str) -> Result<Arc<TerminalSession>, JsonRpcError> {
@@ -312,6 +388,7 @@ impl TerminalService {
         client.streams.insert(
             stream_id,
             Attachment {
+                conn: conn.clone(),
                 stream: Arc::new(Stream {
                     id: stream_id,
                     session,
@@ -473,7 +550,11 @@ async fn send_stream(
                     return;
                 }
             }
-            LiveAction::Wait => {
+            LiveAction::Wait { drained } => {
+                if drained && stream.session.is_ended() {
+                    send_closed(&queue, stream.id).await;
+                    return;
+                }
                 tokio::select! {
                     result = updates.changed() => if result.is_err() { return; },
                     () = stream.acked.notified() => {}
@@ -488,6 +569,10 @@ async fn send_thumbnails(
     stream: &Stream,
     updates: &mut watch::Receiver<()>,
 ) {
+    if stream.session.is_ended() {
+        send_closed(queue, stream.id).await;
+        return;
+    }
     let mut next_snapshot = Instant::now() + THUMBNAIL_INTERVAL;
     while updates.changed().await.is_ok() {
         tokio::time::sleep_until(next_snapshot).await;
@@ -496,14 +581,31 @@ async fn send_thumbnails(
         if !send_snapshot(queue, stream, snapshot).await {
             return;
         }
+        if stream.session.is_ended() {
+            send_closed(queue, stream.id).await;
+            return;
+        }
         next_snapshot = Instant::now() + THUMBNAIL_INTERVAL;
     }
+}
+
+/// `term.closed {reason:"exited"}`, queued behind the stream's last frame.
+async fn send_closed(queue: &TerminalSender, stream_id: u32) {
+    let _ = queue
+        .send_notification(
+            "term.closed",
+            json!({ "streamId": stream_id, "reason": "exited" }),
+        )
+        .await;
 }
 
 enum LiveAction {
     Output(Frame),
     Resync(TerminalImage),
-    Wait,
+    /// Nothing to send now; `drained` when every ring byte was sent.
+    Wait {
+        drained: bool,
+    },
 }
 
 fn next_live_action(stream: &Stream) -> LiveAction {
@@ -518,13 +620,14 @@ fn next_live_action(stream: &Stream) -> LiveAction {
     }
     let credit = usize::try_from(tracker.available_credit()).unwrap_or(OUTPUT_CHUNK_LEN);
     let len = credit.min(OUTPUT_CHUNK_LEN);
-    if len == 0 || sent == ring.end_seq() {
-        return LiveAction::Wait;
+    let drained = sent == ring.end_seq();
+    if len == 0 || drained {
+        return LiveAction::Wait { drained };
     }
     ring.read_chunk(sent, len)
         .ok()
         .and_then(|bytes| tracker.try_prepare_output(Bytes::from(bytes)))
-        .map_or(LiveAction::Wait, LiveAction::Output)
+        .map_or(LiveAction::Wait { drained: false }, LiveAction::Output)
 }
 
 async fn send_snapshot(queue: &TerminalSender, stream: &Stream, snapshot: TerminalImage) -> bool {
