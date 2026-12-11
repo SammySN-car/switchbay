@@ -24,7 +24,7 @@ use tokio::{
 const MAX_STREAMS_PER_CONNECTION: usize = 32;
 const OUTPUT_CHUNK_LEN: usize = 64 * 1024;
 const SNAPSHOT_CHUNK_LEN: usize = MAX_FRAME_LEN - 1 - 4 - 8;
-const THUMBNAIL_INTERVAL: Duration = Duration::from_secs(1);
+const THUMBNAIL_INTERVAL: Duration = Duration::from_secs(2);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -195,6 +195,21 @@ impl TerminalSession {
             revision: state.revision,
             seq: state.pipeline.ring().end_seq(),
             data,
+        }
+    }
+
+    fn capture_thumbnail(state: &TerminalState) -> TerminalImage {
+        let screen = state.pipeline.screen();
+        let rows: Vec<_> = screen.rows(0, screen.size().1.get()).collect();
+        let end = rows
+            .iter()
+            .rposition(|row| !row.is_empty())
+            .map_or(0, |last| last + 1);
+        let text = rows[end.saturating_sub(8)..end].join("\n");
+        TerminalImage {
+            revision: state.revision,
+            seq: state.pipeline.ring().end_seq(),
+            data: ImageData::Encoded(Bytes::from(text)),
         }
     }
 
@@ -384,7 +399,10 @@ impl TerminalService {
             mode == TermAttachMode::Live && (ring.start_seq()..=output_seq).contains(seq)
         });
         let snapshot_seq = retained.unwrap_or(output_seq);
-        let initial = retained.is_none().then(|| session.capture(&state));
+        let initial = retained.is_none().then(|| match mode {
+            TermAttachMode::Live => session.capture(&state),
+            TermAttachMode::Thumbnail => TerminalSession::capture_thumbnail(&state),
+        });
         let (rows, cols) = pipeline.screen().size();
         let title = pipeline.title().map(str::to_owned);
         drop(state);
@@ -586,7 +604,7 @@ async fn send_thumbnails(
     while updates.changed().await.is_ok() {
         tokio::time::sleep_until(next_snapshot).await;
         updates.borrow_and_update();
-        let snapshot = stream.session.capture(&lock(&stream.session.state));
+        let snapshot = TerminalSession::capture_thumbnail(&lock(&stream.session.state));
         if !send_snapshot(queue, stream, snapshot).await {
             return;
         }
@@ -645,6 +663,18 @@ async fn send_snapshot(queue: &TerminalSender, stream: &Stream, snapshot: Termin
     let Some(bytes) = stream.session.encode(snapshot).await else {
         return false;
     };
+    if bytes.is_empty()
+        && stream.mode == TermAttachMode::Thumbnail
+        && !queue
+            .send_frame(Frame::TermSnapshot {
+                stream_id,
+                seq,
+                bytes: Bytes::new(),
+            })
+            .await
+    {
+        return false;
+    }
     for offset in (0..bytes.len()).step_by(SNAPSHOT_CHUNK_LEN) {
         let frame = Frame::TermSnapshot {
             stream_id,

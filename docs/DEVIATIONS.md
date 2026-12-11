@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### U-06 — Fleet E2E and profile names
+
+- **Spec references.** [FR-201 and FR-207](01-product-spec.md#42-monitor-dashboard-m2), [U-06](14-implementation-plan.md#44-ui-u).
+- **Status.** E2E-01 remains deferred until the E2E harness task. The grid uses profile IDs for custom profile labels until profile listing is wired. The default profile is labelled Default.
+
 ### E2E-02 — deferred
 
 - **Spec reference.** [U-03](14-implementation-plan.md#44-ui-u).
@@ -214,3 +219,4 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Panes render the session header and state plus an empty terminal host (`data-session-id`); xterm.js is U-03 (not started). Grid cells are minimal cards until U-06. The quota strip shows one text label per (agent, profile) until Q-02.
   - Component tests use jsdom per file (`// @vitest-environment jsdom`); store and logic tests stay in the node environment.
 - **Why:** U-03, U-06 and Q-02 own those parts; this task provides the frame and the state they plug into.
+- **Wave 6 status:** U-03 replaced the empty terminal host and U-06 replaced the grid cells. The title-bar quota strip is still awaiting Q-02.

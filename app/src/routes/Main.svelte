@@ -37,7 +37,8 @@
   <div class="body">
     <Sidebar sessions={stores.sessions} {layout} />
     {#if $layout.screen === 'fleet'}
-      <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims} {layout} />
+      <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
+        quotas={stores.quota} timelines={stores.timelines} {layout} />
     {:else}
       <main class="workspace">
         <h1>{screenTitle[$layout.screen]}</h1>

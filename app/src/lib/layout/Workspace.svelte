@@ -1,22 +1,26 @@
 <script lang="ts">
   // 09 §3 layouts: Focus (one pane), Split (2 to 4 panes, 2×2), Grid (cards only).
-  import type { Writable } from 'svelte/store';
-  import type { SessionSummary, StateClaimRecord } from '../protocol/generated';
+  import type { Readable, Writable } from 'svelte/store';
+  import type { QuotaEntry, SessionSummary, StateClaimRecord, TimelineEvent } from '../protocol/generated';
   import Chip from '../fleet/Chip.svelte';
+  import FleetGrid from '../fleet/FleetGrid.svelte';
   import TerminalPane from '../term/TerminalPane.svelte';
   import { MAX_SPLIT, type LayoutMode, type LayoutStore } from './layout';
-  import { NEEDS_YOU_LABEL, STATE_GLYPH, STATE_LABEL, sortSessions } from './states';
   import { AGENT_LABEL } from './quota';
 
   let {
     sessions,
     layout,
     lastClaims,
+    quotas,
+    timelines,
   }: {
     sessions: Writable<Record<string, SessionSummary>>;
     layout: LayoutStore;
     /** Latest claim per session (provenance tooltip until session.get history is loaded). */
     lastClaims?: Writable<Record<string, StateClaimRecord>>;
+    quotas?: Readable<Record<string, QuotaEntry>>;
+    timelines?: Readable<Record<string, TimelineEvent[]>>;
   } = $props();
 
   function historyOf(id: string): StateClaimRecord[] {
@@ -30,7 +34,6 @@
     { mode: 'grid', label: 'Grid' },
   ];
 
-  const ordered = $derived(sortSessions(Object.values($sessions)));
   const focused = $derived($layout.focused ? $sessions[$layout.focused] : undefined);
   const splitPanes = $derived(
     $layout.split.map((id) => $sessions[id]).filter((s): s is SessionSummary => s !== undefined),
@@ -42,20 +45,6 @@
     return parts.join(' · ');
   }
 
-  function stateText(s: SessionSummary): string {
-    const kind = s.state.needsYouKind ? `: ${NEEDS_YOU_LABEL[s.state.needsYouKind]}` : '';
-    return `${STATE_LABEL[s.state.state]}${kind}`;
-  }
-
-  function onCardKey(e: KeyboardEvent, id: string) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      layout.focusSession(id);
-    } else if (e.key === ' ') {
-      e.preventDefault();
-      layout.toggleSplit(id);
-    }
-  }
 </script>
 
 <main class="workspace">
@@ -102,31 +91,7 @@
       </div>
     {/if}
   {:else}
-    <ul class="grid" aria-label="Fleet">
-      {#each ordered as s (s.sessionId)}
-        <li>
-          <div
-            class="card"
-            role="button"
-            tabindex="0"
-            aria-label="{s.name}, {stateText(s)}"
-            aria-pressed={$layout.split.includes(s.sessionId)}
-            ondblclick={() => layout.focusSession(s.sessionId)}
-            onkeydown={(e) => onCardKey(e, s.sessionId)}
-          >
-            <span class="title">{s.name}</span>
-            <span class="agent">{AGENT_LABEL[s.agent]}</span>
-            <span class="state state-{s.state.state}">
-              <span aria-hidden="true">{STATE_GLYPH[s.state.state]}</span>
-              {stateText(s)}
-            </span>
-          </div>
-        </li>
-      {/each}
-    </ul>
-    {#if ordered.length === 0}
-      <p class="muted">No sessions yet.</p>
-    {/if}
+    <FleetGrid {sessions} {layout} {lastClaims} {quotas} {timelines} />
   {/if}
 </main>
 

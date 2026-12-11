@@ -104,7 +104,7 @@ describe('layouts (09 §3)', () => {
   it('grid is the default; cards are in fleet order', () => {
     setup();
     const grid = screen.getByRole('list', { name: 'Fleet' });
-    const cards = within(grid).getAllByRole('button');
+    const cards = within(grid).getAllByRole('button', { pressed: false });
     expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual([
       'checkout-fix, Needs you: permission',
       'api-tests, Working',

@@ -581,7 +581,7 @@ Up to 32 streams per connection; multiple streams MAY target the same session (e
 - Per stream, the daemon tracks `sent_seq` and `acked_seq`. It stops sending `TERM_OUTPUT` when `sent_seq - acked_seq > 2 MiB` (window). It resumes when acked.
 - The UI acks after xterm.js `write(data, callback)` completes, batched at most every 50 ms.
 - While a stream is paused, output continues into the daemon ring (the agent is never blocked by a slow UI). If the stream falls more than the ring size behind, the daemon drops pending output for that stream and sends a fresh `TERM_SNAPSHOT` (resync), followed by live output.
-- Background thumbnails SHOULD attach with a low-rate mode: `term.attach{..., mode:"thumbnail"}` makes the daemon send at most one snapshot per second instead of the live stream (no `TERM_OUTPUT` frames).
+- Background thumbnails SHOULD attach with a low-rate mode: `term.attach{..., mode:"thumbnail"}` sends a UTF-8 plain-text snapshot of up to the last eight populated screen rows in `TERM_SNAPSHOT`. Updates occur at most once per two seconds, with no `TERM_OUTPUT` frames. Live attachments receive VT snapshots as described below.
 
 ### 8.3 Snapshot format (scrollback replay)
 

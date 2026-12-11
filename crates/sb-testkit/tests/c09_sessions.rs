@@ -197,6 +197,22 @@ async fn lifecycle_cycle(host: Host) {
     assert_eq!(git["session"]["dirtyCount"], 1);
     let stream = attach.stream_id;
     read_until(&mut ui, stream, b"C09_HELLO").await;
+    let thumbnail = ui
+        .rpc(
+            "term.attach",
+            json!({ "sessionId": id, "mode": "thumbnail" }),
+        )
+        .await;
+    let thumbnail_id = u32::try_from(thumbnail["streamId"].as_u64().expect("thumbnail stream ID"))
+        .expect("u32 stream ID");
+    let preview = read_until(&mut ui, thumbnail_id, b"C09_HELLO").await;
+    assert!(
+        !preview.contains(&0x1b),
+        "thumbnail frames contain plain text"
+    );
+    assert!(String::from_utf8_lossy(&preview).lines().count() <= 8);
+    ui.rpc("term.detach", json!({ "streamId": thumbnail_id }))
+        .await;
     ui.ipc
         .send_term_input(stream, bytes::Bytes::from_static(b"go\r"))
         .await
