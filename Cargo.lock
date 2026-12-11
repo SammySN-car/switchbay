@@ -3460,6 +3460,8 @@ dependencies = [
  "sb-protocol",
  "sb-pty",
  "sb-state",
+ "sb-store",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -3626,6 +3628,7 @@ dependencies = [
  "sb-ipc",
  "sb-protocol",
  "sb-pty",
+ "sb-store",
  "sb-vt",
  "serde",
  "serde_json",

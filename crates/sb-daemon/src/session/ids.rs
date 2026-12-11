@@ -51,6 +51,22 @@ pub fn new_run_id() -> String {
     format!("run_{}", new_ulid())
 }
 
+/// Generates an RFC 9562 version-four conversation identifier.
+pub(super) fn new_vendor_uuid() -> Result<String, sb_ipc::security::SecurityError> {
+    let mut bytes = sb_ipc::security::random_token_bytes::<16>()?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = format!("{:032x}", u128::from_be_bytes(bytes));
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{encode_ulid, new_run_id, new_session_id};

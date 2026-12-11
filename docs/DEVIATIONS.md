@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### C-13 — Claude approvals wait for C-18
+
+- **Spec references.** [05 §2.4–2.7](05-agent-adapters.md#24-status-sources-and-mapping), [07 §3](07-approval-inbox.md#3-claude-code-flow).
+- **Current behavior.** Claude launches and resumes with per-run hooks. Permission requests set `needsYou` with hook provenance and return an empty response at the 20-second hold limit. Question tools return an empty response immediately. The adapter builds the redacted approval preview and options for C-18. The native pane handles every decision until the broker is wired. Last messages are captured in memory for C-21. Daemon quota parsing remains Q-01.
+
 ### U-06 — Fleet E2E and profile names
 
 - **Spec references.** [FR-201 and FR-207](01-product-spec.md#42-monitor-dashboard-m2), [U-06](14-implementation-plan.md#44-ui-u).
@@ -22,7 +27,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-20 — Hook-triggered Git refresh pending adapter wiring
 
 - **Spec reference.** [FR-208](01-product-spec.md#42-monitor-dashboard-m2).
-- **Current behavior.** The daemon polls Git every five seconds while a session has a live pane or thumbnail attachment. A `Stop` or `PostToolUse` refresh awaits vendor adapter dispatch. The generic adapter has no such hooks.
+- **Current behavior.** The daemon polls Git every five seconds while a session has a live pane or thumbnail attachment. C-13 also requests an immediate visible refresh on Claude `Stop`, `PostToolUse`, `PostToolUseFailure` and `CwdChanged`. The generic adapter has no such hooks.
 
 ### C-11 — Relay exit status and Windows CRT
 
@@ -158,7 +163,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-09 — Vendor adapters are not implemented yet
 
 - **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
-- **What we did:** `session.launch` for `claude`, `codex`, `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`; `session.resume` of such a session returns `-32018 NotResumable` with the same reason. Only the generic adapter (05 §5) launches. No vendor behaviour is stubbed.
+- **Current behavior:** The generic and Claude adapters launch and resume. `session.launch` for `codex`, `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for those agents returns `-32018 NotResumable` with the same reason.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
 ### C-09 — `hook.json` is written with `endpoint: null` (resolved)

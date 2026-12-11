@@ -14,6 +14,8 @@ sb-config = { path = "../sb-config" }
 sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
 sb-state = { path = "../sb-state" }
+sb-store = { path = "../sb-store" }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

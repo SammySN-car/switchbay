@@ -122,6 +122,15 @@ impl Daemon {
 
     /// Starts a daemon on an existing data directory (a restart after [`Self::take_data`]).
     pub fn start_in(data: TempDir, host: Host, presets: &[Preset<'_>]) -> Self {
+        Self::start_configured(data, host, presets, "")
+    }
+
+    pub fn start_configured(
+        data: TempDir,
+        host: Host,
+        presets: &[Preset<'_>],
+        extra_config: &str,
+    ) -> Self {
         let guard = DAEMON_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -162,6 +171,7 @@ impl Daemon {
                 toml_list(p.initial_prompt_args),
             );
         }
+        config.push_str(extra_config);
         std::fs::write(data.path().join("config.toml"), config).expect("config.toml");
 
         let paths = SwitchbayPaths::from_data_dir(data.path().to_path_buf());

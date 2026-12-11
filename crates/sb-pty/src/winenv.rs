@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
-use windows::Win32::Storage::FileSystem::{GetFullPathNameW, GetLongPathNameW};
+use windows::Win32::Storage::FileSystem::{GetFullPathNameW, GetLongPathNameW, GetShortPathNameW};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -29,6 +29,24 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Returns a Windows short path when the filesystem supplies one.
+#[must_use]
+pub fn short_path(path: &Path) -> Option<PathBuf> {
+    let src = wide(path.as_os_str());
+    // SAFETY: The input is NUL-terminated and the first call queries the required buffer size.
+    let need = unsafe { GetShortPathNameW(PCWSTR(src.as_ptr()), None) };
+    if need == 0 {
+        return None;
+    }
+    let mut buf = vec![0; need as usize];
+    // SAFETY: The output slice holds the number of UTF-16 units requested above.
+    let got = unsafe { GetShortPathNameW(PCWSTR(src.as_ptr()), Some(&mut buf)) };
+    if got == 0 || got >= need {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_wide(&buf[..got as usize])))
 }
 
 fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<OsString> {

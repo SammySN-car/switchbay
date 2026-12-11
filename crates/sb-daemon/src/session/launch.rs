@@ -86,36 +86,54 @@ pub struct Resolved {
 /// # Errors
 /// `-32012 AgentNotFound` with `data.agent` and `data.searched`.
 pub fn resolve_command(command: &str, env: &SearchEnv) -> Result<Resolved, JsonRpcError> {
-    let as_path = Path::new(command);
-    let configured = as_path.is_absolute().then_some(as_path);
+    let path = Path::new(command);
+    resolve_agent(
+        "generic",
+        &[command],
+        path.is_absolute().then_some(path),
+        env,
+    )
+    .map(|exe| Resolved {
+        path: exe.path,
+        launch: exe.launch,
+    })
+}
+
+/// Resolves a vendor command and retains executable metadata for the version probe.
+///
+/// # Errors
+/// Returns `-32012 AgentNotFound` if no usable executable can be resolved.
+pub fn resolve_agent(
+    id: &str,
+    names: &[&str],
+    configured: Option<&Path>,
+    env: &SearchEnv,
+) -> Result<sb_adapters::detect::DetectedExe, JsonRpcError> {
     let searched = || -> Vec<String> {
         if let Some(c) = configured {
             return vec![c.display().to_string()];
         }
-        env.search_dirs("generic")
+        env.search_dirs(id)
             .into_iter()
             .map(|d| d.dir.display().to_string())
             .collect()
     };
-    match detect("generic", &[command], configured, env) {
-        DetectOutcome::Found(det) => Ok(Resolved {
-            path: det.path,
-            launch: det.launch,
-        }),
+    match detect(id, names, configured, env) {
+        DetectOutcome::Found(det) => Ok(det),
         DetectOutcome::ExcludedCopilotShim { .. } => Err(rpc_err(
             RpcErrorKind::AgentNotFound,
             sb_adapters::detect::COPILOT_SHIM_TEXT,
-            json!({ "agent": "generic", "searched": searched() }),
+            json!({ "agent": id, "searched": searched() }),
         )),
         DetectOutcome::ConfiguredPathInvalid { path, reason } => Err(rpc_err(
             RpcErrorKind::AgentNotFound,
             format!("{}: {reason}", path.display()),
-            json!({ "agent": "generic", "searched": searched() }),
+            json!({ "agent": id, "searched": searched() }),
         )),
         DetectOutcome::NotInstalled => Err(rpc_err(
             RpcErrorKind::AgentNotFound,
-            format!("`{command}` was not found"),
-            json!({ "agent": "generic", "searched": searched() }),
+            format!("`{}` was not found", names.join(" / ")),
+            json!({ "agent": id, "searched": searched() }),
         )),
     }
 }

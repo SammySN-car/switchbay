@@ -74,7 +74,7 @@ async fn ipc_contract_session_methods() {
     let vendor = ui
         .expect_code(
             "session.launch",
-            json!({ "agent": "claude", "cwd": work, "size": size }),
+            json!({ "agent": "agy", "cwd": work, "size": size }),
             -32099,
             "Unavailable",
         )

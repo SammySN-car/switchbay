@@ -1,13 +1,11 @@
 //! Session manager (`03 §6.6–§6.11`, `04`, task C-09): launch, resume, list/get, stop, kill,
 //! interrupt, rename, remove, markSeen, sendText; `session.*` notifications.
 //!
-//! Only the generic adapter (`05 §5`) exists so far; vendor agents return the errors listed
-//! in `docs/DEVIATIONS.md` (C-09).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +15,7 @@ use sb_adapters::generic::{
     HeuristicConfig, HeuristicEvaluator, expand_launch_args, expand_resume_args, is_resumable,
     map_generic_bell, map_generic_osc9, map_generic_osc777, map_generic_osc7501,
 };
+use sb_adapters::{claude, detect};
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
@@ -45,10 +44,11 @@ use super::env::{
 };
 use super::launch::{
     MAX_INITIAL_PROMPT_CHARS, Resolved, build_launch, find_preset, invalid_params, launch_mode,
-    redact_prompt, resolve_command, rpc_err, search_env, spawn_error,
+    redact_prompt, resolve_agent, resolve_command, rpc_err, search_env, spawn_error,
 };
 use super::runtime::{self, HookConfig, LaunchRecord};
 use crate::paths::SwitchbayPaths;
+use crate::selfcheck::{SelfCheckCache, SelfCheckScope};
 use crate::term::{TerminalService, TerminalSession};
 use crate::timeline::{
     NewTimelineEvent, append_timeline_event, get_state_history, persist_state_claim,
@@ -212,6 +212,9 @@ struct RunHandle {
     terminal: Arc<TerminalSession>,
     _hooks: sb_hookd::HookListener,
     next_git_poll: Option<Instant>,
+    trust_deadline: Option<Instant>,
+    http_arrival: Option<super::claude::HttpArrival>,
+    sideload_retry: Option<RunPlan>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -232,11 +235,14 @@ struct SessionInner {
     heuristic: Option<HeuristicEvaluator>,
     /// `SC-H06` failed for the current run: Ctrl+Break is hidden for it.
     ctrl_break_unavailable: bool,
+    last_message: Option<String>,
+    sideload_retry: Option<RunPlan>,
 }
 
 struct SessionEntry {
     id: String,
     inner: Mutex<SessionInner>,
+    start_lock: Mutex<()>,
 }
 
 struct Subscriber {
@@ -255,17 +261,39 @@ pub struct SessionManager {
     sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
     subscribers: Mutex<HashMap<u64, Subscriber>>,
     weak_self: Weak<SessionManager>,
+    version_cache: detect::VersionCache,
+    shutting_down: AtomicBool,
 }
 
 /// What a run starts with.
+#[derive(Clone)]
 struct RunPlan {
     kind: &'static str,
-    preset: GenericPreset,
+    preset: Option<GenericPreset>,
+    vendor: Option<VendorPlan>,
     args: Vec<String>,
     profile: ProfileEnv,
     cwd: PathBuf,
     size: TermSize,
     initial_prompt: Option<String>,
+}
+
+#[derive(Clone)]
+struct VendorPlan {
+    agent: AgentId,
+    session_id: String,
+    worktree: Option<String>,
+    name: Option<String>,
+    model: Option<String>,
+    settings_only: bool,
+}
+
+fn sideload_key(profile: &str) -> String {
+    if profile == DEFAULT_PROFILE_ID {
+        "sideload_disabled".into()
+    } else {
+        format!("sideload_disabled:{profile}")
+    }
 }
 
 /// A started run plus what the summary needs.
@@ -274,6 +302,16 @@ struct Started {
     host: ConptyHostKind,
     launch_mode: LaunchMode,
     host_check: SelfCheckStatus,
+    agent_version: Option<String>,
+    hooks_active_by_design: bool,
+    hook_events: tokio::sync::mpsc::Receiver<sb_hookd::HookEvent>,
+    io: RunIo,
+}
+
+struct RunIo {
+    reader: Box<dyn std::io::Read + Send>,
+    writer: Arc<Mutex<Box<dyn std::io::Write + Send>>>,
+    closer: Box<dyn FnOnce() + Send>,
 }
 
 fn state_config(cfg: &SwitchbayConfig) -> StateConfig {
@@ -297,11 +335,34 @@ fn theme(cfg: &SwitchbayConfig) -> TerminalTheme {
     }
 }
 
-fn generic_capabilities(
-    preset: &GenericPreset,
+fn run_capabilities(
+    agent: AgentId,
+    preset: Option<&GenericPreset>,
+    started: &Started,
+) -> SessionCapabilities {
+    let mut capabilities = base_capabilities(
+        preset,
+        started.host,
+        started.launch_mode,
+        started.host_check,
+    );
+    if agent == AgentId::Claude {
+        capabilities.resume = true;
+        capabilities.hooks = HooksCapability::Disabled;
+        if started.hooks_active_by_design {
+            capabilities.hooks = HooksCapability::Pending;
+            capabilities.status_sources.insert(0, Source::Hook);
+            capabilities.handoff_last_message = HandoffLastMessageSource::StopHook;
+        }
+    }
+    capabilities
+}
+
+fn base_capabilities(
+    preset: Option<&GenericPreset>,
     host: ConptyHostKind,
-    launch_mode: LaunchMode,
-    host_check: SelfCheckStatus,
+    mode: LaunchMode,
+    check: SelfCheckStatus,
 ) -> SessionCapabilities {
     SessionCapabilities {
         status_sources: vec![
@@ -314,17 +375,17 @@ fn generic_capabilities(
         ],
         approvals: ApprovalCapability::Alert,
         quota: QuotaCapability::None,
-        resume: is_resumable(preset),
+        resume: preset.is_some_and(is_resumable),
         handoff_last_message: HandoffLastMessageSource::None,
         hooks: HooksCapability::Na,
         osc7501: Osc7501Capability::NotSeen,
         conpty_host: host,
-        launch_mode,
+        launch_mode: mode,
         codex_mode: None,
         codex_transport: None,
         status_cmd: None,
         title_signal: None,
-        self_checks: BTreeMap::from([("SC-H01".to_string(), host_check)]),
+        self_checks: BTreeMap::from([("SC-H01".to_string(), check)]),
     }
 }
 
@@ -368,6 +429,8 @@ impl SessionManager {
             sessions: Mutex::new(BTreeMap::new()),
             subscribers: Mutex::new(HashMap::new()),
             weak_self: weak.clone(),
+            version_cache: detect::VersionCache::default(),
+            shutting_down: AtomicBool::new(false),
         });
         mgr.load_persisted();
         mgr
@@ -413,8 +476,8 @@ impl SessionManager {
                 .as_ref()
                 .and_then(|r| serde_json::from_str(&r.capabilities_json).ok())
                 .unwrap_or_else(|| {
-                    generic_capabilities(
-                        preset.as_ref().unwrap_or(&GenericPreset::default()),
+                    base_capabilities(
+                        preset.as_ref(),
                         ConptyHostKind::Inbox,
                         LaunchMode::Direct,
                         SelfCheckStatus::PendingCheck,
@@ -431,7 +494,12 @@ impl SessionManager {
                 at: r.ended_at.unwrap_or(row.updated_at),
                 detail: None,
             });
-            let resumable = agent == AgentId::Generic && preset.as_ref().is_some_and(is_resumable);
+            let resumable = preset.as_ref().is_some_and(is_resumable)
+                || agent == AgentId::Claude
+                    && row
+                        .agent_session_id
+                        .as_deref()
+                        .is_some_and(claude::is_session_id);
             let summary = SessionSummary {
                 session_id: row.session_id.clone(),
                 name: row.name,
@@ -466,6 +534,7 @@ impl SessionManager {
                 row.session_id.clone(),
                 Arc::new(SessionEntry {
                     id: row.session_id,
+                    start_lock: Mutex::new(()),
                     inner: Mutex::new(SessionInner {
                         summary,
                         preset,
@@ -479,6 +548,8 @@ impl SessionManager {
                         last_heuristic: None,
                         heuristic: None,
                         ctrl_break_unavailable: false,
+                        last_message: None,
+                        sideload_retry: None,
                     }),
                 }),
             );
@@ -735,7 +806,15 @@ impl SessionManager {
                     }
                     VtEvent::Osc(OscEvent::Osc7501(rec)) if rec.is_root() => {
                         match map_generic_osc7501(&osc7501_payload(&rec.fields)) {
-                            ParsedSignal::Claim(c) => Some(c),
+                            ParsedSignal::Claim(c) => {
+                                if c.state == StateName::Working
+                                    && let Some(probe) =
+                                        inner.run.as_mut().and_then(|run| run.http_arrival.as_mut())
+                                {
+                                    probe.submitted(Instant::now());
+                                }
+                                Some(c)
+                            }
                             _ => None,
                         }
                     }
@@ -788,6 +867,85 @@ impl SessionManager {
         self.broadcast(outbox);
     }
 
+    fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, event: &sb_hookd::HookEvent) {
+        let at = now_ms();
+        let outbox = {
+            let mut inner = lock(&entry.inner);
+            let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
+                return;
+            };
+            run.trust_deadline = None;
+            if let Some(probe) = &mut run.http_arrival {
+                probe.hook(&event.name);
+            }
+            if matches!(
+                event.name.as_str(),
+                "Stop" | "PostToolUse" | "PostToolUseFailure" | "CwdChanged"
+            ) {
+                run.next_git_poll = Some(Instant::now());
+            }
+            let outcome = claude::on_hook(&event.name, &event.payload);
+            let mut changed = false;
+            if event.name == "SessionStart" {
+                inner.summary.capabilities.hooks = HooksCapability::Active;
+                changed = true;
+            }
+            if let Some(id) = outcome.session_id {
+                inner.summary.agent_session_id = Some(id);
+                changed = true;
+            }
+            if let Some(cwd) = outcome
+                .cwd
+                .filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
+            {
+                inner.summary.cwd = cwd;
+                changed = true;
+            }
+            if let Some(message) = outcome.last_message {
+                inner.last_message = Some(message);
+            }
+            let note = match event.name.as_str() {
+                "UserPromptSubmit" => Some((TimelineEventKind::Prompt, "Prompt submitted")),
+                "PermissionRequest" => Some((
+                    TimelineEventKind::ApprovalRequested,
+                    "Claude requests input in its pane",
+                )),
+                "Stop" => Some((TimelineEventKind::Stop, "Claude finished a turn")),
+                "StopFailure" => Some((
+                    TimelineEventKind::StopFailure,
+                    "Claude reported a turn failure",
+                )),
+                _ => outcome
+                    .note
+                    .map(|note| (TimelineEventKind::Notification, note)),
+            };
+            if let Some((kind, summary)) = note {
+                let _ = append_timeline_event(
+                    &self.store,
+                    NewTimelineEvent {
+                        session_id: &entry.id,
+                        run_id: Some(run_id),
+                        at,
+                        kind,
+                        source: Source::Hook,
+                        summary,
+                        data: None,
+                    },
+                );
+            }
+            let mut outbox = outcome
+                .claim
+                .as_ref()
+                .map_or_else(Vec::new, |claim| self.claim(&mut inner, claim, at));
+            if changed {
+                self.persist_session(&inner);
+                outbox.push(("session.updated", json!({ "session": inner.summary })));
+            }
+            outbox
+        };
+        self.broadcast(outbox);
+    }
+
     /// Periodic tick: heuristic tier (`05 §5`) and engine timeouts (`06 §6`).
     pub fn tick(self: &Arc<Self>) {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
@@ -801,6 +959,51 @@ impl SessionManager {
                 }
                 self.poll_visible_git(&mut inner, now);
                 let mut outbox = Vec::new();
+                if inner
+                    .run
+                    .as_mut()
+                    .and_then(|run| run.http_arrival.as_mut())
+                    .is_some_and(|probe| probe.expired(now))
+                    && let Some(version) = &inner.summary.agent_version
+                {
+                    let key = super::claude::http_cache_key(&inner.summary.profile_id);
+                    let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                        SelfCheckScope::Claude,
+                        version,
+                        "SC-C02",
+                        &key,
+                        Some(true),
+                        at,
+                        Some(&entry.id),
+                        inner.summary.current_run_id.as_deref(),
+                        Some(&self.store),
+                    );
+                    inner.summary.capabilities.hooks = HooksCapability::Degraded;
+                    inner
+                        .summary
+                        .capabilities
+                        .self_checks
+                        .insert("SC-C02".into(), SelfCheckStatus::Fallback);
+                    outbox.push(("session.updated", json!({ "session": inner.summary })));
+                }
+                if inner.run.as_mut().is_some_and(|run| {
+                    run.trust_deadline.is_some_and(|deadline| deadline <= now)
+                        && run.trust_deadline.take().is_some()
+                }) {
+                    outbox.extend(self.claim(
+                        &mut inner,
+                        &ClaimInput {
+                            source: Source::Daemon,
+                            state: StateName::NeedsYou,
+                            needs_you_kind: Some(NeedsYouKind::Question),
+                            error_kind: None,
+                            detail: Some("Claude asks to trust this folder → Jump to pane".into()),
+                            lock: None,
+                            exit_code: None,
+                        },
+                        at,
+                    ));
+                }
                 let heuristic_claim = match (&inner.heuristic, &inner.run) {
                     (Some(eval), Some(run)) => {
                         let rows: Vec<String> = run.terminal.with_pipeline(|p| {
@@ -1004,15 +1207,28 @@ impl SessionManager {
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
     #[allow(clippy::too_many_lines)]
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
-        if p.agent != AgentId::Generic {
+        if !matches!(p.agent, AgentId::Generic | AgentId::Claude)
+            || p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
+        {
             return Err(Self::vendor_unavailable(p.agent));
         }
         Self::check_size(p.size)?;
         Self::check_prompt(p.initial_prompt.as_deref())?;
-        let preset_id = p
-            .preset_id
-            .clone()
-            .ok_or_else(|| invalid_params("presetId", "generic sessions need a presetId"))?;
+        let preset = if p.agent == AgentId::Generic {
+            let preset_id = p
+                .preset_id
+                .as_deref()
+                .ok_or_else(|| invalid_params("presetId", "generic sessions need a presetId"))?;
+            Some(find_preset(&self.cfg.config, preset_id)?)
+        } else {
+            if p.preset_id.is_some() {
+                return Err(invalid_params(
+                    "presetId",
+                    "presetId applies to generic only",
+                ));
+            }
+            None
+        };
         if p.codex_config_profile.is_some() {
             return Err(invalid_params(
                 "codexConfigProfile",
@@ -1020,9 +1236,14 @@ impl SessionManager {
             ));
         }
         let profile = self.load_profile(p.profile_id.as_deref())?;
-        let (cwd_param, worktree) = match &p.worktree {
-            None | Some(WorktreeSpec::None) => (p.cwd.clone(), None),
-            Some(WorktreeSpec::Existing { path }) => (path.clone(), Some(path.clone())),
+        let (cwd_param, worktree, worktree_new) = match &p.worktree {
+            None | Some(WorktreeSpec::None) => (p.cwd.clone(), None, None),
+            Some(WorktreeSpec::Existing { path }) => (path.clone(), Some(path.clone()), None),
+            Some(WorktreeSpec::New { name }) if p.agent == AgentId::Claude => (
+                p.cwd.clone(),
+                None,
+                Some(name.clone().unwrap_or_else(super::ids::new_ulid)),
+            ),
             Some(WorktreeSpec::New { .. }) => {
                 return Err(rpc_err(
                     RpcErrorKind::Unavailable,
@@ -1032,10 +1253,15 @@ impl SessionManager {
             }
         };
         let cwd = Self::canonical_cwd(&cwd_param)?;
-        let preset = find_preset(&self.cfg.config, &preset_id)?;
         let extra = p.extra_args.clone().unwrap_or_default();
-        let args = expand_launch_args(&preset, p.initial_prompt.as_deref(), &extra)
-            .map_err(|e| Self::forbidden(&e))?;
+        let args = if let Some(preset) = &preset {
+            expand_launch_args(preset, p.initial_prompt.as_deref(), &extra)
+                .map_err(|e| Self::forbidden(&e))?
+        } else {
+            claude::validate_extra(&extra)
+                .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
+            extra.clone()
+        };
 
         let session_id = super::ids::new_session_id();
         let created_at = now_ms();
@@ -1047,12 +1273,31 @@ impl SessionManager {
                 let leaf = cwd
                     .file_name()
                     .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-                format!("{} · {leaf}", preset.display_name)
+                let agent = preset.as_ref().map_or("Claude Code", |p| &p.display_name);
+                format!("{agent} · {leaf}")
             });
         let profile_id = profile.profile_id.clone();
         let plan = RunPlan {
             kind: "launch",
             preset: preset.clone(),
+            vendor: if p.agent == AgentId::Claude {
+                Some(VendorPlan {
+                    agent: p.agent,
+                    session_id: super::ids::new_vendor_uuid().map_err(|_| {
+                        rpc_err(
+                            RpcErrorKind::InternalError,
+                            "could not generate session id",
+                            json!({}),
+                        )
+                    })?,
+                    worktree: worktree_new.clone(),
+                    name: p.name.clone(),
+                    model: p.model.clone(),
+                    settings_only: false,
+                })
+            } else {
+                None
+            },
             args,
             profile,
             cwd: cwd.clone(),
@@ -1067,26 +1312,25 @@ impl SessionManager {
                 return Err(err);
             }
         };
-        let capabilities = generic_capabilities(
-            &preset,
-            started.host,
-            started.launch_mode,
-            started.host_check,
-        );
+        let capabilities = run_capabilities(p.agent, preset.as_ref(), &started);
+        let preset_id = preset.as_ref().map(|p| p.id.clone());
+        let resumable = capabilities.resume;
         let launch_options = json!({
-            "presetId": preset.id,
+            "presetId": preset_id,
             "model": p.model,
             "extraArgs": extra,
             "launchMode": started.launch_mode,
             "conptyHost": started.host,
             "worktree": p.worktree,
+            "worktreeName": worktree_new,
+            "launchCwd": cwd,
         });
         let summary = SessionSummary {
             session_id: session_id.clone(),
             name,
-            agent: AgentId::Generic,
-            preset_id: Some(preset.id.clone()),
-            agent_version: None,
+            agent: p.agent,
+            preset_id,
+            agent_version: started.agent_version.clone(),
             profile_id,
             cwd: cwd.to_string_lossy().into_owned(),
             repo_root: None,
@@ -1100,12 +1344,12 @@ impl SessionManager {
                 is_main: false,
             }),
             state: starting_state(created_at),
-            agent_session_id: None,
+            agent_session_id: plan.vendor.as_ref().map(|v| v.session_id.clone()),
             current_run_id: Some(started.run.run_id.clone()),
             pid: Some(started.run.pid),
             created_at,
             last_activity_at: created_at,
-            resumable: is_resumable(&preset),
+            resumable,
             live: true,
             capabilities,
             pending_approvals: 0,
@@ -1113,9 +1357,10 @@ impl SessionManager {
         };
         let entry = Arc::new(SessionEntry {
             id: session_id.clone(),
+            start_lock: Mutex::new(()),
             inner: Mutex::new(SessionInner {
                 summary,
-                preset: Some(preset),
+                preset,
                 launch_options,
                 engine: StateEngine::new(state_config(&self.cfg.config)),
                 engine_active: false,
@@ -1126,6 +1371,8 @@ impl SessionManager {
                 last_heuristic: None,
                 heuristic: None,
                 ctrl_break_unavailable: false,
+                last_message: None,
+                sideload_retry: None,
             }),
         });
         lock(&self.sessions).insert(session_id.clone(), Arc::clone(&entry));
@@ -1139,9 +1386,10 @@ impl SessionManager {
     /// `-32010`, `-32018`, `-32602` (session live), plus the launch errors.
     pub fn resume(&self, p: &SessionResumeParams) -> Result<SessionSummary, JsonRpcError> {
         let entry = self.entry(&p.session_id)?;
+        let _start = lock(&entry.start_lock);
         Self::check_size(p.size)?;
         Self::check_prompt(p.initial_prompt.as_deref())?;
-        let (agent, preset, agent_session_id, cwd, profile_id) = {
+        let (agent, preset, agent_session_id, cwd, profile_id, launch_options) = {
             let inner = lock(&entry.inner);
             if inner.run.is_some() {
                 return Err(invalid_params("sessionId", "the session is live"));
@@ -1152,33 +1400,60 @@ impl SessionManager {
                 inner.summary.agent_session_id.clone(),
                 inner.summary.cwd.clone(),
                 inner.summary.profile_id.clone(),
+                inner.launch_options.clone(),
             )
         };
-        if agent != AgentId::Generic {
+        if !matches!(agent, AgentId::Generic | AgentId::Claude) {
             return Err(rpc_err(
                 RpcErrorKind::NotResumable,
                 format!("the {} adapter is not available yet", enum_str(&agent)),
                 json!({ "reason": "adapter_not_implemented", "agent": agent }),
             ));
         }
-        let preset = preset.ok_or_else(|| {
+        let missing = || {
             rpc_err(
                 RpcErrorKind::NotResumable,
-                "the session's preset is no longer configured",
+                "the session's preset or native resume identifier is unavailable",
                 json!({}),
             )
-        })?;
-        let args = expand_resume_args(
-            &preset,
-            agent_session_id.as_deref(),
-            p.initial_prompt.as_deref(),
-        )
-        .map_err(|e| Self::forbidden(&e))?;
+        };
+        let mut cwd = cwd;
+        let (args, vendor) = if agent == AgentId::Claude {
+            let session_id = agent_session_id
+                .filter(|id| claude::is_session_id(id))
+                .ok_or_else(missing)?;
+            let worktree = launch_options["worktreeName"].as_str().map(str::to_owned);
+            if worktree.is_some()
+                && let Some(root) = launch_options["launchCwd"].as_str()
+            {
+                root.clone_into(&mut cwd);
+            }
+            (
+                vec![],
+                Some(VendorPlan {
+                    agent,
+                    session_id,
+                    worktree,
+                    name: None,
+                    model: None,
+                    settings_only: false,
+                }),
+            )
+        } else {
+            let args = expand_resume_args(
+                preset.as_ref().ok_or_else(missing)?,
+                agent_session_id.as_deref(),
+                p.initial_prompt.as_deref(),
+            )
+            .map_err(|e| Self::forbidden(&e))?;
+            (args, None)
+        };
         let profile = self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?;
         let cwd = Self::canonical_cwd(&cwd)?;
         let plan = RunPlan {
             kind: "resume",
             preset,
+            vendor,
             args,
             profile,
             cwd,
@@ -1192,15 +1467,11 @@ impl SessionManager {
                 .summary
                 .profile_id
                 .clone_from(&plan.profile.profile_id);
-            inner.summary.capabilities.conpty_host = started.host;
-            inner.summary.capabilities.launch_mode = started.launch_mode;
-            inner.summary.capabilities.osc7501 = Osc7501Capability::NotSeen;
             inner
                 .summary
-                .capabilities
-                .self_checks
-                .insert("SC-H01".to_string(), started.host_check);
-            inner.summary.capabilities.self_checks.remove("SC-H06");
+                .agent_version
+                .clone_from(&started.agent_version);
+            inner.summary.capabilities = run_capabilities(agent, plan.preset.as_ref(), &started);
         }
         Ok(self.attach_run(&entry, started, false))
     }
@@ -1208,9 +1479,43 @@ impl SessionManager {
     /// Spawns the agent for `plan` (`04 §1.2`, `§3`, `§4`, `§9`).
     #[allow(clippy::too_many_lines)]
     fn start_run(&self, session_id: &str, plan: &RunPlan) -> Result<Started, JsonRpcError> {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err(rpc_err(
+                RpcErrorKind::Unavailable,
+                "daemon is shutting down",
+                json!({}),
+            ));
+        }
         let config = &self.cfg.config;
         let search = search_env(config);
-        let resolved: Resolved = resolve_command(&plan.preset.command, &search)?;
+        let agent = plan.vendor.as_ref().map_or(AgentId::Generic, |v| v.agent);
+        let agent_name = if agent == AgentId::Claude {
+            "claude"
+        } else {
+            "generic"
+        };
+        let claude_config = &config.agents.claude;
+        let configured = (!claude_config.path.is_empty()).then(|| Path::new(&claude_config.path));
+        let detected = if agent == AgentId::Claude {
+            Some(resolve_agent(
+                agent_name,
+                &["claude.exe"],
+                configured,
+                &search,
+            )?)
+        } else {
+            None
+        };
+        let resolved = if let Some(exe) = &detected {
+            Resolved {
+                path: exe.path.clone(),
+                launch: exe.launch.clone(),
+            }
+        } else if let Some(preset) = &plan.preset {
+            resolve_command(&preset.command, &search)?
+        } else {
+            return Err(Self::vendor_unavailable(agent));
+        };
 
         let run_id = super::ids::new_run_id();
         let internal = |step: &str, e: &dyn std::fmt::Display| {
@@ -1222,38 +1527,47 @@ impl SessionManager {
         };
         let dir = runtime::create(&self.cfg.paths.sessions_run_dir(), session_id)
             .map_err(|e| internal("runtime_dir", &e))?;
-        let hooks = sb_hookd::HookListener::bind("generic", None, |_| None)
-            .map_err(|e| internal("hook_listener", &e))?;
-        let hook_cfg = runtime::write_hook_json(
-            &dir,
-            &HookConfig {
-                session_id: session_id.to_string(),
-                run_id: run_id.clone(),
-                agent: "generic".to_string(),
-                endpoint: Some(hooks.endpoint().to_owned()),
-                statusline_chain: None,
-                title_chain: None,
-                strip_keys: Vec::new(),
-                daemon_pid: std::process::id(),
-            },
-        )
-        .map_err(|e| internal("hook_json", &e))?;
+        let (hook_tx, hook_events) = tokio::sync::mpsc::channel(64);
+        let known_id = plan.vendor.as_ref().map(|v| v.session_id.clone());
+        let hooks = sb_hookd::HookListener::bind(agent_name, known_id, move |event| {
+            let hold = agent == AgentId::Claude
+                && event.name == "PermissionRequest"
+                && !matches!(
+                    event.payload["tool_name"].as_str(),
+                    Some("AskUserQuestion" | "ExitPlanMode")
+                );
+            hook_tx.try_send(event).ok()?;
+            hold.then(|| {
+                let (mut tx, rx) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_secs(20)) => {
+                            let _ = tx.send(Vec::new());
+                        }
+                        () = tx.closed() => {}
+                    }
+                });
+                rx
+            })
+        })
+        .map_err(|e| internal("hook_listener", &e))?;
+        let hook_cfg = dir.join("hook.json");
 
         let base = user_base_environment().map_err(|e| internal("environment", &e))?;
         let adapter = AdapterEnv::default();
         let env = build_session_env(
             base,
             &EnvRequest {
-                agent: AgentId::Generic,
+                agent,
                 version: &self.cfg.version,
                 session_id,
                 run_id: &run_id,
                 hook_cfg: &hook_cfg,
                 theme: theme(config),
-                keep_node_options: false,
+                keep_node_options: agent == AgentId::Claude && claude_config.keep_node_options,
                 profile: &plan.profile,
                 adapter: &adapter,
-                user_env: &plan.preset.env,
+                user_env: plan.preset.as_ref().map_or(&claude_config.env, |p| &p.env),
             },
         )
         .map_err(|e| {
@@ -1264,21 +1578,110 @@ impl SessionManager {
                 json!({ "key": key, "reason": reason }),
             )
         })?;
+        let env_record = env.launch_record();
         let path_env = env
             .get("PATH")
             .map_or_else(String::new, |v| v.to_string_lossy().into_owned());
-        let shim_mode = NpmShimMode::from_config(&config.launcher.npm_shim_mode);
-        let built = build_launch(&resolved, &plan.args, shim_mode, &path_env)?;
-        let mode = launch_mode(&built.kind);
-        let env_record = env.launch_record();
         let comspec = env.get("COMSPEC").map(|v| v.to_string_lossy().into_owned());
+        let vars = env.clone().into_block();
+        let agent_version = detected.as_ref().and_then(|exe| {
+            match self.version_cache.get_or_probe(&exe.path, || {
+                detect::probe_version(agent_name, exe, Some(&vars), Duration::from_secs(3))
+            }) {
+                detect::VersionProbe::Version(version) => Some(version),
+                _ => None,
+            }
+        });
+        let version = agent_version.as_deref().and_then(|text| {
+            let mut nums = text.split('.').map(str::parse::<u64>);
+            Some((nums.next()?.ok()?, nums.next()?.ok()?, nums.next()?.ok()?))
+        });
+        let mut policy = (agent == AgentId::Claude)
+            .then(|| super::claude::Policy::read(&env, &plan.cwd, version));
+        if let (Some(policy), Some(version)) = (&mut policy, &agent_version)
+            && policy.injection == claude::Injection::Plugin
+            && (plan.vendor.as_ref().is_some_and(|v| v.settings_only)
+                || SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                    SelfCheckScope::Claude,
+                    version,
+                    &sideload_key(&plan.profile.profile_id),
+                ) == Some(true))
+        {
+            policy.injection = claude::Injection::Settings;
+        }
+        runtime::write_hook_json(
+            &dir,
+            &HookConfig {
+                session_id: session_id.to_string(),
+                run_id: run_id.clone(),
+                agent: agent_name.to_string(),
+                endpoint: Some(hooks.endpoint().to_owned()),
+                statusline_chain: policy
+                    .as_ref()
+                    .and_then(super::claude::Policy::statusline_chain),
+                title_chain: None,
+                strip_keys: Vec::new(),
+                daemon_pid: std::process::id(),
+            },
+        )
+        .map_err(|e| internal("hook_json", &e))?;
+
+        let mut hooks_active_by_design = false;
+        let mut http_arrival = None;
+        let args = if let (Some(vendor), Some(policy)) = (&plan.vendor, &policy) {
+            let relay = self
+                .cfg
+                .paths
+                .bin_version_dir(&self.cfg.version)
+                .join("switchbay-hook.exe");
+            let http_broken = agent_version.as_ref().is_some_and(|version| {
+                SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                    SelfCheckScope::Claude,
+                    version,
+                    &super::claude::http_cache_key(&plan.profile.profile_id),
+                ) == Some(true)
+            });
+            let transport = policy
+                .write(super::claude::FileOptions {
+                    dir: &dir,
+                    relay: &relay,
+                    endpoint: hooks.endpoint(),
+                    version,
+                    transport: &claude_config.hooks_transport,
+                    timeout: config.approvals.timeout_s.saturating_add(30),
+                    http_broken,
+                })
+                .map_err(|e| internal("claude_injection", &e))?;
+            hooks_active_by_design = policy.injection != claude::Injection::None;
+            if hooks_active_by_design && transport == claude::HookTransport::Http {
+                http_arrival = Some(super::claude::HttpArrival::default());
+            }
+            claude::Plan {
+                session_id: &vendor.session_id,
+                resume: plan.kind == "resume",
+                worktree: vendor.worktree.as_deref(),
+                injection: policy.injection,
+                runtime: &dir,
+                name: vendor.name.as_deref(),
+                model: vendor.model.as_deref(),
+                extra: &plan.args,
+                prompt: plan.initial_prompt.as_deref(),
+            }
+            .argv()
+            .map_err(|e| invalid_params("extraArgs", e))?
+        } else {
+            plan.args.clone()
+        };
+        let shim_mode = NpmShimMode::from_config(&config.launcher.npm_shim_mode);
+        let built = build_launch(&resolved, &args, shim_mode, &path_env)?;
+        let mode = launch_mode(&built.kind);
 
         let pty = sb_pty::spawn_with_host(
             sb_pty::SpawnRequest {
                 program: built.program.clone(),
                 cmdline: built.cmdline.clone().into(),
                 cwd: plan.cwd.clone(),
-                env: env.into_block(),
+                env: vars,
                 size: PtySize {
                     cols: plan.size.cols,
                     rows: plan.size.rows,
@@ -1367,8 +1770,7 @@ impl SessionManager {
             .insert_session(session_id.to_string(), Arc::clone(&terminal));
 
         let args_json = serde_json::to_string(
-            &plan
-                .args
+            &args
                 .iter()
                 .map(|a| redact_prompt(a, prompt))
                 .collect::<Vec<_>>(),
@@ -1386,27 +1788,41 @@ impl SessionManager {
             terminal,
             _hooks: hooks,
             next_git_poll: Some(Instant::now()),
+            trust_deadline: policy
+                .as_ref()
+                .filter(|p| !p.trusted)
+                .map(|_| Instant::now() + Duration::from_secs(2)),
+            http_arrival,
+            sideload_retry: policy
+                .as_ref()
+                .filter(|p| p.injection == claude::Injection::Plugin)
+                .map(|_| plan.clone()),
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
-        self.spawn_threads(session_id, &run, pty.reader, writer, pty.closer);
         Ok(Started {
             run,
             host,
             launch_mode: mode,
             host_check,
+            agent_version,
+            hooks_active_by_design,
+            hook_events,
+            io: RunIo {
+                reader: pty.reader,
+                writer,
+                closer: pty.closer,
+            },
         })
     }
 
     /// Reader (`04 §1.2` step 5) and waiter (step 12) threads of a run.
-    fn spawn_threads(
-        &self,
-        session_id: &str,
-        run: &RunHandle,
-        mut reader: Box<dyn std::io::Read + Send>,
-        writer: Arc<Mutex<Box<dyn std::io::Write + Send>>>,
-        closer: Box<dyn FnOnce() + Send>,
-    ) {
+    fn spawn_threads(&self, session_id: &str, run: &RunHandle, io: RunIo) {
+        let RunIo {
+            mut reader,
+            writer,
+            closer,
+        } = io;
         let terminal = Arc::clone(&run.terminal);
         let weak = self.weak_self.clone();
         let sid = session_id.to_string();
@@ -1447,11 +1863,19 @@ impl SessionManager {
         let weak = self.weak_self.clone();
         let sid = session_id.to_string();
         let run_id = run.run_id.clone();
+        let early_exit_deadline = run
+            .sideload_retry
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_secs(3));
+        let console = Arc::clone(&run.terminal);
+        let executor = tokio::runtime::Handle::current();
         let _ = std::thread::Builder::new()
             .name(format!("sb-session-waiter-{session_id}"))
             .spawn(move || {
                 let _ = process.wait(Duration::from_millis(u64::from(u32::MAX)));
                 let code = process.process_exit_code().ok().map(exit_code_i32);
+                let check_sideload = code == Some(1)
+                    && early_exit_deadline.is_some_and(|deadline| Instant::now() <= deadline);
                 let lingering = match job.drain_until_empty(JOB_DRAIN_TIMEOUT) {
                     JobDrainOutcome::Empty => false,
                     JobDrainOutcome::Remaining { active_processes } => {
@@ -1469,7 +1893,20 @@ impl SessionManager {
                     let _ = t.join();
                 }
                 if let Some(mgr) = weak.upgrade() {
-                    mgr.finish_run(&sid, &run_id, code, lingering);
+                    let rejected = check_sideload
+                        && console.with_pipeline(|pipeline| {
+                            let screen = pipeline.screen();
+                            screen
+                                .rows(0, screen.size().1.get())
+                                .collect::<String>()
+                                .to_ascii_lowercase()
+                                .contains("disabled by your organization")
+                        });
+                    mgr.finish_run(&sid, &run_id, code, lingering, rejected);
+                    if rejected {
+                        let _runtime = executor.enter();
+                        mgr.retry_sideload(&sid, &run_id);
+                    }
                 }
             });
     }
@@ -1478,12 +1915,14 @@ impl SessionManager {
     fn attach_run(
         &self,
         entry: &Arc<SessionEntry>,
-        started: Started,
+        mut started: Started,
         created: bool,
     ) -> SessionSummary {
         let at = now_ms();
         let mut outbox = Vec::new();
         let label = started.launch_mode_label();
+        let hook_run_id = started.run.run_id.clone();
+        self.cfg.live_counter.fetch_add(1, Ordering::SeqCst);
         let summary = {
             let mut inner = lock(&entry.inner);
             let run = started.run;
@@ -1491,8 +1930,12 @@ impl SessionManager {
             inner.summary.pid = Some(run.pid);
             inner.summary.live = true;
             inner.summary.exit = None;
+            inner.sideload_retry = None;
             inner.summary.last_activity_at = at;
             inner.summary.state = starting_state(at);
+            if run.trust_deadline.is_some() {
+                inner.summary.state.detail = Some("Waiting for folder trust in pane".into());
+            }
             inner.last_output_at = None;
             inner.last_heuristic = None;
             inner.ctrl_break_unavailable = false;
@@ -1514,7 +1957,6 @@ impl SessionManager {
             self.persist_session(&inner);
             self.persist_run(&inner, &run, None);
             let run_id = run.run_id.clone();
-            inner.run = Some(run);
             let _ = inner.engine.apply(StateEvent::RunStarted { at });
             inner.transitions_seen = inner.engine.transitions().len();
             self.timeline(
@@ -1524,6 +1966,8 @@ impl SessionManager {
                 &format!("Run started ({label})"),
             );
             let summary = inner.summary.clone();
+            self.spawn_threads(&entry.id, &run, started.io);
+            inner.run = Some(run);
             outbox.push((
                 if created {
                     "session.created"
@@ -1534,13 +1978,78 @@ impl SessionManager {
             ));
             summary
         };
-        self.cfg.live_counter.fetch_add(1, Ordering::SeqCst);
         self.broadcast(outbox);
+        let manager = self.weak_self.clone();
+        let entry = Arc::downgrade(entry);
+        tokio::spawn(async move {
+            while let Some(event) = started.hook_events.recv().await {
+                let (Some(manager), Some(entry)) = (manager.upgrade(), entry.upgrade()) else {
+                    break;
+                };
+                manager.dispatch_hook(&entry, &hook_run_id, &event);
+            }
+        });
         summary
     }
 
+    fn retry_sideload(&self, session_id: &str, finished_run: &str) {
+        let Ok(entry) = self.entry(session_id) else {
+            return;
+        };
+        let _start = lock(&entry.start_lock);
+        if self.shutting_down.load(Ordering::Acquire) || self.entry(session_id).is_err() {
+            return;
+        }
+        let (mut plan, version) = {
+            let mut inner = lock(&entry.inner);
+            if inner.run.is_some() || inner.summary.current_run_id.as_deref() != Some(finished_run)
+            {
+                return;
+            }
+            let Some(plan) = inner.sideload_retry.take() else {
+                return;
+            };
+            (plan, inner.summary.agent_version.clone())
+        };
+        if let Some(vendor) = &mut plan.vendor {
+            vendor.settings_only = true;
+        }
+        if let Some(version) = &version {
+            let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                SelfCheckScope::Claude,
+                version,
+                "SC-C03",
+                &sideload_key(&plan.profile.profile_id),
+                Some(true),
+                now_ms(),
+                Some(session_id),
+                Some(finished_run),
+                Some(&self.store),
+            );
+        }
+        if let Ok(started) = self.start_run(session_id, &plan) {
+            {
+                let mut inner = lock(&entry.inner);
+                inner.summary.capabilities = run_capabilities(AgentId::Claude, None, &started);
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-C03".into(), SelfCheckStatus::Fallback);
+            }
+            self.attach_run(&entry, started, false);
+        }
+    }
+
     /// Exit bookkeeping (waiter thread): state, run row, `session.exited`.
-    fn finish_run(&self, session_id: &str, run_id: &str, code: Option<i32>, lingering: bool) {
+    fn finish_run(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        code: Option<i32>,
+        lingering: bool,
+        sideload_rejected: bool,
+    ) {
         let Ok(entry) = self.entry(session_id) else {
             return;
         };
@@ -1569,9 +2078,12 @@ impl SessionManager {
                 None,
                 at,
             ));
-            let Some(run) = inner.run.take() else {
+            let Some(mut run) = inner.run.take() else {
                 return;
             };
+            if sideload_rejected && matches!(cause, EndCause::Exit) {
+                inner.sideload_retry = run.sideload_retry.take();
+            }
             let exit = SessionExitInfo {
                 code,
                 reason,
@@ -1776,9 +2288,13 @@ impl SessionManager {
 
     /// Kills every live run (daemon shutdown) and waits for their exit bookkeeping.
     pub fn kill_all(&self, daemon_exit: bool) -> Vec<String> {
+        if daemon_exit {
+            self.shutting_down.store(true, Ordering::Release);
+        }
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let mut waits = Vec::new();
         for entry in entries {
+            let _start = lock(&entry.start_lock);
             let mut inner = lock(&entry.inner);
             if let Some(job) = inner.lingering_job.take() {
                 let _ = job.terminate();
@@ -1960,6 +2476,7 @@ impl SessionManager {
     /// `-32010`; `-32011` when live and `killIfLive` is not true.
     pub fn remove(&self, p: &SessionRemoveParams) -> Result<(), JsonRpcError> {
         let entry = self.entry(&p.session_id)?;
+        let _start = lock(&entry.start_lock);
         let live = {
             let inner = lock(&entry.inner);
             inner.run.as_ref().map(|r| {

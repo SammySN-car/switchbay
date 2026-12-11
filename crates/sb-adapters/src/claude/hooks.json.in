@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "<RELAY>", "args": ["claude", "SessionStart", "--cfg", "<CFG>"], "timeout": 10, "onFailure": "continue" } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "http", "url": "<BASE>/UserPromptSubmit", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "http", "url": "<BASE>/PreToolUse", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "PermissionRequest": [
+      { "matcher": "*", "hooks": [ { "type": "http", "url": "<BASE>/PermissionRequest", "timeout": {T}, "onFailure": "continue" } ] }
+    ],
+    "PermissionDenied": [
+      { "matcher": "*", "hooks": [ { "type": "http", "url": "<BASE>/PermissionDenied", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "http", "url": "<BASE>/PostToolUse", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "*", "hooks": [ { "type": "http", "url": "<BASE>/PostToolUseFailure", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "Notification": [
+      { "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|auth_success|auth_storage_failure|quota_auto_resume_fired|quota_auto_resume_stale|quota_auto_resume_disabled",
+        "hooks": [ { "type": "http", "url": "<BASE>/Notification", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "http", "url": "<BASE>/Stop", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "StopFailure": [
+      { "hooks": [ { "type": "http", "url": "<BASE>/StopFailure", "timeout": 5, "onFailure": "continue" } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "http", "url": "<BASE>/SessionEnd", "timeout": 1, "onFailure": "continue" } ] }
+    ],
+    "CwdChanged": [
+      { "hooks": [ { "type": "http", "url": "<BASE>/CwdChanged", "timeout": 5, "onFailure": "continue" } ] }
+    ]
+  }
+}

@@ -55,6 +55,7 @@ memchr = { workspace = true }
 proptest = { workspace = true }
 sb-daemon = { path = "../sb-daemon" }
 sb-protocol = { path = "../sb-protocol" }
+sb-store = { path = "../sb-store" }
 sb-vt = { path = "../sb-vt" }
 tempfile = { workspace = true }
 vt100 = { workspace = true }

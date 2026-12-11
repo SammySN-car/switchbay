@@ -18,7 +18,19 @@ fn main() -> anyhow::Result<()> {
 
     record_invocation_if_requested("fake-claude", &args)?;
 
+    #[cfg(debug_assertions)]
+    if std::env::var_os("SB_TESTKIT_CLAUDE_SIDELOAD_DISABLED").is_some()
+        && args.iter().any(|arg| arg == "--plugin-dir")
+    {
+        eprintln!("Plugin loading disabled by your organization");
+        std::process::exit(1);
+    }
+
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    if script_path.is_none() {
+        script_path = std::env::var_os("SB_TESTKIT_CLAUDE_SCRIPT").map(PathBuf::from);
+    }
     let mut plugin_dir: Option<PathBuf> = None;
     let mut settings_path: Option<PathBuf> = None;
 
