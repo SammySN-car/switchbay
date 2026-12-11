@@ -1,0 +1,201 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use sb_hookd::HookListener;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn cfg(root: &Path, agent: &str, endpoint: &str, mut extra: Value) -> PathBuf {
+    let run = root.join("run/sessions/ses_01JF3Z8Q4W5N6P7R8S9T0V1W2X");
+    std::fs::create_dir_all(&run).expect("create test run directory");
+    let path = run.join("hook.json");
+    let mut config = json!({
+        "sessionId": "ses_01JF3Z8Q4W5N6P7R8S9T0V1W2X",
+        "agent": agent,
+        "endpoint": endpoint,
+        "stripKeys": ["email"],
+    });
+    config
+        .as_object_mut()
+        .expect("config object")
+        .extend(std::mem::take(
+            extra.as_object_mut().expect("extra config fields"),
+        ));
+    std::fs::write(&path, config.to_string()).expect("write hook.json");
+    path
+}
+
+fn relay(path: &Path, agent: &str, event: &str, body: &[u8]) -> Vec<u8> {
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_switchbay-hook"))
+        .args([agent, event, "--cfg"])
+        .arg(path)
+        .env("SWITCHBAY_SESSION_ID", "ses_01JF3Z8Q4W5N6P7R8S9T0V1W2X")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start test relay");
+    relay
+        .stdin
+        .take()
+        .expect("open relay stdin pipe")
+        .write_all(body)
+        .expect("write relay input");
+    let output = relay.wait_with_output().expect("collect relay output");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    output.stdout
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn all_agents_forward_events_with_official_output() {
+    let root = TempDir::new().expect("create isolated test data dir");
+    for (agent, event, body, expected) in [
+        (
+            "claude",
+            "Stop",
+            br#"{"session_id":"test"}"#.as_slice(),
+            b"".as_slice(),
+        ),
+        (
+            "gemini",
+            "SessionStart",
+            br#"{"session_id":"test"}"#.as_slice(),
+            b"{}".as_slice(),
+        ),
+        (
+            "agy",
+            "SessionStart",
+            br#"{"conversationId":"test"}"#.as_slice(),
+            b"{}".as_slice(),
+        ),
+    ] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let listener = HookListener::bind(agent, None, move |hook| {
+            tx.send(hook).expect("send validated hook");
+            None
+        })
+        .expect("bind hook receiver");
+        let path = cfg(root.path(), agent, listener.endpoint(), json!({}));
+        assert_eq!(relay(&path, agent, event, body), expected);
+        let hook = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("hook arrives within one second")
+            .expect("receive hook event");
+        assert_eq!(hook.name, event);
+        assert_eq!(
+            hook.payload,
+            serde_json::from_slice::<Value>(body).expect("decode test fixture")
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agy_title_strips_email_and_claude_statusline_has_native_default() {
+    let root = TempDir::new().expect("create isolated test data dir");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let listener = HookListener::bind("agy", None, move |hook| {
+        tx.send(hook).expect("send validated title");
+        None
+    })
+    .expect("bind agy receiver");
+    let path = cfg(root.path(), "agy", listener.endpoint(), json!({}));
+    let title = relay(
+        &path,
+        "agy",
+        "title",
+        br#"{
+        "session_name":"Project","agent_state":"idle","email":"canary@example.invalid"
+    }"#,
+    );
+    assert_eq!(
+        String::from_utf8(title).expect("title is UTF-8").trim_end(),
+        "Project · idle"
+    );
+    let hook = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .expect("title arrives within one second")
+        .expect("receive title event");
+    assert!(hook.payload.get("email").is_none());
+
+    let listener = HookListener::bind("claude", None, |_| None).expect("bind Claude receiver");
+    let path = cfg(root.path(), "claude", listener.endpoint(), json!({}));
+    let status = relay(
+        &path,
+        "claude",
+        "statusline",
+        br#"{
+        "model":{"display_name":"Example"},"context_window":{"used_percentage":25}
+    }"#,
+    );
+    assert_eq!(
+        String::from_utf8(status)
+            .expect("statusline is UTF-8")
+            .trim_end(),
+        "Example · 25% ctx"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chains_receive_original_stdin_and_title_keeps_only_first_line() {
+    let root = TempDir::new().expect("create isolated test data dir");
+    let listener = HookListener::bind("agy", None, |_| None).expect("bind agy receiver");
+    let path = cfg(
+        root.path(),
+        "agy",
+        listener.endpoint(),
+        json!({
+            "titleChain": r#"findstr /C:"canary@example.invalid" >nul && (echo first & echo second)"#
+        }),
+    );
+    assert_eq!(
+        relay(
+            &path,
+            "agy",
+            "title",
+            b"{\"email\":\"canary@example.invalid\"}\r\n"
+        ),
+        b"first\n"
+    );
+
+    let listener = HookListener::bind("claude", None, |_| None).expect("bind Claude receiver");
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system directory"))
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let path = cfg(
+        root.path(),
+        "claude",
+        listener.endpoint(),
+        json!({
+            "statuslineChain": {
+                "command": "[Console]::Out.Write([Console]::In.ReadToEnd())",
+                "fallbackShell": shell,
+            }
+        }),
+    );
+    let input = b"{\"cost\": {}}\r\n";
+    assert_eq!(relay(&path, "claude", "statusline", input), input);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "VT-13: run on an idle performance host"]
+async fn relay_latency() {
+    let root = TempDir::new().expect("create isolated test data dir");
+    let listener = HookListener::bind("gemini", None, |_| None).expect("bind benchmark receiver");
+    let path = cfg(root.path(), "gemini", listener.endpoint(), json!({}));
+    let mut times = Vec::new();
+    for _ in 0..60 {
+        let start = Instant::now();
+        assert_eq!(
+            relay(&path, "gemini", "SessionStart", br#"{"session_id":"test"}"#),
+            b"{}"
+        );
+        times.push(start.elapsed());
+    }
+    times.sort_unstable();
+    let p95 = times[56];
+    println!("VT-13 relay process start to exit p95: {p95:?}");
+    assert!(p95 <= Duration::from_millis(50));
+}

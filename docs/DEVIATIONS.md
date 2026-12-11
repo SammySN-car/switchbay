@@ -4,6 +4,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### C-11 — Relay exit status and Windows CRT
+
+- **Spec references.** [05 §2.6](05-agent-adapters.md#26-hook-relay-contract-switchbay-hookexe) and [11 §2.3](11-quota-inventory-profiles.md#23-relay-behaviour-for-statusline).
+- **Exit status.** The relay follows the cross-agent contract in 05 §2.6 and always exits 0. It copies completed statusline stdout even when the chained script exits nonzero.
+- **Windows CRT.** Build the distribution relay with `cargo rustc -p sb-hook --bin switchbay-hook -- -C target-feature=+crt-static` and the bundle's Cargo profile. Workspace tests use the default target settings. The C-11 debug build with the distribution CRT flag was verified offline. Wiring the command into the installer build remains part of packaging.
+
 ### F-04 — NFR-020 batch write latency benchmark uses `std::time::Instant` (`harness = false` bench + `#[test] #[ignore]`) without `criterion`
 
 - **Spec reference:** [14-implementation-plan.md §4.1 F-04](14-implementation-plan.md#41-foundation-f) (`NFR-020 bench`)

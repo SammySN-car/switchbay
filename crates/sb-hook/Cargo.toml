@@ -11,3 +11,9 @@ workspace = true
 [[bin]]
 name = "switchbay-hook"
 path = "src/main.rs"
+
+[dev-dependencies]
+sb-hookd = { path = "../sb-hookd" }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
