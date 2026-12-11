@@ -8,6 +8,8 @@ use sb_store::redact::Redactor;
 use serde_json::Value;
 
 pub mod defaults;
+pub mod osc9;
+pub mod title;
 
 pub const CONSUMER_BANNER: &str = "Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a paid API key or a Code Assist Standard/Enterprise licence.";
 

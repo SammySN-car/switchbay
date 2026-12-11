@@ -869,11 +869,7 @@ impl SessionManager {
                 let claim = match &ev.event {
                     VtEvent::Osc(OscEvent::Title(title)) => {
                         titles.push(title.clone());
-                        if let Some(gemini) = inner.run.as_mut().and_then(|run| run.gemini.as_mut())
-                        {
-                            gemini.first_title.get_or_insert_with(Instant::now);
-                        }
-                        None
+                        self.gemini_title(&mut inner, &mut outbox, title)
                     }
                     VtEvent::Osc(OscEvent::Osc7501(rec)) => {
                         let payload = osc7501_payload(&rec.fields);
@@ -905,15 +901,24 @@ impl SessionManager {
                         }
                     }
                     VtEvent::Osc(OscEvent::Notification { osc: 9, body, .. }) => {
-                        let signal = if inner.summary.agent == AgentId::Codex {
-                            codex::osc9(body)
-                        } else {
-                            map_generic_osc9(body)
-                        };
-                        match signal {
-                            ParsedSignal::Claim(c) => Some(c),
-                            _ => None,
+                        match inner.summary.agent {
+                            AgentId::Gemini => gemini_adapter::osc9::parse(body),
+                            agent => match if agent == AgentId::Codex {
+                                codex::osc9(body)
+                            } else {
+                                map_generic_osc9(body)
+                            } {
+                                ParsedSignal::Claim(c) => Some(c),
+                                _ => None,
+                            },
                         }
+                    }
+                    VtEvent::Osc(OscEvent::Notification {
+                        osc: 777,
+                        title: Some(title),
+                        body,
+                    }) if inner.summary.agent == AgentId::Gemini => {
+                        gemini_adapter::osc9::parse_777(title, body)
                     }
                     VtEvent::Osc(OscEvent::Notification { osc: 777, body, .. })
                         if inner.summary.agent == AgentId::Generic =>
@@ -960,6 +965,61 @@ impl SessionManager {
             self.apply_state(&mut inner, StateEvent::UserInput { at }, None, at)
         };
         self.broadcast(outbox);
+    }
+
+    fn gemini_title(
+        &self,
+        inner: &mut SessionInner,
+        outbox: &mut Outbox,
+        title: &str,
+    ) -> Option<ClaimInput> {
+        use super::gemini::TitleUpdate;
+        let now = Instant::now();
+        let previous = inner.summary.state.state;
+        let run = inner.run.as_mut()?;
+        let gemini = run.gemini.as_mut()?;
+        gemini.first_title.get_or_insert(now);
+        let effect = gemini.title.observe(title, previous, now);
+        Self::set_gemini_title_cap(inner, outbox);
+        match effect {
+            TitleUpdate::Claim(claim) => Some(claim),
+            TitleUpdate::Cleared => {
+                self.timeline(
+                    &inner.summary.session_id,
+                    inner.summary.current_run_id.as_deref(),
+                    TimelineEventKind::Note,
+                    "title cleared",
+                );
+                None
+            }
+            TitleUpdate::None => None,
+        }
+    }
+
+    fn set_gemini_title_cap(inner: &mut SessionInner, outbox: &mut Outbox) {
+        use sb_protocol::TitleSignalCapability;
+        let Some(signal) = inner
+            .run
+            .as_ref()
+            .and_then(|run| run.gemini.as_ref())
+            .map(|g| g.title.signal)
+        else {
+            return;
+        };
+        if inner.summary.capabilities.title_signal != Some(signal) {
+            inner.summary.capabilities.title_signal = Some(signal);
+            let status = if signal == TitleSignalCapability::Active {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            };
+            inner
+                .summary
+                .capabilities
+                .self_checks
+                .insert("SC-G03".into(), status);
+            outbox.push(("session.updated", json!({ "session": inner.summary })));
+        }
     }
 
     fn translate_input(&self, session_id: &str, bytes: &Bytes) -> Option<&'static [u8]> {
@@ -1046,6 +1106,9 @@ impl SessionManager {
             let mut worktree_mismatch = false;
             let (claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
                 let outcome = gemini_adapter::on_hook(&event.name, &event.payload);
+                if event.name == "AfterAgent" {
+                    gemini.title.after_agent();
+                }
                 if event.name == "SessionStart" {
                     gemini.active = true;
                     if let (Some(tree), Some(cwd)) = (&gemini.tree, &outcome.cwd)
@@ -1172,6 +1235,15 @@ impl SessionManager {
                 self.poll_visible_git(&mut inner, now);
                 self.poll_claude_agents(&inner, now);
                 let mut outbox = Vec::new();
+                if let Some(claim) = inner
+                    .run
+                    .as_mut()
+                    .and_then(|r| r.gemini.as_mut())
+                    .and_then(|g| g.title.tick(now))
+                {
+                    outbox.extend(self.claim(&mut inner, &claim, at));
+                }
+                Self::set_gemini_title_cap(&mut inner, &mut outbox);
                 let gemini_inactive = inner
                     .run
                     .as_ref()

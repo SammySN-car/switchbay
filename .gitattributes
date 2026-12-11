@@ -1,0 +1,5 @@
+# Adapter templates and their byte-for-byte specification goldens use LF.
+docs/05-agent-adapters.md text eol=lf
+crates/sb-adapters/src/claude/plugin.json text eol=lf
+crates/sb-adapters/src/claude/hooks.json.in text eol=lf
+crates/sb-adapters/src/gemini/system-defaults.json.in text eol=lf

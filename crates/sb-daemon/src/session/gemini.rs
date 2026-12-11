@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sb_adapters::gemini::{WorktreeMode, defaults, valid_worktree_name};
-use sb_protocol::{JsonRpcError, RpcErrorKind, WorktreeCreatedBy, WorktreeInfo};
+use sb_protocol::{
+    JsonRpcError, NeedsYouKind, RpcErrorKind, Source, StateName, TitleSignalCapability,
+    WorktreeCreatedBy, WorktreeInfo,
+};
+use sb_state::ClaimInput;
 use serde_json::{Value, json};
 
 use super::env::SessionEnv;
@@ -207,6 +211,7 @@ pub(super) struct Run {
     pub osc_notifications: bool,
     pub tree: Option<Worktree>,
     pub notices: Vec<(&'static str, &'static str)>,
+    pub title: TitleTracker,
 }
 
 impl Run {
@@ -236,7 +241,115 @@ impl Run {
             osc_notifications: policy.notified,
             tree,
             notices,
+            title: TitleTracker::new(),
         }
+    }
+}
+
+pub(super) struct TitleTracker {
+    pub signal: TitleSignalCapability,
+    started: Instant,
+    ready_at: Option<Instant>,
+}
+
+pub(super) enum TitleUpdate {
+    Cleared,
+    Claim(ClaimInput),
+    None,
+}
+
+impl TitleTracker {
+    fn new() -> Self {
+        Self {
+            signal: TitleSignalCapability::Pending,
+            started: Instant::now(),
+            ready_at: None,
+        }
+    }
+
+    pub fn observe(&mut self, title: &str, previous: StateName, now: Instant) -> TitleUpdate {
+        use sb_adapters::gemini::title::{Title, parse};
+        if self.signal == TitleSignalCapability::Unavailable {
+            return TitleUpdate::None;
+        }
+        let title = parse(title);
+        match title {
+            Title::Static => {
+                self.signal = TitleSignalCapability::Unavailable;
+                self.ready_at = None;
+                return TitleUpdate::None;
+            }
+            Title::Unknown => return TitleUpdate::None,
+            Title::Cleared => {
+                self.ready_at = None;
+                return TitleUpdate::Cleared;
+            }
+            _ => self.signal = TitleSignalCapability::Active,
+        }
+        match title {
+            Title::Permission => {
+                self.ready_at = None;
+                TitleUpdate::Claim(title_claim(
+                    StateName::NeedsYou,
+                    Some(NeedsYouKind::Permission),
+                    None,
+                ))
+            }
+            Title::Working(detail) => {
+                self.ready_at = None;
+                TitleUpdate::Claim(title_claim(
+                    StateName::Working,
+                    None,
+                    (!detail.is_empty()).then_some(detail),
+                ))
+            }
+            Title::Ready if matches!(previous, StateName::Working | StateName::NeedsYou) => {
+                self.ready_at
+                    .get_or_insert(now + Duration::from_millis(1500));
+                TitleUpdate::None
+            }
+            Title::Ready => TitleUpdate::Claim(title_claim(StateName::Idle, None, None)),
+            _ => TitleUpdate::None,
+        }
+    }
+
+    pub fn after_agent(&mut self) {
+        self.ready_at = None;
+    }
+
+    pub fn tick(&mut self, now: Instant) -> Option<ClaimInput> {
+        if self.signal == TitleSignalCapability::Pending
+            && now - self.started >= Duration::from_secs(20)
+        {
+            self.signal = TitleSignalCapability::Unavailable;
+        }
+        if self.ready_at.is_some_and(|at| at <= now) {
+            self.ready_at = None;
+            Some(title_claim(StateName::Done, None, None))
+        } else {
+            None
+        }
+    }
+}
+
+fn title_claim(
+    state: StateName,
+    needs_you_kind: Option<NeedsYouKind>,
+    detail: Option<&str>,
+) -> ClaimInput {
+    static REDACTOR: std::sync::OnceLock<sb_store::redact::Redactor> = std::sync::OnceLock::new();
+    ClaimInput {
+        source: Source::Title,
+        state,
+        needs_you_kind,
+        error_kind: None,
+        detail: detail.map(|text| {
+            REDACTOR
+                .get_or_init(sb_store::redact::Redactor::default)
+                .redact_truncated(text, 256)
+        }),
+        lock: None,
+        exit_code: None,
     }
 }
 
@@ -342,6 +455,45 @@ fn run_git(git: &Path, root: &Path, command: &[&str]) -> Result<String, JsonRpcE
 mod tests {
     use super::*;
     use crate::session::launch::{resolve_command, search_env};
+
+    #[test]
+    fn gemini_vt10_title_check_and_pending_done_use_runtime_deadlines() {
+        let mut tracker = TitleTracker::new();
+        let now = tracker.started;
+        assert!(
+            matches!(tracker.observe("◇  Ready", StateName::Starting, now), TitleUpdate::Claim(claim) if claim.state == StateName::Idle)
+        );
+        assert_eq!(tracker.signal, TitleSignalCapability::Active);
+        assert!(matches!(
+            tracker.observe("◇  Ready (repo)", StateName::Working, now),
+            TitleUpdate::None
+        ));
+        assert!(tracker.tick(now + Duration::from_millis(1499)).is_none());
+        assert_eq!(
+            tracker
+                .tick(now + Duration::from_millis(1500))
+                .expect("Done after title grace")
+                .state,
+            StateName::Done
+        );
+        tracker.observe("◇  Ready", StateName::NeedsYou, now);
+        tracker.after_agent();
+        assert!(tracker.tick(now + Duration::from_millis(1500)).is_none());
+
+        tracker.observe("Gemini CLI (repo)", StateName::Idle, now);
+        assert_eq!(tracker.signal, TitleSignalCapability::Unavailable);
+        assert!(matches!(
+            tracker.observe("✋  Action Required", StateName::Idle, now),
+            TitleUpdate::None
+        ));
+        let mut silent = TitleTracker::new();
+        assert!(
+            silent
+                .tick(silent.started + Duration::from_secs(20))
+                .is_none()
+        );
+        assert_eq!(silent.signal, TitleSignalCapability::Unavailable);
+    }
 
     #[test]
     fn gemini_vt10_creates_mode_b_from_the_main_worktree() {
