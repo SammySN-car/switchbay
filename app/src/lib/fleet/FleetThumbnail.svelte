@@ -61,8 +61,8 @@
     height: 8lh;
     overflow: hidden;
     border-radius: 0.25rem;
-    background: #11151b;
-    color: #dbe4ee;
+    background: var(--sb-bg, #141c29);
+    color: var(--sb-fg, #f1f5fc);
     font: 0.75rem/1.35 "Cascadia Mono", Consolas, monospace;
     white-space: pre;
   }

@@ -25,6 +25,7 @@
   import type { HandoffReason } from '../lib/protocol/generated';
   import Settings from '../lib/settings/Settings.svelte';
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
+  import { STATE_LABEL } from '../lib/layout/states';
   import pkg from '../../package.json';
 
   let {
@@ -55,6 +56,26 @@
   };
   const fleet = $derived(Object.values($sessions));
   const sidebar = $derived(sidebarOrder(groupSessions(fleet), new Set($layout.collapsed)));
+  let liveAnnouncement = $state('');
+  let knownStates = new Map<string, string>();
+  const announcedAt = new Map<string, number>();
+  let announcements: number[] = [];
+  $effect(() => {
+    const now = Date.now();
+    announcements = announcements.filter((at) => now - at < 60_000);
+    for (const session of fleet) {
+      const current = session.state.state;
+      if (knownStates.has(session.sessionId) && knownStates.get(session.sessionId) !== current
+        && ['needsYou', 'error', 'done'].includes(current)
+        && now - (announcedAt.get(session.sessionId) ?? -Infinity) >= 10_000
+        && announcements.length < 5) {
+        liveAnnouncement = `${session.name} · ${STATE_LABEL[current]}`;
+        announcedAt.set(session.sessionId, now);
+        announcements.push(now);
+      }
+    }
+    knownStates = new Map(fleet.map((session) => [session.sessionId, session.state.state]));
+  });
   const recentFolders = $derived([...new Set(Object.values($sessions)
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     .map((session) => session.repoRoot ?? session.cwd))].slice(0, 12));
@@ -191,6 +212,7 @@
 <svelte:window onkeydown={shortcuts} onkeyup={finishCycle} />
 
 <div class="app-shell">
+  <span class="visually-hidden" aria-live="polite">{liveAnnouncement}</span>
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} />
   {#if consumerNotice}

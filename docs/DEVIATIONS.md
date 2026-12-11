@@ -44,6 +44,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - **Spec references.** [04 §7](04-session-host.md#7-keyboard-ime-and-paste), [09 §11–12](09-monitor-ui.md#12-performance-rules).
 - **Current behavior.** The panes use the specified defaults for the font, scrollback and per-agent newline keys. The Claude rebound-key fallback uses the self-check entry. C-15 resolves the Codex newline fallback with the Win32 sequence and a Ctrl+J hint if both probes submit. The settings bridge still needs to supply user-configured terminal overrides.
+- **Resolved in U-14.** The pane applies font, scrollback, paste threshold and newline preferences from settings. Component coverage exercises attachment, live-output ACK, selection-sensitive Ctrl+C and teardown. E2E-02 stays deferred.
 
 ### C-20 — Hook-triggered Git refresh pending adapter wiring
 
@@ -308,4 +309,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - Settings render controls from the typed F-03 configuration and save validated merge patches. Daemon startup settings take effect after restart. Keyboard preferences are local to the webview.
 - About renders the check descriptions and capability text from doc 16. It uses reported daemon and session results and shows pending check where a result is unavailable.
+
+### U-14 — Themes and accessibility
+
+- E2E-12 stays deferred until the E2E harness task. jsdom exercises named controls, navigation order, theme resolution and contrast token ratios. Fleet coverage now includes keyboard split selection and opening a session, resolving the thin U-06 component coverage.
+- xterm follows the selected visual theme and exposes a screen-reader control. Daemon OSC theme replies still use the daemon's terminal configuration.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.

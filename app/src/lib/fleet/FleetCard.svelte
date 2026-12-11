@@ -56,7 +56,7 @@
   }
 </script>
 
-<article class="fleet-card">
+<article class="fleet-card" aria-label={session.name}>
   <div class="card-header">
     <button class="card-title" type="button" aria-label={sessionName}
       aria-pressed={$layout.split.includes(session.sessionId)}
@@ -100,7 +100,7 @@
   }
   .card-header, .usage { display: flex; align-items: baseline; gap: 0.4rem; justify-content: space-between; }
   .card-title { font: inherit; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-title[aria-pressed="true"] { outline: 2px solid #547def; }
+  .card-title[aria-pressed="true"] { outline: 2px solid var(--sb-focus, Highlight); }
   .fleet-card p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .location, .branch, .usage { font-size: 0.85em; }
   .worktree { margin-inline-start: 0.25rem; }

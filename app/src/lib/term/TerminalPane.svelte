@@ -9,6 +9,8 @@
   import '@xterm/xterm/css/xterm.css';
   import { get } from 'svelte/store';
   import { chordOf, keyboard } from '../commands/preferences';
+  import { configState } from '../settings/config';
+  import { activeTheme, screenReaderMode } from '../../styles/theme';
 
   let { session, focused }: { session: SessionSummary; focused: boolean } = $props();
   let host: HTMLDivElement;
@@ -43,7 +45,24 @@
         fontSize: 13,
         cursorBlink: false,
         scrollback: 10_000,
-        theme: { background: '#11151b', foreground: '#dbe4ee' },
+      });
+      type TerminalPreferences = { font_family?: string; font_size?: number; scrollback_lines?: number;
+        confirm_paste_chars?: number; shift_enter?: Partial<Record<SessionSummary['agent'], NonNullable<Parameters<typeof multilineEnter>[1]>>> };
+      let preferences: TerminalPreferences = {};
+      const updateColors = () => {
+        const colors = getComputedStyle(document.documentElement);
+        terminal.options.theme = {
+          background: colors.getPropertyValue('--sb-bg').trim() || '#141c29',
+          foreground: colors.getPropertyValue('--sb-fg').trim() || '#f1f5fc',
+        };
+      };
+      const stopTheme = activeTheme.subscribe(updateColors);
+      const stopAccessibility = screenReaderMode.subscribe((value) => { terminal.options.screenReaderMode = value; });
+      const stopPreferences = configState.subscribe((value) => {
+        preferences = (value.terminal ?? {}) as TerminalPreferences;
+        terminal.options.fontFamily = preferences.font_family ?? '"Cascadia Mono", Consolas, monospace';
+        terminal.options.fontSize = preferences.font_size ?? 13;
+        terminal.options.scrollback = preferences.scrollback_lines ?? 10_000;
       });
       const fit = new FitAddon();
       const finder = new SearchAddon();
@@ -94,7 +113,7 @@
         requestAnimationFrame(() => searchInput?.focus());
       }
       function pasteText(text: string) {
-        if (!stopped && text && (!needsPasteConfirmation(text) || window.confirm('Paste this large block into the terminal?'))) {
+        if (!stopped && text && (!needsPasteConfirmation(text, preferences.confirm_paste_chars) || window.confirm('Paste this large block into the terminal?'))) {
           terminal.paste(text);
         }
       }
@@ -104,7 +123,7 @@
         else if (action === 'find') find();
         else if (action === 'paste') void navigator.clipboard.readText().then(pasteText).catch(() => {});
         else if (action === 'font-increase' || action === 'font-decrease' || action === 'font-reset') {
-          terminal.options.fontSize = action === 'font-reset' ? 13
+          terminal.options.fontSize = action === 'font-reset' ? preferences.font_size ?? 13
             : Math.max(8, Math.min(40, (terminal.options.fontSize ?? 13) + (action === 'font-increase' ? 1 : -1)));
           refit();
         }
@@ -123,7 +142,7 @@
           const rebound = session.agent === 'claude' &&
             session.capabilities.selfChecks['SC-C11'] === 'fallback';
           send(encoder.encode(multilineEnter(session.agent,
-            rebound ? 'backslash_cr' : undefined)));
+            rebound ? 'backslash_cr' : preferences.shift_enter?.[session.agent])));
         } else if (event.ctrlKey && key === 'v') {
           if (!event.shiftKey) return false; // Let the browser dispatch the paste event.
           void navigator.clipboard.readText().then(pasteText).catch(() => {});
@@ -172,6 +191,9 @@
         resizes.disconnect();
         host.removeEventListener('paste', paste, true);
         pane?.removeEventListener('switchbay:terminal-command', command);
+        stopPreferences();
+        stopAccessibility();
+        stopTheme();
         querySuppression.dispose();
         terminal.dispose();
         void stream?.close().catch(() => {});
@@ -254,7 +276,7 @@
 
 <style>
   .terminal-shell { position: relative; display: grid; min-height: 14rem; min-width: 0; flex: 1; overflow: hidden; }
-  .terminal-host { position: absolute; inset: 0; overflow: hidden; background: #11151b; }
-  .terminal-search, .terminal-error { z-index: 1; padding: 0.35rem; background: #171d25; }
+  .terminal-host { position: absolute; inset: 0; overflow: hidden; background: var(--sb-bg, #141c29); }
+  .terminal-search, .terminal-error { z-index: 1; padding: 0.35rem; background: var(--sb-bg, #141c29); }
   .terminal-search { position: absolute; right: 0.5rem; top: 0.5rem; }
 </style>

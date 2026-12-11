@@ -5,6 +5,7 @@
   import type { ConfigResult } from '../protocol/generated';
   import { rpc } from '../rpc';
   import { setConfig } from './config';
+  import { chooseScreenReader, chooseTheme, preference, screenReaderMode, type Theme } from '../../styles/theme';
 
   let { call = rpc }: { call?: typeof rpc } = $props();
   type Field = { key: string; path: string[]; value: unknown };
@@ -99,6 +100,13 @@
 
 <section aria-labelledby="settings-heading">
   <h1 id="settings-heading">Settings</h1>
+  <label>Appearance
+    <select value={$preference} onchange={(event) => chooseTheme(event.currentTarget.value as Theme)}>
+      <option value="system">Follow Windows</option>
+      <option value="light">Light</option><option value="dark">Dark</option><option value="contrast">High contrast</option>
+    </select>
+  </label>
+  <label><input type="checkbox" checked={$screenReaderMode} onchange={(event) => chooseScreenReader(event.currentTarget.checked)} /> Screen reader mode in terminals</label>
   {#if path}<p>{path}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}

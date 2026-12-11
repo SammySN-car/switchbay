@@ -1,0 +1,73 @@
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --sb-bg: #f8fafc;
+  --sb-fg: #142235;
+  --sb-muted: #465770;
+  --sb-accent: #16438d;
+  --sb-focus: #2356b4;
+  --sb-state-needs: #784606;
+  --sb-state-working: #194ca3;
+  --sb-state-error: #932a33;
+  --sb-state-done: #176049;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sb-bg: #141c29;
+  --sb-fg: #f1f5fc;
+  --sb-muted: #a8b9cf;
+  --sb-accent: #a8c5ff;
+  --sb-focus: #9cc3ff;
+  --sb-state-needs: #f2c779;
+  --sb-state-working: #a4bdf8;
+  --sb-state-error: #ff9ca9;
+  --sb-state-done: #8cdaba;
+}
+
+:root[data-theme="contrast"] {
+  color-scheme: dark;
+  --sb-bg: #000000;
+  --sb-fg: #ffffff;
+  --sb-muted: #d8d8d8;
+  --sb-accent: #8de4ff;
+  --sb-focus: #ffee00;
+  --sb-state-needs: #ffee00;
+  --sb-state-working: #8de4ff;
+  --sb-state-error: #ff9e9e;
+  --sb-state-done: #99ffb7;
+}
+
+:root {
+  --sb-state-starting: var(--sb-muted);
+  --sb-state-idle: var(--sb-fg);
+  --sb-state-unknown: var(--sb-muted);
+  --sb-state-exited: var(--sb-muted);
+  --sb-profile-1: var(--sb-accent);
+  --sb-profile-2: var(--sb-state-done);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--sb-bg); color: var(--sb-fg); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; color: var(--sb-fg); background: var(--sb-bg); border: 1px solid var(--sb-muted); border-radius: .3rem; padding: .3rem .55rem; }
+button, summary, select { cursor: pointer; }
+button:disabled { cursor: default; opacity: .65; }
+button[aria-pressed="true"], button[aria-current="page"] { color: var(--sb-accent); border-color: var(--sb-accent); font-weight: 650; }
+a { color: var(--sb-accent); }
+dialog { color: var(--sb-fg); background: var(--sb-bg); border: 1px solid var(--sb-muted); border-radius: .45rem; }
+dialog::backdrop { background: rgb(0 0 0 / 50%); }
+:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: 2px; }
+.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.titlebar, .titlebar nav { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.titlebar { padding: .55rem .7rem; border-bottom: 1px solid var(--sb-muted); }
+.app-name { font-weight: 650; margin-inline-end: .4rem; }
+.body { display: grid; flex: 1; grid-template-columns: minmax(9rem, 16rem) minmax(0, 1fr); }
+.body > aside[aria-label="Session timeline"] { grid-column: 2; }
+.workspace { min-width: 0; padding: .65rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+}

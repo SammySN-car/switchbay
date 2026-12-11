@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { get } from 'svelte/store';
 import { createLayoutStore } from '../layout/layout';
 import { session } from '../layout/fixtures';
 import { agentProfileKey, createStores } from '../stores';
@@ -43,6 +44,7 @@ function setup() {
     sessions: stores.sessions, quotas: stores.quota, timelines: stores.timelines, layout,
     native: true,
   });
+  return { layout, stores };
 }
 
 function cards() {
@@ -80,5 +82,15 @@ describe('Fleet grid', () => {
     await fireEvent.change(screen.getByLabelText('Group'), { target: { value: 'repo' } });
     expect(screen.getByRole('heading', { name: 'shop' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'docs' })).toBeTruthy();
+  });
+
+  it('exposes a named card and supports keyboard split selection and open', async () => {
+    const { layout } = setup();
+    const alpha = within(screen.getByRole('article', { name: 'Alpha' })).getByRole('button', { name: /Alpha, Needs you/ });
+    await fireEvent.keyDown(alpha, { key: ' ' });
+    expect(get(layout).split).toEqual(['a']);
+    expect(alpha.getAttribute('aria-pressed')).toBe('true');
+    await fireEvent.keyDown(alpha, { key: 'Enter' });
+    expect(get(layout)).toMatchObject({ mode: 'focus', focused: 'a' });
   });
 });

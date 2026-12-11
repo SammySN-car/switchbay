@@ -25,6 +25,6 @@ export function copyOrInterrupt(selection: string, shift: boolean): 'copy' | 'in
   return shift || selection !== '' ? 'copy' : 'interrupt';
 }
 
-export function needsPasteConfirmation(text: string): boolean {
-  return text.length > 5000 || text.split(/\r\n|\n|\r/, 51).length > 50;
+export function needsPasteConfirmation(text: string, maxChars = 5000): boolean {
+  return text.length > maxChars || text.split(/\r\n|\n|\r/, 51).length > 50;
 }
