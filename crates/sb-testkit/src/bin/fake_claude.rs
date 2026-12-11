@@ -12,6 +12,13 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if args.windows(2).any(|w| w == ["agents", "--json"]) {
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("SB_TESTKIT_CLAUDE_AGENTS_JSON")
+            && let Ok(listing) = std::fs::read_to_string(path)
+        {
+            print!("{listing}");
+            return Ok(());
+        }
         println!("[]");
         return Ok(());
     }

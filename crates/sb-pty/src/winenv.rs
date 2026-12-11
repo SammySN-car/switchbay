@@ -27,6 +27,86 @@ use windows::core::PCWSTR;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Waits for a child file creation or write without opening any files in the directory.
+/// A timeout or unsupported directory returns false.
+#[must_use]
+pub fn wait_directory_write(path: &Path, timeout: Duration) -> bool {
+    use windows::Win32::Foundation::{ERROR_IO_PENDING, WAIT_OBJECT_0};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
+        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING, ReadDirectoryChangesW,
+    };
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: This wrapper exclusively owns the open handle.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    let path = wide(path.as_os_str());
+    // SAFETY: The path is NUL terminated and the resulting handle is owned by the caller.
+    let Ok(dir) = (unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }) else {
+        return false;
+    };
+    let dir = Handle(dir);
+    // SAFETY: Creates an unnamed event without borrowed security attributes.
+    let Ok(event) = (unsafe { CreateEventW(None, true, false, PCWSTR::null()) }) else {
+        return false;
+    };
+    let event = Handle(event);
+    let mut operation = OVERLAPPED {
+        hEvent: event.0,
+        ..OVERLAPPED::default()
+    };
+    let mut buffer = [0_u32; 1024];
+    // SAFETY: The buffer is DWORD-aligned and both it and OVERLAPPED remain live until completion.
+    let submitted = unsafe {
+        ReadDirectoryChangesW(
+            dir.0,
+            buffer.as_mut_ptr().cast(),
+            4096,
+            false,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
+            None,
+            Some(&raw mut operation),
+            None,
+        )
+    };
+    if let Err(error) = submitted
+        && error.code() != windows::core::HRESULT::from_components(1, 7, ERROR_IO_PENDING.0)
+    {
+        return false;
+    }
+    let timeout = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    // SAFETY: Both handles and all operation storage are valid. Always drain the operation
+    // after cancellation before allowing the stack storage to go out of scope.
+    unsafe {
+        let changed = WaitForSingleObject(event.0, timeout) == WAIT_OBJECT_0;
+        if !changed {
+            let _ = CancelIoEx(dir.0, Some(&raw const operation));
+        }
+        let mut bytes = 0;
+        let completed = GetOverlappedResult(dir.0, &raw const operation, &raw mut bytes, true);
+        changed && completed.is_ok()
+    }
+}
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
@@ -219,6 +299,34 @@ pub fn run_captured(
     env: Option<&std::collections::BTreeMap<OsString, OsString>>,
     timeout: Duration,
 ) -> std::io::Result<CapturedRun> {
+    run_captured_with_flags(program, args_raw, env, timeout, CREATE_NO_WINDOW)
+}
+
+/// Runs a bounded native Claude registry fallback without a console.
+///
+/// # Errors
+/// Returns an error when the native process cannot be started or waited on.
+pub fn run_claude_agents(
+    program: &Path,
+    env: &std::collections::BTreeMap<OsString, OsString>,
+) -> std::io::Result<CapturedRun> {
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    run_captured_with_flags(
+        program,
+        "agents --json",
+        Some(env),
+        Duration::from_secs(10),
+        CREATE_NO_WINDOW | DETACHED_PROCESS,
+    )
+}
+
+fn run_captured_with_flags(
+    program: &Path,
+    args_raw: &str,
+    env: Option<&std::collections::BTreeMap<OsString, OsString>>,
+    timeout: Duration,
+    flags: u32,
+) -> std::io::Result<CapturedRun> {
     let mut cmd = Command::new(program);
     if !args_raw.is_empty() {
         cmd.raw_arg(args_raw);
@@ -230,7 +338,7 @@ pub fn run_captured(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW);
+        .creation_flags(flags);
     let mut child = cmd.spawn()?;
     let job = kill_on_close_job();
     if let Some(ref j) = job {
@@ -242,14 +350,14 @@ pub fn run_captured(
     let out_t = std::thread::spawn(move || {
         let mut v = Vec::new();
         if let Some(p) = out_pipe.as_mut() {
-            let _ = p.read_to_end(&mut v);
+            let _ = p.take(4 * 1024 * 1024).read_to_end(&mut v);
         }
         v
     });
     let err_t = std::thread::spawn(move || {
         let mut v = Vec::new();
         if let Some(p) = err_pipe.as_mut() {
-            let _ = p.read_to_end(&mut v);
+            let _ = p.take(4 * 1024 * 1024).read_to_end(&mut v);
         }
         v
     });

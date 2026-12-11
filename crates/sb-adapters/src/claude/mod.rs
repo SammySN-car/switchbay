@@ -4,8 +4,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
+pub mod agents_json;
 pub mod files;
 mod hooks;
+pub mod registry;
 pub use hooks::{ApprovalPreview, HookOutcome, on_hook};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -215,6 +215,7 @@ struct RunHandle {
     trust_deadline: Option<Instant>,
     http_arrival: Option<super::claude::HttpArrival>,
     sideload_retry: Option<RunPlan>,
+    registry: Option<super::claude::RegistryWatch>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -263,6 +264,7 @@ pub struct SessionManager {
     weak_self: Weak<SessionManager>,
     version_cache: detect::VersionCache,
     shutting_down: AtomicBool,
+    agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
 }
 
 /// What a run starts with.
@@ -431,6 +433,7 @@ impl SessionManager {
             weak_self: weak.clone(),
             version_cache: detect::VersionCache::default(),
             shutting_down: AtomicBool::new(false),
+            agents_poll: Mutex::new(BTreeMap::new()),
         });
         mgr.load_persisted();
         mgr
@@ -875,6 +878,11 @@ impl SessionManager {
                 return;
             };
             run.trust_deadline = None;
+            if event.name != "statusline"
+                && let Some(registry) = &mut run.registry
+            {
+                registry.last_hook = Some(Instant::now());
+            }
             if let Some(probe) = &mut run.http_arrival {
                 probe.hook(&event.name);
             }
@@ -958,6 +966,7 @@ impl SessionManager {
                     continue;
                 }
                 self.poll_visible_git(&mut inner, now);
+                self.poll_claude_agents(&inner, now);
                 let mut outbox = Vec::new();
                 if inner
                     .run
@@ -1052,6 +1061,254 @@ impl SessionManager {
             let result = crate::git::collect(&cwd).await;
             manager.update_git(&session, &run_id, result, now);
         });
+    }
+
+    fn watch_claude_registry(&self, entry: &Arc<SessionEntry>, run_id: &str) {
+        let (process, directory, pid) = {
+            let inner = lock(&entry.inner);
+            let Some(run) = inner.run.as_ref() else {
+                return;
+            };
+            let Some(registry) = &run.registry else {
+                return;
+            };
+            (
+                Arc::clone(&run.process),
+                registry.directory.clone(),
+                run.pid,
+            )
+        };
+        let path = directory.join(format!("{pid}.json"));
+        let manager = self.weak_self.clone();
+        let entry = Arc::downgrade(entry);
+        let run_id = run_id.to_owned();
+        let _ = std::thread::Builder::new()
+            .name("sb-claude-registry".into())
+            .spawn(move || {
+                let mut previous = None;
+                super::claude::watch(&directory, &process, || {
+                    let (Some(manager), Some(entry)) = (manager.upgrade(), entry.upgrade()) else {
+                        return false;
+                    };
+                    let Some((id, fallback)) = ({
+                        let inner = lock(&entry.inner);
+                        inner
+                            .run
+                            .as_ref()
+                            .filter(|run| run.run_id == run_id)
+                            .and_then(|run| {
+                                Some((
+                                    inner.summary.agent_session_id.clone()?,
+                                    run.registry.as_ref()?.fallback,
+                                ))
+                            })
+                    }) else {
+                        return false;
+                    };
+                    if fallback {
+                        if path.is_file() {
+                            manager.record_registry(
+                                &entry,
+                                &run_id,
+                                &id,
+                                claude::registry::Record::Invalid,
+                            );
+                            return false;
+                        }
+                        return true;
+                    }
+                    let record = claude::registry::read(&path, pid, &id);
+                    if let claude::registry::Record::Valid(claim) = &record {
+                        if previous.as_ref() == Some(claim) {
+                            return true;
+                        }
+                        previous = Some(claim.clone());
+                    }
+                    let invalid = matches!(record, claude::registry::Record::Invalid);
+                    manager.record_registry(&entry, &run_id, &id, record);
+                    !invalid
+                });
+            });
+    }
+
+    fn record_registry(
+        &self,
+        entry: &SessionEntry,
+        run_id: &str,
+        id: &str,
+        record: claude::registry::Record,
+    ) {
+        let (valid, claim) = match record {
+            claude::registry::Record::Missing => return,
+            claude::registry::Record::Invalid => (false, None),
+            claude::registry::Record::Valid(claim) => (true, claim),
+        };
+        let now = now_ms();
+        let outbox = {
+            let mut inner = lock(&entry.inner);
+            if inner.summary.agent_session_id.as_deref() != Some(id) {
+                return;
+            }
+            let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
+                return;
+            };
+            let Some(registry) = &mut run.registry else {
+                return;
+            };
+            registry.file_present = true;
+            registry.fallback = !valid;
+            if claim
+                .as_ref()
+                .is_some_and(|c| c.state == StateName::Working)
+                && let Some(probe) = &mut run.http_arrival
+            {
+                probe.submitted(Instant::now());
+            }
+            if let Some(version) = &inner.summary.agent_version {
+                let mut cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+                if cache.flag(SelfCheckScope::Claude, version, "sessionsFile") != Some(valid) {
+                    let _ = cache.record_flag(
+                        SelfCheckScope::Claude,
+                        version,
+                        "SC-C06",
+                        "sessionsFile",
+                        Some(valid),
+                        now,
+                        Some(&entry.id),
+                        Some(run_id),
+                        Some(&self.store),
+                    );
+                }
+            }
+            let status = if valid {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            };
+            let changed = inner
+                .summary
+                .capabilities
+                .self_checks
+                .insert("SC-C06".into(), status)
+                != Some(status);
+            let mut outbox = claim
+                .as_ref()
+                .map_or_else(Vec::new, |claim| self.claim(&mut inner, claim, now));
+            if changed {
+                inner
+                    .summary
+                    .capabilities
+                    .status_sources
+                    .push(Source::AgentsJson);
+                inner.summary.capabilities.status_sources.dedup();
+                outbox.push(("session.updated", json!({ "session": inner.summary })));
+            }
+            outbox
+        };
+        self.broadcast(outbox);
+    }
+
+    fn poll_claude_agents(self: &Arc<Self>, inner: &SessionInner, now: Instant) {
+        let Some(run) = &inner.run else { return };
+        let Some(registry) = &run.registry else {
+            return;
+        };
+        let Some(version) = &inner.summary.agent_version else {
+            return;
+        };
+        let settings = &self.cfg.config.agents.claude;
+        if !settings.agents_json
+            || !registry.fallback
+            || registry
+                .last_hook
+                .is_some_and(|at| now - at < Duration::from_secs(15))
+        {
+            return;
+        }
+        let key = (inner.summary.profile_id.clone(), version.clone());
+        let mut schedule = lock(&self.agents_poll);
+        if schedule.get(&key).is_some_and(|due| *due > now) {
+            return;
+        }
+        schedule.insert(
+            key.clone(),
+            now + Duration::from_secs(settings.agents_json_interval_s.max(10)),
+        );
+        let flag = super::claude::agents_cache_key(&key.0);
+        let checked = SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+            SelfCheckScope::Claude,
+            version,
+            &flag,
+        );
+        if checked == Some(false) {
+            return;
+        }
+        let manager = Arc::clone(self);
+        let program = registry.program.clone();
+        let env = Arc::clone(&registry.env);
+        tokio::task::spawn_blocking(move || {
+            let listing = sb_pty::winenv::run_claude_agents(&program, &env)
+                .ok()
+                .filter(|out| out.exit_code == Some(0) && !out.timed_out)
+                .and_then(|out| claude::agents_json::parse(&out.stdout));
+            manager.apply_agents_listing(&key, &flag, checked.is_none(), listing.as_deref());
+        });
+    }
+
+    fn apply_agents_listing(
+        &self,
+        key: &(String, String),
+        flag: &str,
+        pending: bool,
+        listing: Option<&[Value]>,
+    ) {
+        let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
+        let mut registry_seen = false;
+        let mut matched = false;
+        let now = now_ms();
+        for entry in entries {
+            let outbox = {
+                let mut inner = lock(&entry.inner);
+                if inner.summary.profile_id != key.0
+                    || inner.summary.agent_version.as_ref() != Some(&key.1)
+                {
+                    continue;
+                }
+                let Some(run) = &inner.run else { continue };
+                let Some(registry) = &run.registry else {
+                    continue;
+                };
+                if !registry.fallback {
+                    continue;
+                }
+                registry_seen |= registry.file_present;
+                let claim = listing.and_then(|list| {
+                    claude::agents_json::find(
+                        list,
+                        run.pid,
+                        inner.summary.agent_session_id.as_deref()?,
+                    )
+                });
+                matched |= claim.is_some();
+                claim
+                    .and_then(|entry| entry.claim)
+                    .map_or_else(Vec::new, |claim| self.claim(&mut inner, &claim, now))
+            };
+            self.broadcast(outbox);
+        }
+        if pending && registry_seen {
+            let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                SelfCheckScope::Claude,
+                &key.1,
+                "SC-C07",
+                flag,
+                Some(matched),
+                now,
+                None,
+                None,
+                None,
+            );
+        }
     }
 
     fn update_git(
@@ -1675,6 +1932,24 @@ impl SessionManager {
         let shim_mode = NpmShimMode::from_config(&config.launcher.npm_shim_mode);
         let built = build_launch(&resolved, &args, shim_mode, &path_env)?;
         let mode = launch_mode(&built.kind);
+        let registry = if agent == AgentId::Claude {
+            super::claude::config_dir(&env).map(|p| super::claude::RegistryWatch {
+                directory: p.join("sessions"),
+                program: built.program.clone(),
+                env: Arc::new(vars.clone()),
+                fallback: agent_version.as_deref().is_some_and(|version| {
+                    SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                        SelfCheckScope::Claude,
+                        version,
+                        "sessionsFile",
+                    ) == Some(false)
+                }),
+                file_present: false,
+                last_hook: None,
+            })
+        } else {
+            None
+        };
 
         let pty = sb_pty::spawn_with_host(
             sb_pty::SpawnRequest {
@@ -1797,6 +2072,7 @@ impl SessionManager {
                 .as_ref()
                 .filter(|p| p.injection == claude::Injection::Plugin)
                 .map(|_| plan.clone()),
+            registry,
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
@@ -1979,6 +2255,7 @@ impl SessionManager {
             summary
         };
         self.broadcast(outbox);
+        self.watch_claude_registry(entry, &hook_run_id);
         let manager = self.weak_self.clone();
         let entry = Arc::downgrade(entry);
         tokio::spawn(async move {

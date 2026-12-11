@@ -62,9 +62,10 @@ async fn daemon(sideload_disabled: bool) -> (Daemon, std::path::PathBuf, &'stati
         store.writer().flush().await.expect("persist test profile");
     }
     let mut config = format!(
-        "\n[agents.claude]\npath = {}\n[agents.claude.env]\nSB_TESTKIT_CLAUDE_SCRIPT = {}\n",
+        "\n[agents.claude]\npath = {}\n[agents.claude.env]\nSB_TESTKIT_CLAUDE_SCRIPT = {}\nSB_TESTKIT_CLAUDE_AGENTS_JSON = {}\n",
         toml_lit(env!("CARGO_BIN_EXE_fake-claude")),
         toml_lit(&script.to_string_lossy()),
+        toml_lit(&temp.path().join("agents.json").to_string_lossy()),
     );
     if sideload_disabled {
         config.push_str("SB_TESTKIT_CLAUDE_SIDELOAD_DISABLED = '1'\n");
@@ -196,5 +197,45 @@ async fn claude_vt08_sideload_policy_retries_once() {
             .expect("test fixture")
             .contains("--plugin-dir")
     );
+    ui.rpc("session.kill", json!({"sessionId":sid})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_vt08_watches_own_registry_then_polls_native_list() {
+    let (daemon, config, profile) = daemon(false).await;
+    let mut ui = daemon.client().await;
+    let sessions = config.join("sessions");
+    std::fs::create_dir(&sessions).expect("isolated Claude registry");
+    let launch = ui.rpc("session.launch", json!({
+        "agent":"claude", "cwd":daemon.work,"profileId":profile,"size":{"cols":100,"rows":30}
+    })).await;
+    let session = &launch["session"];
+    let sid = session["sessionId"].as_str().expect("Switchbay session id");
+    let pid = &session["pid"];
+    let id = &session["agentSessionId"];
+    let path = sessions.join(format!("{pid}.json"));
+    std::fs::write(
+        &path,
+        json!({"pid":pid,"sessionId":id,"status":"busy"}).to_string(),
+    )
+    .expect("fake registry update");
+    ui.wait_session(sid, WAIT, |v| {
+        v["session"]["state"]["source"] == "agents_json"
+            && v["session"]["state"]["state"] == "working"
+    })
+    .await;
+    std::fs::write(
+        daemon.data_dir().join("agents.json"),
+        json!([{"pid":pid,"sessionId":id,"status":"waiting","waitingFor":"permission prompt"}])
+            .to_string(),
+    )
+    .expect("fake CLI listing");
+    std::fs::write(&path, "{invalid").expect("changed native schema");
+    ui.wait_session(sid, WAIT, |v| {
+        v["session"]["capabilities"]["selfChecks"]["SC-C06"] == "fallback"
+            && v["session"]["state"]["source"] == "agents_json"
+            && v["session"]["state"]["needsYouKind"] == "permission"
+    })
+    .await;
     ui.rpc("session.kill", json!({"sessionId":sid})).await;
 }

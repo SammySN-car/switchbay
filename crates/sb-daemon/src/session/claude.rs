@@ -1,6 +1,8 @@
 //! Claude's per-run launch files and policy inputs.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use sb_adapters::claude::{HookTransport, Injection, files, transport};
 use sb_ipc::security::{create_dir_user_only, write_file_user_only};
@@ -8,11 +10,53 @@ use serde_json::{Value, json};
 
 use super::env::SessionEnv;
 
+pub(super) fn config_dir(env: &SessionEnv) -> Option<PathBuf> {
+    env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| {
+        env.get("USERPROFILE")
+            .map(|home| PathBuf::from(home).join(".claude"))
+    })
+}
+
+pub(super) struct RegistryWatch {
+    pub directory: PathBuf,
+    pub program: PathBuf,
+    pub env: Arc<std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>>,
+    pub fallback: bool,
+    pub file_present: bool,
+    pub last_hook: Option<std::time::Instant>,
+}
+
+pub(super) fn watch(
+    directory: &Path,
+    process: &sb_pty::OwnedHandle,
+    mut observe: impl FnMut() -> bool,
+) {
+    let interval = Duration::from_millis(500);
+    while !process.wait(Duration::ZERO).unwrap_or(true) {
+        if !observe() {
+            break;
+        }
+        if sb_pty::winenv::wait_directory_write(directory, interval) {
+            std::thread::sleep(Duration::from_millis(250));
+        } else if process.wait(interval).unwrap_or(true) {
+            break;
+        }
+    }
+}
+
 pub(super) fn http_cache_key(profile: &str) -> String {
     if profile == super::env::DEFAULT_PROFILE_ID {
         "httpHooksBroken".to_string()
     } else {
         format!("httpHooksBroken:{profile}")
+    }
+}
+
+pub(super) fn agents_cache_key(profile: &str) -> String {
+    if profile == super::env::DEFAULT_PROFILE_ID {
+        "agents_json".to_string()
+    } else {
+        format!("agents_json:{profile}")
     }
 }
 
@@ -94,10 +138,7 @@ fn merge(base: &mut Value, new: &Value) {
 impl Policy {
     pub fn read(env: &SessionEnv, cwd: &Path, version: Option<(u64, u64, u64)>) -> Self {
         let home = env.get("USERPROFILE").map(PathBuf::from);
-        let config = env
-            .get("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|p| p.join(".claude")));
+        let config = config_dir(env);
         let managed_dir = Path::new(r"C:\Program Files\ClaudeCode");
         let mut managed =
             read(&managed_dir.join("managed-settings.json")).unwrap_or_else(|| json!({}));
