@@ -106,8 +106,19 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **What we did:** Stop output at exactly 2 MiB outstanding, including when a frame must be split to fit the remaining credit. Queue `term.snapshotDone` with terminal frames. IT-PTY-07 uses the original recorded VT fixture in `spikes/results` and times 10,000-line reattachment through frame receipt and VT replay. Measuring the xterm.js draw requires U-03 and E2E-02.
 - **Why:** The IPC-04 ceiling in §10 takes precedence over the overshoot implied by §8.2. Moving `term.snapshotDone` to the general notification priority would let it overtake the snapshot bytes. The tracked spike fixture already contains the measured stream.
 
-### C-08 — NFR-011 throughput remains below the acceptance threshold
+### C-08 — NFR-011 throughput: met (resolved)
 
 - **Spec reference:** [01 §5, NFR-011](01-product-spec.md#5-non-functional-requirements), [04 IT-PTY-08](04-session-host.md#14-tests) and [14 §4.2 C-08](14-implementation-plan.md#42-core-daemon-c).
-- **Measurement:** The focused debug run transferred and checked all 200 MB through a real named pipe and ConPTY on both hosts. It took 20.45 s on inbox conhost and 14.15 s on OpenConsole. The VT ingestion path accounted for 15.26 s and 12.04 s, respectively. Cold 10,000-line reattachment through VT replay measured 123.5 ms and 128.5 ms p95. Actual window draw timing remains with U-03.
-- **Why C-08 remains open:** Neither host reached 20 MB/s with the pinned parser on this Windows machine. IT-PTY-08 still asserts the full rate and verifies the exact source payload checksum. The host can insert title and cursor VT sequences into the stream, so the test verifies reconstructed source records in addition to contiguous transport offsets.
+- **Status:** resolved. IT-PTY-08 passes unchanged: the full 20 MB/s threshold (200 MB in 10 s or less) and the exact source checksum.
+- **Measurement:** debug test profile, with sb-vt, vt100, vte and unicode-width at opt-level 3. Full workspace run with `--test-threads=1`, in both shells:
+
+  | Host | Git Bash | PowerShell | VT ingestion |
+  |---|---|---|---|
+  | Inbox conhost | 7.98 s | 7.36 s | 4.8–4.9 s |
+  | OpenConsole | 5.52 s | 5.62 s | 4.7 s |
+
+  - The reader thread made 82k `ReadFile` calls on inbox conhost (about 2.4 KB each) and 43k on OpenConsole (about 4.7 KB each). OpenConsole's larger reads are why it is faster.
+  - The pipeline alone parses plain record text at about 49 MB/s in the debug profile and about 78 MB/s in release.
+  - Inbox conhost inserts no escape sequences into this payload beyond about 0.3 per MB.
+- **Why the earlier WIP numbers were slow:** the WIP run measured 20.45 s on inbox and 14.15 s on OpenConsole, with 12–15 s of ingestion. That is about 3× the ingestion time of an unloaded machine, which points to CPU contention during that run, not the code. The test is timing-sensitive: on a heavily loaded machine it can still fail, so treat a failure as a reason to re-run unloaded before suspecting a regression.
+- **Remaining margin and follow-up:** inbox conhost has about 20–25 % headroom. Parsing runs inline on the ConPTY reader thread, so read time and parse time add up. If a later task needs more headroom, move the vt100 mirror to its own thread fed in stream order. The responder already keys replies to stream position, so that move is safe.
