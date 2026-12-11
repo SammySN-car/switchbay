@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### X-03 — Codex approval confirmation UI
+
+- **Spec references.** [07 §4](07-approval-inbox.md#4-codex-flow), [16 §4](16-runtime-self-checks.md#4-codex).
+- **Current behavior.** The broker and app-server client record a failed confirmation and publish a notice for SC-X07. The dedicated per-card confirmation and TUI dismissal hints belong to the inbox UI task (U-08). A locally accepted response is audited as `responded` before socket write, with a later audit event required for confirmed delivery.
+
 ### X-02 — Readiness and remaining Codex app-server integration
 
 - **Spec references.** [05 §3.5](05-agent-adapters.md#35-app-server-client), [16 §4](16-runtime-self-checks.md#4-codex).
@@ -18,7 +23,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-15 — Codex TUI mode and follow-up checks
 
 - **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
-- **Current behavior.** X-02 adds app-server startup for eligible Codex panes and retains TUI fallback. Codex approvals stay alert-only until X-03. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
+- **Current behavior.** X-02 adds app-server startup for eligible Codex panes and retains TUI fallback. X-03 wires the two answerable app-server methods to the approval broker. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
 
 ### C-13 — Claude approvals wait for C-18 (resolved)
 

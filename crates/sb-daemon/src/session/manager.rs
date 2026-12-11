@@ -973,7 +973,11 @@ impl SessionManager {
                             inner.run.as_mut().and_then(|run| run.codex.as_mut())
                         {
                             let signal = codex::osc7501(&payload, codex.root_seen);
-                            codex.root_seen |= rec.is_root();
+                            if rec.is_root() {
+                                codex.permission_overlay = matches!(&signal, ParsedSignal::Claim(claim)
+                                    if claim.needs_you_kind == Some(NeedsYouKind::Permission));
+                                codex.root_seen = true;
+                            }
                             signal
                         } else if rec.is_root() {
                             map_generic_osc7501(&payload)
@@ -3514,6 +3518,7 @@ impl SessionManager {
             }
             return;
         };
+        let run_id = run.run_id.clone();
         let mut outbox = Vec::new();
         match update {
             Update::IdentityMismatch => {
@@ -3523,6 +3528,8 @@ impl SessionManager {
                 let _ = run.job.terminate();
             }
             Update::ConnectionLost | Update::SubscribeFailed => {
+                self.approvals.codex_unavailable(&run_id);
+                inner.summary.capabilities.approvals = ApprovalCapability::Alert;
                 let (id, message) = match update {
                     Update::ConnectionLost => {
                         ("SC-X09", "Codex approvals: alert-only (connection lost)")
@@ -3541,6 +3548,127 @@ impl SessionManager {
                     }),
                 ));
             }
+            Update::Subscribed => {
+                if self.codex_approval_available(&inner) {
+                    inner.summary.capabilities.approvals = ApprovalCapability::Answer;
+                    inner
+                        .summary
+                        .capabilities
+                        .self_checks
+                        .insert("SC-X05".into(), SelfCheckStatus::Pass);
+                    inner
+                        .summary
+                        .capabilities
+                        .self_checks
+                        .insert("SC-X09".into(), SelfCheckStatus::Pass);
+                }
+            }
+            Update::Approval(offer) => {
+                if self.codex_approval_available(&inner)
+                    && inner.summary.capabilities.approvals == ApprovalCapability::Answer
+                {
+                    let lock = self.approvals.codex(
+                        &entry.id,
+                        &run_id,
+                        offer,
+                        Duration::from_secs(self.cfg.config.approvals.timeout_s),
+                    );
+                    if let Some(lock) = lock {
+                        self.approvals.clear_alert(&run_id);
+                        outbox.extend(self.claim(
+                            &mut inner,
+                            &ClaimInput {
+                                source: Source::AppServer,
+                                state: StateName::NeedsYou,
+                                needs_you_kind: Some(NeedsYouKind::Permission),
+                                error_kind: None,
+                                detail: None,
+                                lock: Some(lock),
+                                exit_code: None,
+                            },
+                            at,
+                        ));
+                    }
+                } else {
+                    offer.withdraw();
+                }
+            }
+            Update::Alert { kind } => {
+                self.approvals.alert(
+                    &entry.id,
+                    &run_id,
+                    AgentId::Codex,
+                    Source::AppServer,
+                    kind,
+                    None,
+                );
+            }
+            Update::Resolved { thread, id } => {
+                self.approvals.codex_resolved(&run_id, &thread, id);
+            }
+            Update::ApprovalRoutingFailed => {
+                self.approvals.codex_unavailable(&run_id);
+                inner.summary.capabilities.approvals = ApprovalCapability::Alert;
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-X06".into(), SelfCheckStatus::Fallback);
+                if let Some(version) = &inner.summary.agent_version {
+                    let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                        SelfCheckScope::Codex,
+                        version,
+                        "SC-X06",
+                        "approvalRouting",
+                        Some(false),
+                        at,
+                        Some(&entry.id),
+                        Some(&run_id),
+                        Some(&self.store),
+                    );
+                }
+                outbox.push(("daemon.notice", json!({
+                    "level":"warn", "code":"SC-X06",
+                    "message":"Codex approvals: alert-only (routing check failed)", "sessionId":entry.id,
+                })));
+            }
+            Update::ApprovalWritten { thread, id } => {
+                self.approvals.codex_written(&run_id, &thread, id);
+            }
+            Update::ApprovalUnconfirmed { thread, id } => {
+                self.approvals.codex_unconfirmed(&run_id, &thread, id);
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-X07".into(), SelfCheckStatus::Fallback);
+                outbox.push((
+                    "daemon.notice",
+                    json!({
+                        "level":"warn", "code":"SC-X07",
+                        "message":"Codex approval sent – unconfirmed", "sessionId":entry.id,
+                    }),
+                ));
+            }
+            Update::DialogStillOpen => {
+                if inner.summary.state.needs_you_kind == Some(NeedsYouKind::Permission)
+                    || inner
+                        .run
+                        .as_ref()
+                        .and_then(|run| run.codex.as_ref())
+                        .is_some_and(|codex| codex.permission_overlay)
+                {
+                    tracing::info!(
+                        event = "tui_dialog_not_dismissed",
+                        session_id = entry.id,
+                        "Codex pane still shows a prompt"
+                    );
+                    outbox.push(("daemon.notice", json!({
+                        "level":"warn", "code":"SC-X08",
+                        "message":"Codex still shows a prompt in the pane — press Esc there", "sessionId":entry.id,
+                    })));
+                }
+            }
             Update::Thread(event) => {
                 inner.summary.agent_session_id = Some(event.thread);
                 if let Some(cwd) = event
@@ -3555,9 +3683,20 @@ impl SessionManager {
                 self.persist_session(&inner);
             }
         }
+        outbox.extend(self.apply_approval_updates(&mut inner, at));
         outbox.push(("session.updated", json!({ "session": inner.summary })));
         drop(inner);
         self.broadcast(outbox);
+    }
+
+    fn codex_approval_available(&self, inner: &SessionInner) -> bool {
+        inner.summary.agent_version.as_ref().is_some_and(|version| {
+            SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                SelfCheckScope::Codex,
+                version,
+                "approvalRouting",
+            ) != Some(false)
+        })
     }
 
     fn capture_codex_id(&self, sid: &str, run_id: &str, terminal: &TerminalSession) {

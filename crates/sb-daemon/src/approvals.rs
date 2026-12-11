@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use sb_adapters::claude::ApprovalPreview;
+use sb_adapters::codex::approvals::Choice;
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
     AgentId, Approval, ApprovalChannel, ApprovalHistoryParams, ApprovalKind, ApprovalOption,
@@ -16,12 +17,29 @@ use sb_store::{Store, WriteOp, redact::Redactor};
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, time::Instant};
 
-use crate::session::{ids::new_ulid, manager::now_ms};
+use crate::session::{codex_server::Offer, ids::new_ulid, manager::now_ms};
 use crate::timeline::{NewTimelineEvent, append_timeline_event};
 
 const NATIVE_CARD_MS: i64 = 600_000;
 
 type Reply = oneshot::Sender<Vec<u8>>;
+
+pub(crate) struct CodexDecision {
+    choice: Choice,
+    conn: ConnectionHandle,
+    deadline: Instant,
+}
+
+impl CodexDecision {
+    pub fn choice(&self) -> Option<Choice> {
+        (self.conn.is_ui() && Instant::now() < self.deadline).then_some(self.choice)
+    }
+}
+
+struct CodexHold {
+    offer: Offer,
+    deadline: Instant,
+}
 
 pub(crate) struct HookDelivery {
     pub event: sb_hookd::HookEvent,
@@ -184,9 +202,11 @@ struct Card {
     view: Approval,
     run_id: String,
     held: Option<Held>,
+    codex: Option<CodexHold>,
     source: Source,
     session_rule_hash: Option<u64>,
     allowed_tool_hash: Option<u64>,
+    codex_key: Option<(String, i64)>,
 }
 
 pub(crate) struct Resolution {
@@ -235,7 +255,7 @@ impl Broker {
         } else if state.subscribers.remove(&conn.id()).is_some() && !has_ui(&state) {
             self.release_matching(
                 &mut state,
-                |card| card.held.is_some(),
+                |card| card.held.is_some() || card.codex.is_some(),
                 ApprovalStatus::TimeoutNative,
                 ApprovalResolvedBy::Daemon,
                 "ui_disconnected",
@@ -330,9 +350,11 @@ impl Broker {
                 sequential,
                 dialog_last_seen: None,
             }),
+            codex: None,
             source: Source::Hook,
             session_rule_hash: None,
             allowed_tool_hash: None,
+            codex_key: None,
         };
         self.save(&card, None, "hook", &["created"]);
         if !has_ui(&state) && !self.hold_without_ui {
@@ -350,6 +372,126 @@ impl Broker {
         notify(&state, "approval.created", &card.view);
         state.cards.insert(id.clone(), card);
         (Some(id), ineffective)
+    }
+
+    pub fn codex(
+        &self,
+        session: &str,
+        run: &str,
+        offer: Offer,
+        timeout: Duration,
+    ) -> Option<String> {
+        let mut state = self.lock();
+        if !has_ui(&state) && !self.hold_without_ui {
+            offer.withdraw();
+            return None;
+        }
+        let request = &offer.request;
+        let mut options = vec![ApprovalOption::AllowOnce];
+        if request.session_allowed {
+            options.push(ApprovalOption::AllowSession);
+        }
+        options.extend([
+            ApprovalOption::Deny,
+            ApprovalOption::CancelTurn,
+            ApprovalOption::AnswerInPane,
+        ]);
+        let now = now_ms();
+        let id = format!("apr_{}", new_ulid());
+        let card = Card {
+            view: Approval {
+                approval_id: id.clone(),
+                session_id: session.into(),
+                agent: AgentId::Codex,
+                channel: ApprovalChannel::CodexAppServer,
+                kind: request.kind,
+                tool_name: None,
+                input: Some(self.display_value(&request.input, 65_536)),
+                cwd: request
+                    .cwd
+                    .as_ref()
+                    .map(|s| self.redactor.redact_truncated(s, 1024)),
+                reason: request
+                    .reason
+                    .as_ref()
+                    .map(|s| self.redactor.redact_truncated(s, 1000)),
+                suggestions: None,
+                options,
+                status: ApprovalStatus::Pending,
+                created_at: now,
+                expires_at: Some(
+                    now.saturating_add(i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX)),
+                ),
+                resolved_at: None,
+                resolved_by: None,
+                message: None,
+            },
+            run_id: run.into(),
+            held: None,
+            codex_key: Some((request.thread.clone(), request.id)),
+            codex: Some(CodexHold {
+                offer,
+                deadline: Instant::now() + timeout,
+            }),
+            source: Source::AppServer,
+            session_rule_hash: None,
+            allowed_tool_hash: None,
+        };
+        self.save(&card, None, "app_server", &["created"]);
+        notify(&state, "approval.created", &card.view);
+        state.cards.insert(id.clone(), card);
+        Some(id)
+    }
+
+    pub fn codex_resolved(&self, run: &str, thread: &str, id: i64) {
+        self.release_matching(
+            &mut self.lock(),
+            |card| {
+                card.run_id == run
+                    && card.codex.as_ref().is_some_and(|hold| {
+                        hold.offer.request.thread == thread && hold.offer.request.id == id
+                    })
+            },
+            ApprovalStatus::AnsweredInPane,
+            ApprovalResolvedBy::Pane,
+            "server_resolved",
+        );
+    }
+
+    pub fn codex_written(&self, run: &str, thread: &str, id: i64) {
+        let state = self.lock();
+        if let Some(card) = state.cards.values().find(|card| {
+            card.run_id == run
+                && card
+                    .codex_key
+                    .as_ref()
+                    .is_some_and(|(t, i)| t == thread && *i == id)
+        }) {
+            self.audit(card, None, "sent", &["channel_written"]);
+        }
+    }
+
+    pub fn codex_unconfirmed(&self, run: &str, thread: &str, id: i64) {
+        let state = self.lock();
+        if let Some(card) = state.cards.values().find(|card| {
+            card.run_id == run
+                && card
+                    .codex_key
+                    .as_ref()
+                    .is_some_and(|(t, i)| t == thread && *i == id)
+        }) {
+            self.audit(card, None, "unconfirmed", &["channel_failed"]);
+        }
+    }
+
+    pub fn codex_unavailable(&self, run: &str) {
+        self.release_matching(
+            &mut self.lock(),
+            |card| card.run_id == run && card.codex.is_some(),
+            ApprovalStatus::TimeoutNative,
+            ApprovalResolvedBy::Daemon,
+            "app_server_unavailable",
+        );
     }
 
     fn display_value(&self, value: &Value, max: usize) -> Value {
@@ -426,9 +568,11 @@ impl Broker {
         let card = Card {
             run_id: run.into(),
             held: None,
+            codex: None,
             source,
             session_rule_hash: None,
             allowed_tool_hash: None,
+            codex_key: None,
             view: Approval {
                 approval_id: id.clone(),
                 session_id: session.into(),
@@ -661,7 +805,22 @@ impl Broker {
         ] {
             self.release_matching(
                 &mut state,
-                |card| card.held.as_ref().and_then(|hold| hold.terminal_at(now)) == Some(status),
+                |card| {
+                    let codex = card.codex.as_ref().and_then(|hold| {
+                        if now >= hold.deadline {
+                            Some(ApprovalStatus::TimeoutNative)
+                        } else if !hold.offer.is_open() {
+                            Some(ApprovalStatus::Withdrawn)
+                        } else {
+                            None
+                        }
+                    });
+                    card.held
+                        .as_ref()
+                        .and_then(|hold| hold.terminal_at(now))
+                        .or(codex)
+                        == Some(status)
+                },
                 status,
                 by,
                 reason,
@@ -784,19 +943,101 @@ impl Broker {
         if card.view.status != ApprovalStatus::Pending {
             return Err(error(RpcErrorKind::ApprovalAlreadyResolved));
         }
-        if !card.view.options.contains(&p.option) || card.held.is_none() {
+        if !card.view.options.contains(&p.option) || (card.held.is_none() && card.codex.is_none()) {
             return Err(error(RpcErrorKind::ApprovalOptionUnsupported));
         }
-        let Some(mut card) = state.cards.remove(&p.approval_id) else {
+        let Some(card) = state.cards.remove(&p.approval_id) else {
             return Err(error(RpcErrorKind::ApprovalNotFound));
         };
+        self.dispatch_authorized(&mut state, conn, p, card)
+    }
+
+    fn dispatch_authorized(
+        &self,
+        state: &mut Cards,
+        conn: &ConnectionHandle,
+        p: &ApprovalRespondParams,
+        mut card: Card,
+    ) -> Result<Approval, JsonRpcError> {
+        if let Some(codex) = &card.codex {
+            let now = Instant::now();
+            if now >= codex.deadline || !codex.offer.is_open() {
+                self.resolve(
+                    state,
+                    card,
+                    ApprovalStatus::TimeoutNative,
+                    ApprovalResolvedBy::Agent,
+                    None,
+                    "channel_closed",
+                    &["channel_failed"],
+                );
+                return Err(error(RpcErrorKind::ApprovalChannelClosed));
+            }
+            if p.option == ApprovalOption::AnswerInPane {
+                return Ok(self.resolve(
+                    state,
+                    card,
+                    ApprovalStatus::AnsweredInPane,
+                    ApprovalResolvedBy::Inbox,
+                    Some(p.option),
+                    "gesture",
+                    &["responded"],
+                ));
+            }
+            let Some(choice) = Choice::from_approval(p.option, codex.offer.request.session_allowed)
+            else {
+                state.cards.insert(p.approval_id.clone(), card);
+                return Err(error(RpcErrorKind::ApprovalOptionUnsupported));
+            };
+            let status = match choice {
+                Choice::Accept => ApprovalStatus::Allowed,
+                Choice::AcceptForSession => ApprovalStatus::AllowedSession,
+                Choice::Decline => ApprovalStatus::Denied,
+                Choice::Cancel => ApprovalStatus::CancelledTurn,
+            };
+            let gesture_left = 5000i64
+                .saturating_sub(now_ms().saturating_sub(p.gesture_at))
+                .max(0);
+            let deadline = codex
+                .deadline
+                .min(now + Duration::from_millis(u64::try_from(gesture_left).unwrap_or(0)));
+            // Constructing this type is restricted to this gesture-checked RPC handler.
+            if !conn.is_ui()
+                || !codex.offer.queue(CodexDecision {
+                    choice,
+                    conn: conn.clone(),
+                    deadline,
+                })
+            {
+                self.resolve(
+                    state,
+                    card,
+                    ApprovalStatus::Expired,
+                    ApprovalResolvedBy::Daemon,
+                    None,
+                    "channel_closed",
+                    &["channel_failed"],
+                );
+                return Err(error(RpcErrorKind::ApprovalChannelClosed));
+            }
+            let view = self.resolve(
+                state,
+                card,
+                status,
+                ApprovalResolvedBy::Inbox,
+                Some(p.option),
+                "gesture",
+                &["responded"],
+            );
+            return Ok(view);
+        }
         let Some(hold) = &mut card.held else {
             state.cards.insert(p.approval_id.clone(), card);
             return Err(error(RpcErrorKind::ApprovalOptionUnsupported));
         };
         if let Some(status) = hold.terminal_at(Instant::now()) {
             self.resolve(
-                &mut state,
+                state,
                 card,
                 status,
                 ApprovalResolvedBy::Agent,
@@ -819,7 +1060,7 @@ impl Broker {
                 .is_none_or(|reply| reply.send(decision.body).is_err())
         {
             self.resolve(
-                &mut state,
+                state,
                 card,
                 ApprovalStatus::Expired,
                 ApprovalResolvedBy::Daemon,
@@ -840,7 +1081,7 @@ impl Broker {
         }
         card.view.message = p.message.as_ref().map(|text| self.redactor.redact(text));
         Ok(self.resolve(
-            &mut state,
+            state,
             card,
             decision.status,
             ApprovalResolvedBy::Inbox,
@@ -860,8 +1101,23 @@ impl Broker {
         reason: &'static str,
         events: &'static [&'static str],
     ) -> Approval {
-        if let Some(mut hold) = card.held.take() {
+        let codex_lock = card.codex.take().is_some_and(|hold| {
+            if !matches!(
+                status,
+                ApprovalStatus::Allowed
+                    | ApprovalStatus::AllowedSession
+                    | ApprovalStatus::Denied
+                    | ApprovalStatus::CancelledTurn
+            ) {
+                hold.offer.withdraw();
+            }
+            true
+        });
+        let claude_lock = card.held.take().is_some_and(|mut hold| {
             hold.release();
+            true
+        });
+        if claude_lock || codex_lock {
             let outcome = match status {
                 ApprovalStatus::Allowed => ApprovalOutcome::Allowed,
                 ApprovalStatus::AllowedSession => ApprovalOutcome::AllowedSession,
@@ -902,13 +1158,7 @@ impl Broker {
         reason: &'static str,
         events: &'static [&'static str],
     ) {
-        let _ = self.store.writer().try_send(WriteOp::SaveApproval {
-            run_id: card.run_id.clone(),
-            approval: Box::new(card.view.clone()),
-            option,
-            reason,
-            events,
-        });
+        self.audit(card, option, reason, events);
         let created = events.contains(&"created");
         let _ = append_timeline_event(
             &self.store,
@@ -930,6 +1180,21 @@ impl Broker {
                 data: None,
             },
         );
+    }
+    fn audit(
+        &self,
+        card: &Card,
+        option: Option<ApprovalOption>,
+        reason: &'static str,
+        events: &'static [&'static str],
+    ) {
+        let _ = self.store.writer().try_send(WriteOp::SaveApproval {
+            run_id: card.run_id.clone(),
+            approval: Box::new(card.view.clone()),
+            option,
+            reason,
+            events,
+        });
     }
 }
 

@@ -193,6 +193,7 @@ pub struct StateEngine {
     exited: Option<(i64, i32)>,
     claims: BTreeMap<Source, StoredClaim>,
     locks: BTreeSet<String>,
+    parallel_claims: BTreeMap<String, StoredClaim>,
     last_activity_at: Option<i64>,
     focused: bool,
     seen_after_last_change: bool,
@@ -216,6 +217,7 @@ impl StateEngine {
             exited: None,
             claims: BTreeMap::new(),
             locks: BTreeSet::new(),
+            parallel_claims: BTreeMap::new(),
             last_activity_at: None,
             focused: false,
             seen_after_last_change: false,
@@ -244,6 +246,7 @@ impl StateEngine {
                 self.exited = None;
                 self.claims.clear();
                 self.locks.clear();
+                self.parallel_claims.clear();
                 self.last_activity_at = Some(at);
                 self.seen_after_last_change = false;
                 self.resolve_and_record(at, "claim")
@@ -252,6 +255,7 @@ impl StateEngine {
                 if self.exited.is_none() {
                     self.exited = Some((at, code));
                     self.locks.clear();
+                    self.parallel_claims.clear();
                 }
                 self.resolve_and_record(at, "exit")
             }
@@ -322,6 +326,7 @@ impl StateEngine {
                     return self.resolve_and_record(at, "exit");
                 }
                 self.locks.remove(&lock);
+                self.parallel_claims.remove(&lock);
                 self.apply_approval_outcome(at, &lock, source, outcome);
                 self.resolve_and_record(at, "unlock")
             }
@@ -361,12 +366,13 @@ impl StateEngine {
             self.seen_after_last_change = self.focused;
         }
 
-        // Replacing a claim removes any old lock from that same source unless preserved.
+        // A status update can replace the source's latest claim while several separate
+        // permission requests are still pending. Keep each request until it resolves.
         if let Some(prev) = self.claims.get(&claim.source)
             && let Some(ref old_lock) = prev.lock
             && claim.lock.as_ref() != Some(old_lock)
         {
-            self.locks.remove(old_lock);
+            self.parallel_claims.insert(old_lock.clone(), prev.clone());
         }
 
         // Clear any prior User Idle marker if a newer non-hint Idle/NeedsYou arrives from another source.
@@ -413,6 +419,12 @@ impl StateEngine {
         };
 
         if let Some(new_state) = synthetic_state {
+            if let Some(current) = self.claims.get(&source)
+                && let Some(other_lock) = current.lock.as_ref().filter(|l| l.as_str() != lock)
+            {
+                self.parallel_claims
+                    .insert(other_lock.clone(), current.clone());
+            }
             self.claims.insert(
                 source,
                 StoredClaim {
@@ -458,6 +470,7 @@ impl StateEngine {
         let live: Vec<&StoredClaim> = self
             .claims
             .values()
+            .chain(self.parallel_claims.values())
             .filter(|c| c.expires_at.is_none_or(|exp| now < exp))
             .collect();
 

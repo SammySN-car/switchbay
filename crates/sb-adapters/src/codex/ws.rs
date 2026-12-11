@@ -94,6 +94,19 @@ impl Client {
         self.send(json!({"method":"initialized"})).await
     }
 
+    /// Sends the result of a UI-answered, currently pending approval request.
+    ///
+    /// # Errors
+    /// Returns a generic transport error if the socket closed.
+    pub async fn approval_result(
+        &mut self,
+        id: i64,
+        decision: super::approvals::Choice,
+    ) -> io::Result<()> {
+        self.send(json!({"id":id, "result":{"decision":decision.as_str()}}))
+            .await
+    }
+
     async fn send(&mut self, value: Value) -> io::Result<()> {
         self.ws
             .send(Message::Text(value.to_string().into()))

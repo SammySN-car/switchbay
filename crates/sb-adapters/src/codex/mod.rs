@@ -1,6 +1,7 @@
 //! Codex interactive TUI adapter (05 §3.3–3.4).
 
 pub mod app_server;
+pub mod approvals;
 pub mod lifecycle;
 pub mod ws;
 

@@ -42,10 +42,14 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("socket leaf"))?;
             std::fs::create_dir(leaf)?;
         }
-        let status = std::process::Command::new(helper)
+        let mut fake_server = std::process::Command::new(helper);
+        fake_server
             .args(&args[1..])
-            .args(["--thread", "01bf4e2c-c860-49ef-9eca-406754361cf5"])
-            .status()?;
+            .args(["--thread", "01bf4e2c-c860-49ef-9eca-406754361cf5"]);
+        if std::env::var_os("SB_TESTKIT_CODEX_APPROVAL_LOG").is_some() {
+            fake_server.arg("--emit-approval");
+        }
+        let status = fake_server.status()?;
         std::process::exit(status.code().unwrap_or(1));
     }
 

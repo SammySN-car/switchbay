@@ -56,6 +56,21 @@ fn approval_allow_wire_encoder_has_one_gesture_checked_rpc_caller() {
     assert_eq!(broker.matches("decision.behavior = \"allow\"").count(), 1);
     assert_eq!(broker.matches("fn encode_decision(").count(), 1);
     assert_eq!(broker.matches("hold.encode_decision(").count(), 1);
+    assert_eq!(broker.matches("queue(CodexDecision {").count(), 1);
+    assert_eq!(broker.matches("self.dispatch_authorized(").count(), 1);
+    assert_eq!(
+        include_str!("session/codex_server.rs")
+            .matches(".approval_result(")
+            .count(),
+        1
+    );
+    let validated = broker
+        .find("contains(&p.gesture_at)")
+        .expect("gesture guard");
+    let dispatch = broker
+        .find("self.dispatch_authorized(")
+        .expect("central decision dispatch");
+    assert!(validated < dispatch);
     assert_eq!(
         include_str!("session/manager.rs")
             .matches("self.approvals.respond(")

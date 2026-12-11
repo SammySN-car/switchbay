@@ -13,6 +13,7 @@ use crate::selfcheck::{SelfCheckCache, SelfCheckScope};
 pub(super) struct Run {
     pub home: Option<PathBuf>,
     pub root_seen: bool,
+    pub permission_overlay: bool,
     newline: Newline,
     sent_newline: Option<Instant>,
 }
@@ -36,6 +37,7 @@ impl Run {
         Self {
             home,
             root_seen: false,
+            permission_overlay: false,
             newline,
             sent_newline: None,
         }

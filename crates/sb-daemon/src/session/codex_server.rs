@@ -1,6 +1,6 @@
 //! Codex app-server job and transport ownership.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -12,13 +12,13 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use sb_adapters::codex::{
-    Plan, app_server,
+    Plan, app_server, approvals as codex_approvals,
     lifecycle::{self, RETRY_INTERVAL, START_TIMEOUT},
     ws::Client,
 };
 use sb_protocol::CodexTransport;
 use sb_pty::{JobHandle, OwnedHandle, PtySize, SpawnRequest};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -365,6 +365,13 @@ fn new_socket(data: &Path) -> Option<PathBuf> {
 
 pub(super) enum Update {
     Thread(lifecycle::Event),
+    Approval(Offer),
+    Alert { kind: sb_protocol::ApprovalKind },
+    Resolved { thread: String, id: i64 },
+    ApprovalRoutingFailed,
+    Subscribed,
+    ApprovalUnconfirmed { thread: String, id: i64 },
+    DialogStillOpen,
     IdentityMismatch,
     SubscribeFailed,
     ConnectionLost,
@@ -380,7 +387,43 @@ pub(super) struct Remote {
     receiver: Mutex<Option<mpsc::Receiver<Control>>>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Offer {
+    pub request: codex_approvals::Request,
+    live: Arc<AtomicBool>,
+    commands: mpsc::Sender<Control>,
+}
+
+impl Offer {
+    pub fn is_open(&self) -> bool {
+        self.live.load(Ordering::Acquire) && !self.commands.is_closed()
+    }
+
+    pub fn withdraw(&self) {
+        self.live.store(false, Ordering::Release);
+    }
+
+    pub fn queue(&self, decision: crate::approvals::CodexDecision) -> bool {
+        self.is_open()
+            && self
+                .commands
+                .try_send(Control::Approval {
+                    thread: self.request.thread.clone(),
+                    id: self.request.id,
+                    live: Arc::clone(&self.live),
+                    decision,
+                })
+                .is_ok()
+    }
+}
+
 enum Control {
+    Approval {
+        thread: String,
+        id: i64,
+        live: Arc<AtomicBool>,
+        decision: crate::approvals::CodexDecision,
+    },
     Interrupt {
         thread: String,
         turn: String,
@@ -413,6 +456,7 @@ impl Remote {
             return;
         };
         let active = Arc::clone(&self.active);
+        let sender = self.commands.clone();
         let server = Arc::clone(&self.server);
         let root = Arc::clone(&self.root);
         let identity_failed = Arc::clone(&self.identity_failed);
@@ -431,8 +475,12 @@ impl Remote {
                 }
                 match timeout(budget.min(START_TIMEOUT), server.attach(&version)).await {
                     Ok(Ok(client)) => {
-                        let subscribed =
-                            drive_connection(client, &mut threads, &mut commands, |event| {
+                        let subscribed = drive_connection(
+                            client,
+                            &mut threads,
+                            &mut commands,
+                            &sender,
+                            |event| {
                                 if let Update::Thread(event) = &event {
                                     let mut current = active
                                         .lock()
@@ -447,8 +495,10 @@ impl Remote {
                                     }
                                 }
                                 update(event);
-                            })
-                            .await;
+                            },
+                        )
+                        .await;
+                        update(Update::ConnectionLost);
                         if subscribed {
                             reconnect_by = None;
                         }
@@ -528,13 +578,188 @@ impl Drop for Remote {
     }
 }
 
+type RequestKey = (String, i64);
+
+struct Requests {
+    running: HashMap<RequestKey, Arc<AtomicBool>>,
+    awaiting: HashMap<RequestKey, Instant>,
+    waiting: HashMap<String, Instant>,
+    dialog_watch: HashMap<String, Instant>,
+    files: HashMap<(String, String), Value>,
+    subscribed: HashSet<String>,
+    unconfirmed: usize,
+    disabled: bool,
+}
+
+impl Requests {
+    fn new() -> Self {
+        Self {
+            running: HashMap::new(),
+            awaiting: HashMap::new(),
+            waiting: HashMap::new(),
+            dialog_watch: HashMap::new(),
+            files: HashMap::new(),
+            subscribed: HashSet::new(),
+            unconfirmed: 0,
+            disabled: false,
+        }
+    }
+
+    fn disable(&mut self) {
+        self.disabled = true;
+        for (_, live) in self.running.drain() {
+            live.store(false, Ordering::Release);
+        }
+        self.awaiting.clear();
+        self.waiting.clear();
+        self.dialog_watch.clear();
+    }
+
+    fn event(
+        &mut self,
+        value: &Value,
+        sender: &mpsc::Sender<Control>,
+        update: &mut impl FnMut(Update),
+    ) {
+        if let Some((thread, id)) = codex_approvals::resolved(value) {
+            let key = (thread.to_owned(), id);
+            if let Some(live) = self.running.remove(&key) {
+                live.store(false, Ordering::Release);
+            }
+            self.awaiting.remove(&key);
+            update(Update::Resolved {
+                thread: thread.into(),
+                id,
+            });
+            return;
+        }
+        let p = &value["params"];
+        let (Some(thread), Some(method)) = (p["threadId"].as_str(), value["method"].as_str())
+        else {
+            return;
+        };
+        if !self.subscribed.contains(thread) || self.disabled {
+            return;
+        }
+        if method == "thread/status/changed" {
+            if p["status"]["activeFlags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "waitingOnApproval"))
+            {
+                if !self.running.keys().any(|(t, _)| t == thread) && self.waiting.len() < 32 {
+                    self.waiting
+                        .entry(thread.to_owned())
+                        .or_insert(Instant::now());
+                }
+            } else {
+                self.waiting.remove(thread);
+                self.dialog_watch.remove(thread);
+            }
+        }
+        if matches!(
+            method,
+            "item/permissions/requestApproval"
+                | "item/tool/requestUserInput"
+                | "mcpServer/elicitation/request"
+        ) {
+            self.waiting.remove(thread);
+            let kind = if method == "item/permissions/requestApproval" {
+                sb_protocol::ApprovalKind::Permissions
+            } else {
+                sb_protocol::ApprovalKind::Question
+            };
+            update(Update::Alert { kind });
+            return;
+        }
+        if method == "item/started"
+            && p["item"]["type"] == "fileChange"
+            && let Some(item_id) = p["item"]["id"].as_str()
+            && self.files.len() < 64
+        {
+            let paths: Vec<_> = p["item"]["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|change| change["path"].as_str())
+                .take(100)
+                .collect();
+            self.files
+                .insert((thread.into(), item_id.into()), json!(paths));
+        }
+        let files = (method == "item/fileChange/requestApproval")
+            .then(|| p["itemId"].as_str())
+            .flatten()
+            .and_then(|id| self.files.remove(&(thread.into(), id.into())));
+        let Some(request) = codex_approvals::Request::parse(value, files.as_ref()) else {
+            return;
+        };
+        self.waiting.remove(thread);
+        let key = (request.thread.clone(), request.id);
+        if self.running.len() < 64 && !self.running.contains_key(&key) {
+            let live = Arc::new(AtomicBool::new(true));
+            self.running.insert(key, Arc::clone(&live));
+            update(Update::Approval(Offer {
+                request,
+                live,
+                commands: sender.clone(),
+            }));
+        }
+    }
+
+    fn tick(&mut self, update: &mut impl FnMut(Update)) {
+        let now = Instant::now();
+        if self
+            .waiting
+            .values()
+            .any(|at| now - *at >= Duration::from_secs(3))
+        {
+            self.disable();
+            update(Update::ApprovalRoutingFailed);
+            return;
+        }
+        self.awaiting.retain(|(thread, id), at| {
+            if now - *at < Duration::from_secs(5) {
+                return true;
+            }
+            self.unconfirmed += 1;
+            update(Update::ApprovalUnconfirmed {
+                thread: thread.clone(),
+                id: *id,
+            });
+            false
+        });
+        self.dialog_watch.retain(|_, at| {
+            if now - *at < Duration::from_secs(3) {
+                return true;
+            }
+            update(Update::DialogStillOpen);
+            false
+        });
+        self.running.retain(|_, live| live.load(Ordering::Acquire));
+        if self.unconfirmed >= 2 {
+            self.disable();
+            update(Update::ApprovalRoutingFailed);
+        }
+    }
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        self.disable();
+    }
+}
+
 async fn drive_connection(
     mut client: Client,
     threads: &mut lifecycle::Threads,
     commands: &mut mpsc::Receiver<Control>,
+    sender: &mpsc::Sender<Control>,
     mut update: impl FnMut(Update) + Send,
 ) -> bool {
     let mut pending = Vec::new();
+    let mut requests = Requests::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(200));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let Ok(Ok(ids)) = timeout(
         Duration::from_secs(5),
         lifecycle::loaded(&mut client, |event| pending.push(event.clone())),
@@ -546,6 +771,7 @@ async fn drive_connection(
     let mut subscribe_queue: std::collections::VecDeque<_> = ids.into();
     loop {
         for v in pending.drain(..) {
+            requests.event(&v, sender, &mut update);
             if v["method"] == "thread/started"
                 && let Some(id) = v["params"]["thread"]["id"].as_str()
                 && sb_adapters::claude::is_session_id(id)
@@ -560,6 +786,8 @@ async fn drive_connection(
             match lifecycle::subscribe(&mut client, &id, |event| pending.push(event.clone())).await
             {
                 Ok(result) => {
+                    requests.subscribed.insert(id.clone());
+                    update(Update::Subscribed);
                     let status = &result["thread"]["status"];
                     let cwd = result["thread"]["cwd"]
                         .as_str()
@@ -572,11 +800,33 @@ async fn drive_connection(
             }
         } else {
             tokio::select! {
+                biased;
                 value = client.receive() => match value {
                     Ok(v) => pending.push(v),
                     Err(_) => return true,
                 },
+                _ = tick.tick() => requests.tick(&mut update),
                 command = commands.recv() => match command {
+                    Some(Control::Approval {thread, id, live, decision}) => {
+                        let key = (thread.clone(), id);
+                        if requests.running.get(&key).is_some_and(|gate| Arc::ptr_eq(gate, &live))
+                            && live.swap(false, Ordering::AcqRel)
+                        {
+                            requests.running.remove(&key);
+                            let Some(choice) = decision.choice() else {
+                                update(Update::ApprovalUnconfirmed { thread, id });
+                                continue;
+                            };
+                            if client.approval_result(id, choice).await.is_err() {
+                                update(Update::ApprovalUnconfirmed { thread, id });
+                                return true;
+                            }
+                            update(Update::ApprovalWritten { thread: thread.clone(), id });
+                            let now = Instant::now();
+                            requests.awaiting.insert(key, now);
+                            requests.dialog_watch.insert(thread, now);
+                        }
+                    }
                     Some(Control::Interrupt { thread, turn, sent }) => {
                         let _ = client.request(sb_adapters::codex::ws::Request::Interrupt,
                             json!({ "threadId": thread, "turnId": turn })).await;

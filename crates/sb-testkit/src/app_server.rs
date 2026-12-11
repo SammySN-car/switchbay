@@ -206,8 +206,10 @@ where
         if let Some(method) = val.get("method").and_then(Value::as_str) {
             let id = val.get("id").cloned();
             let params = val.get("params").cloned().unwrap_or(Value::Null);
-            handle_method(method, id, &params, &config, &state, &direct_tx).await;
+            handle_method(method, id, &params, &config, &state, &direct_tx, &bcast_tx).await;
         } else if let Some(resp_id) = val.get("id").and_then(Value::as_i64) {
+            #[cfg(debug_assertions)]
+            log_approval_response(resp_id, &val["result"]["decision"]);
             // Client responding to a pending server request (first answer wins).
             let resolved_thread = {
                 let mut guard = state.lock().await;
@@ -241,6 +243,7 @@ async fn handle_method(
     config: &AppServerConfig,
     state: &Arc<Mutex<ServerState>>,
     direct_tx: &tokio::sync::mpsc::Sender<String>,
+    bcast_tx: &broadcast::Sender<String>,
 ) {
     match method {
         "initialize" => {
@@ -271,7 +274,7 @@ async fn handle_method(
             }
         }
         "thread/resume" => {
-            handle_thread_resume(id, params, config, state, direct_tx).await;
+            handle_thread_resume(id, params, config, state, direct_tx, bcast_tx).await;
         }
         "account/rateLimits/read" => {
             if let Some(id) = id
@@ -309,6 +312,7 @@ async fn handle_thread_resume(
     config: &AppServerConfig,
     state: &Arc<Mutex<ServerState>>,
     direct_tx: &tokio::sync::mpsc::Sender<String>,
+    _bcast_tx: &broadcast::Sender<String>,
 ) {
     let thread_id = params
         .get("threadId")
@@ -373,6 +377,72 @@ async fn handle_thread_resume(
             }
         });
         let _ = direct_tx.send(approval_req.to_string()).await;
+        #[cfg(debug_assertions)]
+        if std::env::var_os("SB_TESTKIT_CODEX_APPROVAL_LOG").is_some() {
+            let file_id = fixture_approval(state, &thread.id).await;
+            let item = json!({
+                "method":"item/started", "params":{"threadId":thread.id,"item":{
+                    "type":"fileChange","id":"fake_file","changes":[{"path":"temp.txt","kind":"add"}],
+                }}
+            });
+            let _ = direct_tx.send(item.to_string()).await;
+            let file = json!({"id":file_id,"method":"item/fileChange/requestApproval","params":{
+                "threadId":thread.id,"turnId":"turn_1","itemId":"fake_file","reason":"fake file change",
+            }});
+            let _ = direct_tx.send(file.to_string()).await;
+            let stdin_id = fixture_approval(state, &thread.id).await;
+            let stdin = json!({"id":stdin_id,"method":"item/commandExecution/requestApproval","params":{
+                "threadId":thread.id,"turnId":"turn_1","itemId":"fake_stdin","kind":"writeStdin",
+                "command":"fake stdin",
+            }});
+            let _ = direct_tx.send(stdin.to_string()).await;
+            let permissions_id = fixture_approval(state, &thread.id).await;
+            let permissions = json!({"id":permissions_id,"method":"item/permissions/requestApproval",
+                "params":{"threadId":thread.id, "turnId":"turn_1","itemId":"fake_permission"}});
+            let _ = direct_tx.send(permissions.to_string()).await;
+            if let Some(path) = std::env::var_os("SB_TESTKIT_CODEX_NATIVE_RESULT") {
+                let bcast = _bcast_tx.clone();
+                let state = Arc::clone(state);
+                let thread = thread.id.clone();
+                tokio::spawn(async move {
+                    for _ in 0..500 {
+                        if Path::new(&path).is_file() {
+                            let mut state = state.lock().await;
+                            if state.pending_requests.remove(&stdin_id).is_some() {
+                                state.resolved_requests.insert(stdin_id);
+                                let note = json!({"method":"serverRequest/resolved",
+                                    "params":{"threadId":thread,"requestId":stdin_id}});
+                                let _ = bcast.send(note.to_string());
+                            }
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+async fn fixture_approval(state: &Arc<Mutex<ServerState>>, thread: &str) -> i64 {
+    let mut guard = state.lock().await;
+    let id = guard.next_request_id;
+    guard.next_request_id += 1;
+    guard.pending_requests.insert(id, thread.into());
+    id
+}
+
+#[cfg(debug_assertions)]
+fn log_approval_response(id: i64, decision: &Value) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("SB_TESTKIT_CODEX_APPROVAL_LOG")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(file, "{}", json!({"id":id,"decision":decision}));
     }
 }
 

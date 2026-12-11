@@ -22,7 +22,7 @@ async fn vt09_it_cx_loopback_auth_and_detached_reattach() {
     cycle(true).await;
 }
 
-async fn cycle(ws: bool) {
+async fn fixture(ws: bool, approvals: bool) -> Daemon {
     let temp = tempfile::Builder::new()
         .prefix("sb-x02-")
         .tempdir()
@@ -66,18 +66,32 @@ async fn cycle(ws: bool) {
         &script,
         json!([
             {"osc7501": {"state":"idle", "app":"codex"}},
-            {"sleep": 5000}
+            {"sleep": if approvals { 45_000 } else { 5000 }}
         ])
         .to_string(),
     )
     .expect("fake TUI script");
-    let config = format!(
+    let mut config = format!(
         "\n[agents.codex]\npath = {}\n[agents.codex.env]\nSB_TESTKIT_CODEX_APP_SERVER = {}\nSB_TESTKIT_CODEX_SCRIPT = {}\n",
         toml_lit(env!("CARGO_BIN_EXE_fake-codex")),
         toml_lit(env!("CARGO_BIN_EXE_fake-codex-app-server")),
         toml_lit(&script.to_string_lossy()),
     );
-    let daemon = Daemon::start_configured(temp, Host::OpenConsole, &[], &config);
+    if approvals {
+        use std::fmt::Write as _;
+        write!(
+            &mut config,
+            "SB_TESTKIT_CODEX_APPROVAL_LOG = {}\nSB_TESTKIT_CODEX_NATIVE_RESULT = {}\n",
+            toml_lit(&temp.path().join("approval-wire.ndjson").to_string_lossy()),
+            toml_lit(&temp.path().join("fake-native-resolved").to_string_lossy()),
+        )
+        .expect("fixture config");
+    }
+    Daemon::start_configured(temp, Host::OpenConsole, &[], &config)
+}
+
+async fn cycle(ws: bool) {
+    let daemon = fixture(ws, false).await;
     let mut ui = daemon.client().await;
     let size = json!({"cols":100,"rows":30});
     let launched = ui
@@ -131,4 +145,144 @@ fn launch_record(daemon: &Daemon, id: &str) -> Value {
         .join("launch.json");
     serde_json::from_slice(&std::fs::read(path).expect("launch record"))
         .expect("launch record JSON")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_06_codex_unix_approval_and_resolved_elsewhere_no_second_wire_reply() {
+    codex_approval_cycle(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_06_codex_ws_approval_and_resolved_elsewhere_no_second_wire_reply() {
+    codex_approval_cycle(true).await;
+}
+
+async fn codex_approval_cycle(ws: bool) {
+    let daemon = fixture(ws, true).await;
+    let mut ui = daemon.client().await;
+    ui.rpc(
+        "daemon.subscribe",
+        json!({"topics":["sessions","approvals"]}),
+    )
+    .await;
+    let launched = ui.rpc("session.launch", json!({
+        "agent":"codex", "cwd":daemon.work, "size":{"cols":100,"rows":30}, "profileId":PROFILE,
+    })).await;
+    let session = launched["session"]["sessionId"].as_str().expect("session");
+    let end = tokio::time::Instant::now() + Duration::from_secs(4);
+    let cards = loop {
+        let response = ui.rpc("approval.list", json!({"sessionId":session})).await;
+        let all = response["approvals"].as_array().expect("cards");
+        let codex: Vec<_> = all
+            .iter()
+            .filter(|card| card["channel"] == "codex_app_server")
+            .cloned()
+            .collect();
+        if codex.len() == 3 {
+            break codex;
+        }
+        assert!(
+            tokio::time::Instant::now() < end,
+            "all three answerable cards should arrive"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+
+    let stdin = cards
+        .iter()
+        .find(|card| card["input"]["kind"] == "writeStdin")
+        .expect("stdin card");
+    let command = cards
+        .iter()
+        .find(|card| card["input"]["kind"] == "command")
+        .expect("command card");
+    let file = cards
+        .iter()
+        .find(|card| card["kind"] == "file_change")
+        .expect("file card");
+    assert_eq!(file["input"]["files"], json!(["temp.txt"]));
+    assert!(
+        !stdin["options"]
+            .as_array()
+            .expect("options")
+            .contains(&json!("allow_session"))
+    );
+
+    ui.expect_code(
+        "approval.respond",
+        gesture(&stdin["approvalId"], "allow_session"),
+        -32022,
+        "ApprovalOptionUnsupported",
+    )
+    .await;
+    ui.rpc("approval.respond", gesture(&command["approvalId"], "deny"))
+        .await;
+    ui.rpc(
+        "approval.respond",
+        gesture(&file["approvalId"], "allow_once"),
+    )
+    .await;
+    std::fs::write(
+        daemon.data_dir().join("fake-native-resolved"),
+        b"resolved in fake TUI",
+    )
+    .expect("fake TUI");
+    let end = tokio::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        let response = ui
+            .rpc("approval.history", json!({"sessionId":session}))
+            .await;
+        if response["approvals"]
+            .as_array()
+            .expect("history")
+            .iter()
+            .any(|card| {
+                card["approvalId"] == stdin["approvalId"] && card["status"] == "answered_in_pane"
+            })
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < end,
+            "native resolution should close the stdin card"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    ui.expect_code(
+        "approval.respond",
+        gesture(&stdin["approvalId"], "allow_once"),
+        -32021,
+        "ApprovalAlreadyResolved",
+    )
+    .await;
+    let audit = daemon.data_dir().join("approval-wire.ndjson");
+    let end = tokio::time::Instant::now() + Duration::from_secs(3);
+    let wire = loop {
+        let contents = std::fs::read_to_string(&audit).unwrap_or_default();
+        if contents.lines().count() >= 2 {
+            break contents;
+        }
+        assert!(tokio::time::Instant::now() < end, "two wire responses");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let sent: Vec<Value> = wire
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("wire log"))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!({"id":100,"decision":"decline"}),
+            json!({"id":101,"decision":"accept"})
+        ]
+    );
+    ui.rpc("session.kill", json!({"sessionId":session})).await;
+}
+
+fn gesture(id: &Value, option: &str) -> Value {
+    let stamped = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis();
+    json!({"approvalId":id,"option":option,"gestureAt":i64::try_from(stamped).expect("epoch ms")})
 }
