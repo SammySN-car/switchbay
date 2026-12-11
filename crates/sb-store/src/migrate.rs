@@ -5,10 +5,13 @@ use rusqlite_migration::{M, Migrations};
 
 use crate::StoreError;
 
-pub const KNOWN_SCHEMA_VERSION: u32 = 1;
+pub const KNOWN_SCHEMA_VERSION: u32 = 2;
 
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(include_str!("../migrations/0001_init.sql"))])
+    Migrations::new(vec![
+        M::up(include_str!("../migrations/0001_init.sql")),
+        M::up(include_str!("../migrations/0002_handoff_meta_hash.sql")),
+    ])
 }
 
 /// Applies connection PRAGMAs specified in [`10 §2`](../../../docs/10-data-model.md#2-connection-settings).

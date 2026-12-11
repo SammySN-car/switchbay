@@ -5,6 +5,7 @@
 mod approvals;
 mod diag;
 mod git;
+mod handoff;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;

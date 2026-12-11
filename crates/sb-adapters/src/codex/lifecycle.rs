@@ -25,11 +25,13 @@ pub struct Event {
     pub claim: Option<ClaimInput>,
     pub active: bool,
     pub turn: Option<String>,
+    pub last_message: Option<String>,
 }
 
 #[derive(Default)]
 pub struct Threads {
     active: HashMap<String, (bool, Option<String>)>,
+    messages: HashMap<String, String>,
 }
 
 impl Threads {
@@ -56,6 +58,7 @@ impl Threads {
             "thread/status/changed" => self.status(thread, &p["status"], None),
             "turn/started" => {
                 let turn = p["turn"]["id"].as_str().map(str::to_owned);
+                self.messages.remove(thread);
                 let event = self.active.entry(thread.into()).or_default();
                 event.0 = true;
                 event.1.clone_from(&turn);
@@ -64,6 +67,7 @@ impl Threads {
                     cwd: None,
                     active: true,
                     turn,
+                    last_message: None,
                     claim: Some(claim(StateName::Working, None, None)),
                 })
             }
@@ -74,8 +78,16 @@ impl Threads {
                     cwd: None,
                     active: false,
                     turn: None,
+                    last_message: self.messages.remove(thread),
                     claim: Some(claim(StateName::Done, None, None)),
                 })
+            }
+            "item/completed"
+                if p["item"]["type"] == "agentMessage" && self.active.contains_key(thread) =>
+            {
+                self.messages
+                    .insert(thread.into(), p["item"]["text"].as_str()?.to_owned());
+                None
             }
             _ => None,
         }
@@ -113,6 +125,7 @@ impl Threads {
             _ => None,
         };
         Some(Event {
+            last_message: None,
             thread: thread.into(),
             cwd: cwd.map(str::to_owned),
             claim: state,

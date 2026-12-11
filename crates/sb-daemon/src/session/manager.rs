@@ -244,7 +244,7 @@ struct SessionInner {
     heuristic: Option<HeuristicEvaluator>,
     /// `SC-H06` failed for the current run: Ctrl+Break is hidden for it.
     ctrl_break_unavailable: bool,
-    last_message: Option<String>,
+    last_message: Option<crate::handoff::CapturedMessage>,
     startup_retry: Option<RunPlan>,
 }
 
@@ -266,6 +266,7 @@ type Outbox = Vec<(&'static str, Value)>;
 pub struct SessionManager {
     cfg: ManagerConfig,
     approvals: Broker,
+    handoffs: crate::handoff::Service,
     store: Arc<Store>,
     terminal: Arc<TerminalService>,
     sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
@@ -275,6 +276,7 @@ pub struct SessionManager {
     shutting_down: AtomicBool,
     agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
     agy_quota: Mutex<Option<QuotaEntry>>,
+    handoff_offers: Mutex<HashSet<(String, Option<i64>)>>,
 }
 
 /// What a run starts with.
@@ -525,6 +527,7 @@ impl SessionManager {
     /// Creates the manager and loads the non-removed sessions persisted by earlier runs.
     pub fn new(cfg: ManagerConfig, store: Arc<Store>, terminal: Arc<TerminalService>) -> Arc<Self> {
         let mgr = Arc::new_cyclic(|weak| Self {
+            handoffs: crate::handoff::Service::new(Arc::clone(&store), cfg.config.handoff.clone()),
             approvals: Broker::new(
                 Arc::clone(&store),
                 &cfg.config.privacy.redact_patterns,
@@ -540,6 +543,7 @@ impl SessionManager {
             shutting_down: AtomicBool::new(false),
             agents_poll: Mutex::new(BTreeMap::new()),
             agy_quota: Mutex::new(None),
+            handoff_offers: Mutex::new(HashSet::new()),
         });
         mgr.load_persisted();
         mgr
@@ -717,6 +721,7 @@ impl SessionManager {
             let topic = match *method {
                 "daemon.notice" => "notices",
                 "quota.updated" => "quota",
+                "handoff.updated" => "handoffs",
                 _ => "sessions",
             };
             for sub in subs.values().filter(|s| s.topics.contains(topic)) {
@@ -737,6 +742,105 @@ impl SessionManager {
                 .then(a.session_id.cmp(&b.session_id))
         });
         out
+    }
+
+    pub(crate) fn notify_handoff(&self, handoff: &sb_protocol::Handoff) {
+        self.broadcast(vec![("handoff.updated", json!({ "handoff": handoff }))]);
+    }
+
+    fn handoff_limit_offer(&self, session: &SessionSummary, resets_at: Option<i64>) -> Outbox {
+        if !lock(&self.handoff_offers).insert((session.session_id.clone(), resets_at)) {
+            return Vec::new();
+        }
+        let agent = crate::handoff::agent_display(session.agent);
+        vec![(
+            "daemon.notice",
+            json!({
+                "level": "warn", "code": "handoff_limit_hit",
+                "message": format!("{agent} hit its limit. Hand off?"),
+                "sessionId": session.session_id,
+            }),
+        )]
+    }
+
+    pub(crate) fn handoff_source(
+        &self,
+        id: &str,
+    ) -> Result<(SessionSummary, Option<crate::handoff::CapturedMessage>), JsonRpcError> {
+        let entry = self.entry(id)?;
+        let inner = lock(&entry.inner);
+        Ok((inner.summary.clone(), inner.last_message.clone()))
+    }
+
+    pub(crate) fn handoff_profile_name(&self, id: &str) -> String {
+        self.store
+            .read_conn()
+            .and_then(|conn| sb_store::queries::query_profile(&conn, id))
+            .ok()
+            .flatten()
+            .map_or_else(|| "Default".to_owned(), |profile| profile.name)
+    }
+
+    pub(crate) fn handoff_target(
+        &self,
+        agent: AgentId,
+        preset: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<String, JsonRpcError> {
+        let cfg = &self.cfg.config;
+        let search = search_env(cfg);
+        let unavailable = || {
+            rpc_err(
+                RpcErrorKind::TargetAgentUnavailable,
+                "target agent is unavailable",
+                json!({ "agent": agent }),
+            )
+        };
+        if agent == AgentId::Generic {
+            let preset =
+                find_preset(cfg, preset.ok_or_else(unavailable)?).map_err(|_| unavailable())?;
+            resolve_command(&preset.command, &search).map_err(|_| unavailable())?;
+        } else {
+            let (id, names, path, enabled) = match agent {
+                AgentId::Claude => (
+                    "claude",
+                    &["claude.exe"][..],
+                    &cfg.agents.claude.path,
+                    cfg.agents.claude.enabled,
+                ),
+                AgentId::Codex => (
+                    "codex",
+                    &["codex.exe", "codex.cmd"][..],
+                    &cfg.agents.codex.path,
+                    cfg.agents.codex.enabled,
+                ),
+                AgentId::Gemini => (
+                    "gemini",
+                    &["gemini.cmd", "gemini.exe"][..],
+                    &cfg.agents.gemini.path,
+                    cfg.agents.gemini.enabled,
+                ),
+                AgentId::Agy => (
+                    "agy",
+                    &["agy.exe"][..],
+                    &cfg.agents.agy.path,
+                    cfg.agents.agy.enabled,
+                ),
+                AgentId::Generic => unreachable!(),
+            };
+            if !enabled {
+                return Err(unavailable());
+            }
+            resolve_agent(
+                id,
+                names,
+                (!path.is_empty()).then(|| Path::new(path)),
+                &search,
+            )
+            .map_err(|_| unavailable())?;
+        }
+        let profile = if agent == AgentId::Agy { None } else { profile };
+        self.load_profile(profile).map(|profile| profile.profile_id)
     }
 
     // ---------------------------------------------------------------- persistence
@@ -824,6 +928,7 @@ impl SessionManager {
     // ---------------------------------------------------------------- state
 
     /// Applies a state event; returns `session.stateChanged` when the state changed.
+    #[allow(clippy::too_many_lines)]
     fn apply_state(
         &self,
         inner: &mut SessionInner,
@@ -910,7 +1015,7 @@ impl SessionManager {
                 detail: c.detail.clone(),
             },
         );
-        vec![(
+        let mut outbox = vec![(
             "session.stateChanged",
             json!({
                 "sessionId": session_id,
@@ -918,7 +1023,22 @@ impl SessionManager {
                 "previous": prev,
                 "claim": record,
             }),
-        )]
+        )];
+        if self.cfg.config.handoff.offer_on_done
+            && prev.state != StateName::Done
+            && next.state == StateName::Done
+        {
+            outbox.push((
+                "daemon.notice",
+                json!({
+                    "level": "info",
+                    "code": "handoff_task_done",
+                    "message": "Hand off…",
+                    "sessionId": session_id,
+                }),
+            ));
+        }
+        outbox
     }
 
     fn claim(&self, inner: &mut SessionInner, claim: &ClaimInput, at: i64) -> Outbox {
@@ -1184,7 +1304,6 @@ impl SessionManager {
         let at = now_ms();
         let outbox = {
             let mut inner = lock(&entry.inner);
-            let was_working = inner.summary.state.state == StateName::Working;
             let profile_id = inner.summary.profile_id.clone();
             let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
                 return;
@@ -1239,7 +1358,7 @@ impl SessionManager {
                 // alert-only, so nothing here reaches the broker's answer path.
                 if event.name == "title" {
                     agy.first_title.get_or_insert_with(Instant::now);
-                    let title = agy_adapter::Title::parse(&event.payload, was_working, at);
+                    let title = agy_adapter::Title::parse(&event.payload, agy.last_working, at);
                     agy.list_price_usd = title.list_price_usd.or(agy.list_price_usd);
                     agy.context_percent = title.context_percent.or(agy.context_percent);
                     if let Some(claim) = &title.claim {
@@ -1380,7 +1499,7 @@ impl SessionManager {
                 changed = true;
             }
             if let Some(message) = last_message {
-                inner.last_message = Some(message);
+                inner.last_message = Some((message, at));
             }
             let note = match event.name.as_str() {
                 "UserPromptSubmit" | "BeforeAgent" => {
@@ -1425,6 +1544,17 @@ impl SessionManager {
                 && quota.observed_at == Some(at)
             {
                 outbox.push(("quota.updated", json!({"entry": quota})));
+                for window in &quota.windows {
+                    if window.used_percent >= f64::from(self.cfg.config.quota.handoff_percent) {
+                        outbox.extend(self.handoff_limit_offer(&inner.summary, window.resets_at));
+                    }
+                }
+            }
+            if inner.summary.agent == AgentId::Claude
+                && event.name == "StopFailure"
+                && event.payload["error"] == "rate_limit"
+            {
+                outbox.extend(self.handoff_limit_offer(&inner.summary, None));
             }
             outbox.extend(self.apply_approval_updates(&mut inner, at));
             if worktree_mismatch {
@@ -1567,6 +1697,7 @@ impl SessionManager {
     #[allow(clippy::too_many_lines)]
     pub fn tick(self: &Arc<Self>) {
         self.approvals.tick();
+        blocking(|| self.handoffs.tick(self));
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
         let now = Instant::now();
@@ -2200,7 +2331,7 @@ impl SessionManager {
     }
 
     /// `04 §3.2`: the cwd must exist and be a directory; canonicalised, `\\?\` stripped when short.
-    fn canonical_cwd(cwd: &str) -> Result<PathBuf, JsonRpcError> {
+    pub(crate) fn canonical_cwd(cwd: &str) -> Result<PathBuf, JsonRpcError> {
         let invalid = || {
             rpc_err(
                 RpcErrorKind::InvalidCwd,
@@ -2247,8 +2378,26 @@ impl SessionManager {
     ///
     /// # Errors
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
-    #[allow(clippy::too_many_lines)]
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
+        self.launch_new(p, super::ids::new_session_id(), None)
+    }
+
+    pub(crate) fn launch_handoff(
+        &self,
+        p: &SessionLaunchParams,
+        session_id: String,
+        handoff_id: &str,
+    ) -> Result<SessionSummary, JsonRpcError> {
+        self.launch_new(p, session_id, Some(handoff_id))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn launch_new(
+        &self,
+        p: &SessionLaunchParams,
+        session_id: String,
+        handoff_id: Option<&str>,
+    ) -> Result<SessionSummary, JsonRpcError> {
         if p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
             || p.agent == AgentId::Codex && !self.cfg.config.agents.codex.enabled
             || p.agent == AgentId::Gemini && !self.cfg.config.agents.gemini.enabled
@@ -2349,7 +2498,6 @@ impl SessionManager {
             extra.clone()
         };
 
-        let session_id = super::ids::new_session_id();
         let created_at = now_ms();
         let name = p
             .name
@@ -2374,7 +2522,11 @@ impl SessionManager {
             });
         let profile_id = profile.profile_id.clone();
         let plan = RunPlan {
-            kind: "launch",
+            kind: if handoff_id.is_some() {
+                "handoff_target"
+            } else {
+                "launch"
+            },
             preset: preset.clone(),
             vendor: if p.agent == AgentId::Generic {
                 None
@@ -2419,6 +2571,7 @@ impl SessionManager {
         let preset_id = preset.as_ref().map(|p| p.id.clone());
         let resumable = capabilities.resume;
         let launch_options = json!({
+            "parentHandoffId": handoff_id,
             "presetId": preset_id,
             "model": p.model,
             "extraArgs": extra,
@@ -2503,7 +2656,7 @@ impl SessionManager {
                 startup_retry: None,
             }),
         });
-        lock(&self.sessions).insert(session_id.clone(), Arc::clone(&entry));
+        lock(&self.sessions).insert(session_id, Arc::clone(&entry));
         let summary = self.attach_run(&entry, started, true);
         if agy_default_account {
             self.broadcast(vec![(
@@ -3604,6 +3757,9 @@ impl SessionManager {
                     }),
                 ));
             }
+            Update::LimitHit { resets_at } => {
+                outbox.extend(self.handoff_limit_offer(&inner.summary, resets_at));
+            }
             Update::Subscribed => {
                 if self.codex_approval_available(&inner) {
                     inner.summary.capabilities.approvals = ApprovalCapability::Answer;
@@ -3727,6 +3883,9 @@ impl SessionManager {
             }
             Update::Thread(event) => {
                 inner.summary.agent_session_id = Some(event.thread);
+                if let Some(message) = event.last_message {
+                    inner.last_message = Some((message, at));
+                }
                 if let Some(cwd) = event
                     .cwd
                     .filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
@@ -4584,6 +4743,9 @@ impl SessionManager {
     /// The method's `03 §4.1` errors; `-32601` for an unknown method.
     pub fn handle(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
         match method {
+            method if method.starts_with("handoff.") => {
+                blocking(|| self.handoffs.handle(self, method, params))
+            }
             "session.launch" => {
                 let summary = self.launch(&parse(params)?)?;
                 to_value(&json!({ "session": summary }))

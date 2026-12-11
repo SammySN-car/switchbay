@@ -264,3 +264,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Allow-type decisions start only from `approval.respond`, which requires a subscribed UI connection and a click timestamp from the last 5 s.
   - Claude decisions are built only in `Held::encode_decision`. Codex decisions are built only as `CodexDecision`, whose fields are private, and the decision expires with the click window.
   - Timeouts and releases send an empty body (no decision).
+
+### C-21 — Handoff persistence and UI follow-ups
+
+- **Spec reference:** [08 §2–6](08-handoff.md), [12 T17](12-security-privacy.md#2-trust-boundaries-and-threat-model), [10 §3](10-data-model.md#3-ddl-normative).
+- `handoffs.launch_prompt` stays empty. The daemon keeps the editable prompt in memory, and migration `0002` adds `meta_sha256` to bind a locally created package to its DB row. Unlaunched drafts remain visible in history after a restart, but their in-memory preview and edits are lost. Prepare a new draft to launch.
+- The Git exclusion marker is written on a separate comment line immediately before `/.switchbay/`, since Git treats a trailing comment as part of the exclusion pattern.
+- The daemon publishes limit-hit and opt-in task-done notices. The banner, dismissal UI, per-repo exclude consent, note entry and target picker are U-12. Optional summary capture is H-02.
+- The agy `idle` mapping now uses the prior status-command claim for the `working` → `idle` decision. The baseline PowerShell run at `1387805` saw one VT-11 failure when startup terminal output triggered a Working heuristic before the first `idle` title.
+- E2E-06 is deferred until the E2E harness task.

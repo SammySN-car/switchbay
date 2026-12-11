@@ -275,7 +275,9 @@ impl RpcHandler for DaemonRpcHandler {
                 }
                 Ok(result)
             }
-            m if m.starts_with("session.") => self.sessions.handle(m, params),
+            m if m.starts_with("session.") || m.starts_with("handoff.") => {
+                self.sessions.handle(m, params)
+            }
             _ => Err(rpc_error(
                 RpcErrorKind::MethodNotFound,
                 format!("unknown method `{method}`"),

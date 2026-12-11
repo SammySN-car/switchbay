@@ -364,6 +364,7 @@ fn new_socket(data: &Path) -> Option<PathBuf> {
 
 pub(super) enum Update {
     Thread(lifecycle::Event),
+    LimitHit { resets_at: Option<i64> },
     Approval(Offer),
     Alert { kind: sb_protocol::ApprovalKind },
     Resolved { thread: String, id: i64 },
@@ -775,6 +776,16 @@ async fn drive_connection(
     loop {
         for v in pending.drain(..) {
             requests.event(&v, sender, &mut update);
+            if v["method"] == "account/rateLimits/updated" {
+                let limits = &v["params"]["rateLimits"];
+                if !limits["rateLimitReachedType"].is_null() {
+                    let resets_at = limits["primary"]["resetsAt"]
+                        .as_i64()
+                        .or_else(|| limits["secondary"]["resetsAt"].as_i64())
+                        .and_then(|seconds| seconds.checked_mul(1000));
+                    update(Update::LimitHit { resets_at });
+                }
+            }
             if v["method"] == "thread/started"
                 && let Some(id) = v["params"]["thread"]["id"].as_str()
                 && sb_adapters::claude::is_session_id(id)

@@ -2,6 +2,7 @@
 
 //! SQLite persistence, migrations, batched writer, retention, and secret redaction.
 
+pub mod handoffs;
 pub mod migrate;
 pub mod queries;
 pub mod redact;

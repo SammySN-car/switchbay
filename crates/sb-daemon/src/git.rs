@@ -69,7 +69,7 @@ async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
     .flatten()
 }
 
-async fn query(executable: &OsStr, cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) async fn query(executable: &OsStr, cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut command = Command::new(executable);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

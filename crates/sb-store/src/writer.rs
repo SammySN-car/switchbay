@@ -14,6 +14,11 @@ const MAX_BATCH_DELAY: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
 pub enum WriteOp {
+    SaveHandoff {
+        handoff: Box<sb_protocol::Handoff>,
+        meta_sha256: Option<String>,
+        at: i64,
+    },
     /// Redacted approval row and audit events, written in one transaction.
     SaveApproval {
         run_id: String,
@@ -141,6 +146,10 @@ pub enum WriteOp {
 
 enum WriterCommand {
     Op(Box<WriteOp>),
+    Commit(
+        Box<WriteOp>,
+        std::sync::mpsc::Sender<Result<(), StoreError>>,
+    ),
     Flush(oneshot::Sender<Result<(), StoreError>>),
     Retention {
         now_ms: i64,
@@ -158,6 +167,17 @@ pub struct StoreWriter {
 }
 
 impl StoreWriter {
+    /// Commits an operation and all earlier enqueued operations before returning.
+    ///
+    /// # Errors
+    /// Returns a writer or SQLite error if the commit fails.
+    pub fn commit(&self, op: WriteOp) -> Result<(), StoreError> {
+        let (reply, result) = std::sync::mpsc::channel();
+        self.tx
+            .try_send(WriterCommand::Commit(Box::new(op), reply))
+            .map_err(|_| StoreError::ChannelClosed)?;
+        result.recv().map_err(|_| StoreError::ChannelClosed)?
+    }
     pub(crate) fn spawn(mut conn: Connection, redactor: Redactor) -> Self {
         let (tx, rx) = mpsc::channel::<WriterCommand>(4096);
         std::thread::Builder::new()
@@ -328,6 +348,12 @@ fn handle_writer_event(
                 *deadline = None;
             }
         }
+        Some(WriterCommand::Commit(op, reply)) => {
+            batch.push(*op);
+            let result = flush_batch(conn, redactor, batch);
+            *deadline = None;
+            let _ = reply.send(result);
+        }
         Some(WriterCommand::Flush(reply)) => {
             let res = flush_batch(conn, redactor, batch);
             *deadline = None;
@@ -381,6 +407,13 @@ fn flush_batch(
 #[allow(clippy::too_many_lines)]
 fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), StoreError> {
     match op {
+        WriteOp::SaveHandoff {
+            handoff,
+            meta_sha256,
+            at,
+        } => {
+            crate::handoffs::save(conn, &handoff, meta_sha256.as_deref(), at)?;
+        }
         WriteOp::SaveApproval {
             run_id,
             approval,
