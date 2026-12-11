@@ -4,6 +4,16 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### E2E-02 — deferred
+
+- **Spec reference.** [U-03](14-implementation-plan.md#44-ui-u).
+- **Status.** E2E-02 deferred until the E2E harness task. VT-07 and terminal input and flow-control tests run in Vitest.
+
+### U-03 — Terminal settings and Codex fallback
+
+- **Spec references.** [04 §7](04-session-host.md#7-keyboard-ime-and-paste), [09 §11–12](09-monitor-ui.md#12-performance-rules).
+- **Current behavior.** The panes use the specified defaults for the font, scrollback and per-agent newline keys. The Claude rebound-key fallback uses the self-check entry. A failed Codex newline check uses plain Enter pending the Codex adapter and its optional Win32 key-event transport. The settings bridge still needs to supply user-configured terminal overrides.
+
 ### C-20 — Hook-triggered Git refresh pending adapter wiring
 
 - **Spec reference.** [FR-208](01-product-spec.md#42-monitor-dashboard-m2).

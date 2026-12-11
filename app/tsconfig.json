@@ -4,6 +4,7 @@
     "useDefineForClassFields": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "types": ["vite/client"],
     "resolveJsonModule": true,
     "allowJs": false,
     "checkJs": false,

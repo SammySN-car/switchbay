@@ -112,9 +112,9 @@ struct MockDaemonHandler {
 impl RpcHandler for MockDaemonHandler {
     fn handle_request(
         &self,
-        conn: &ConnectionHandle,
+        _conn: &ConnectionHandle,
         method: &str,
-        params: Value,
+        _params: Value,
     ) -> Result<Value, JsonRpcError> {
         match method {
             "daemon.ping" => Ok(json!({
@@ -122,22 +122,7 @@ impl RpcHandler for MockDaemonHandler {
                 "pid": std::process::id(),
                 "args": self.started_by,
             })),
-            "push.test_events" => {
-                let stream_id =
-                    u32::try_from(params["streamId"].as_u64().unwrap_or(7)).unwrap_or(7);
-                conn.send_notification("session.stateChanged", json!({ "sessionId": "ses_ui" }));
-                conn.send_term_frame(Frame::TermSnapshot {
-                    stream_id,
-                    seq: 10,
-                    bytes: Bytes::from_static(b"SNAP"),
-                });
-                conn.send_term_frame(Frame::TermOutput {
-                    stream_id,
-                    seq: 14,
-                    bytes: Bytes::from_static(b"OUT!"),
-                });
-                Ok(json!({ "sent": true }))
-            }
+            "term.attach" => Ok(json!({ "streamId": 7 })),
             "daemon.shutdown" => {
                 let _ = self.shutdown_tx.send(true);
                 Ok(json!({ "ok": true }))
@@ -147,6 +132,22 @@ impl RpcHandler for MockDaemonHandler {
                 message: format!("unknown method `{method}`"),
                 data: None,
             }),
+        }
+    }
+
+    fn after_response(&self, conn: &ConnectionHandle, method: &str, _result: &Value) {
+        if method == "term.attach" {
+            conn.send_notification("session.stateChanged", json!({ "sessionId": "ses_ui" }));
+            conn.send_term_frame(Frame::TermSnapshot {
+                stream_id: 7,
+                seq: 10,
+                bytes: Bytes::from_static(b"SNAP"),
+            });
+            conn.send_term_frame(Frame::TermOutput {
+                stream_id: 7,
+                seq: 14,
+                bytes: Bytes::from_static(b"OUT!"),
+            });
         }
     }
 }
@@ -230,15 +231,6 @@ async fn ui_spawns_daemon_when_absent_and_relays_rpc_notify_binary_and_reconnect
 
     let frames: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
     let f_cb = Arc::clone(&frames);
-    bridge
-        .open_term_channel(
-            7,
-            Arc::new(move |pkt| {
-                f_cb.lock().expect("f lock").push(pkt);
-            }),
-        )
-        .await;
-
     // 1. Auto-spawn daemon when absent, verifying `--started-by ui` + PID/exe verification.
     let ping = bridge
         .rpc("daemon.ping", json!({}))
@@ -250,10 +242,16 @@ async fn ui_spawns_daemon_when_absent_and_relays_rpc_notify_binary_and_reconnect
 
     // 2. Notification relay + binary terminal channel delivery.
     let pushed = bridge
-        .rpc("push.test_events", json!({ "streamId": 7 }))
+        .attach_terminal(
+            json!({ "sessionId": "ses_ui" }),
+            Arc::new(move |pkt| {
+                f_cb.lock().expect("f lock").push(pkt);
+            }),
+        )
         .await
-        .expect("push events");
-    assert_eq!(pushed["sent"], json!(true));
+        .expect("attach terminal and push events");
+    assert_eq!(pushed["streamId"], 7);
+    assert!(pushed["connectionGeneration"].is_u64());
     tokio::time::sleep(Duration::from_millis(80)).await;
 
     assert!(

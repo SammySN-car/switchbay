@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -119,9 +119,15 @@ pub type NotificationCallback = Arc<dyn Fn(&str, Value) + Send + Sync>;
 /// Callback receiving binary terminal frames (`[tag, seq u64 LE, ...bytes]`) per `stream_id`.
 pub type TerminalFrameCallback = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
-type PendingRpcMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, JsonRpcError>>>>>;
+struct PendingRpc {
+    response: oneshot::Sender<Result<Value, JsonRpcError>>,
+    term_sink: Option<TerminalFrameCallback>,
+}
+
+type PendingRpcMap = Arc<Mutex<HashMap<i64, PendingRpc>>>;
 
 struct ActiveConnection {
+    generation: u64,
     out_tx: mpsc::UnboundedSender<Frame>,
     pending: PendingRpcMap,
     next_id: AtomicI64,
@@ -185,7 +191,12 @@ impl DaemonBridge {
         {
             return Ok(());
         }
-        *guard = None;
+        if let Some(stale) = guard.take() {
+            stale.reader_task.abort();
+            stale.writer_task.abort();
+            let _ = stale.reader_task.await;
+            self.term_sinks.lock().await.clear();
+        }
         let active = self.connect_or_spawn_inner().await?;
         *guard = Some(active);
         Ok(())
@@ -197,7 +208,9 @@ impl DaemonBridge {
         if let Some(c) = guard.take() {
             c.reader_task.abort();
             c.writer_task.abort();
+            let _ = c.reader_task.await;
         }
+        self.term_sinks.lock().await.clear();
     }
 
     /// Sends a JSON-RPC 2.0 request over the verified pipe connection, auto-reconnecting once if EOF.
@@ -205,26 +218,100 @@ impl DaemonBridge {
     /// # Errors
     /// Returns [`UiClientError`] on identity rejection, transport error, or daemon JSON-RPC error.
     pub async fn rpc(&self, method: &str, params: Value) -> Result<Value, UiClientError> {
-        match self.rpc_once(method, params.clone()).await {
+        match self.rpc_once(method, params.clone(), None, None).await {
             Ok(v) => Ok(v),
             Err(UiClientError::Ipc(IpcError::Closed(_) | IpcError::Io(_))) => {
                 self.disconnect().await;
-                self.rpc_once(method, params).await
+                self.rpc_once(method, params, None, None).await
             }
             Err(e) => Err(e),
         }
     }
 
-    async fn rpc_once(&self, method: &str, params: Value) -> Result<Value, UiClientError> {
-        self.ensure_connected().await?;
+    /// Attaches a stream and installs its binary sink before reading its first frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport or daemon RPC error when attaching fails.
+    pub async fn attach_terminal(
+        &self,
+        params: Value,
+        sink: TerminalFrameCallback,
+    ) -> Result<Value, UiClientError> {
+        self.rpc_once("term.attach", params, Some(sink), None).await
+    }
+
+    /// Resizes or detaches a stream on the connection that owns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport or daemon RPC error if the connection or stream is closed.
+    pub async fn terminal_control(
+        &self,
+        stream_id: u32,
+        generation: u64,
+        size: Option<sb_protocol::TermSize>,
+    ) -> Result<(), UiClientError> {
+        if let Some(size) = size {
+            self.rpc_once(
+                "term.resize",
+                json!({
+                    "streamId": stream_id, "cols": size.cols, "rows": size.rows
+                }),
+                None,
+                Some(generation),
+            )
+            .await?;
+        } else {
+            let result = self
+                .rpc_once(
+                    "term.detach",
+                    json!({ "streamId": stream_id }),
+                    None,
+                    Some(generation),
+                )
+                .await;
+            {
+                let connection = self.conn.lock().await;
+                if connection
+                    .as_ref()
+                    .is_some_and(|active| active.generation == generation)
+                {
+                    self.term_sinks.lock().await.remove(&stream_id);
+                }
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    async fn rpc_once(
+        &self,
+        method: &str,
+        params: Value,
+        term_sink: Option<TerminalFrameCallback>,
+        generation: Option<u64>,
+    ) -> Result<Value, UiClientError> {
+        if generation.is_none() {
+            self.ensure_connected().await?;
+        }
         let (out_tx, id, rx) = {
             let guard = self.conn.lock().await;
             let active = guard
                 .as_ref()
+                .filter(|active| {
+                    active.is_alive() && generation.is_none_or(|id| id == active.generation)
+                })
                 .ok_or_else(|| UiClientError::Ipc(IpcError::Closed("not connected")))?;
             let id = active.next_id.fetch_add(1, Ordering::SeqCst);
             let (tx, rx) = oneshot::channel();
-            active.pending.lock().await.insert(id, tx);
+            active.pending.lock().await.insert(
+                id,
+                PendingRpc {
+                    response: tx,
+                    term_sink,
+                },
+            );
             (active.out_tx.clone(), id, rx)
         };
 
@@ -256,11 +343,12 @@ impl DaemonBridge {
         &self,
         stream_id: u32,
         data: Vec<u8>,
+        generation: u64,
     ) -> Result<(), UiClientError> {
-        self.ensure_connected().await?;
         let guard = self.conn.lock().await;
         let active = guard
             .as_ref()
+            .filter(|active| active.is_alive() && active.generation == generation)
             .ok_or_else(|| UiClientError::Ipc(IpcError::Closed("not connected")))?;
         active
             .out_tx
@@ -275,11 +363,16 @@ impl DaemonBridge {
     ///
     /// # Errors
     /// Returns [`UiClientError`] if not connected or frame send fails.
-    pub async fn send_term_ack(&self, stream_id: u32, acked_seq: u64) -> Result<(), UiClientError> {
-        self.ensure_connected().await?;
+    pub async fn send_term_ack(
+        &self,
+        stream_id: u32,
+        acked_seq: u64,
+        generation: u64,
+    ) -> Result<(), UiClientError> {
         let guard = self.conn.lock().await;
         let active = guard
             .as_ref()
+            .filter(|active| active.is_alive() && active.generation == generation)
             .ok_or_else(|| UiClientError::Ipc(IpcError::Closed("not connected")))?;
         active
             .out_tx
@@ -464,6 +557,8 @@ fn spawn_mux_tasks(
     notify_cb: Arc<Mutex<Option<NotificationCallback>>>,
     term_sinks: Arc<Mutex<HashMap<u32, TerminalFrameCallback>>>,
 ) -> ActiveConnection {
+    static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     let (read_half, write_half, read_buf, next_id) = client.into_split();
     let (out_tx, out_rx) = mpsc::unbounded_channel::<Frame>();
     let pending: PendingRpcMap = Arc::new(Mutex::new(HashMap::new()));
@@ -475,9 +570,11 @@ fn spawn_mux_tasks(
         Arc::clone(&pending),
         notify_cb,
         term_sinks,
+        generation,
     ));
 
     ActiveConnection {
+        generation,
         out_tx,
         pending,
         next_id,
@@ -504,17 +601,28 @@ async fn run_reader(
     pending: PendingRpcMap,
     notify_cb: Arc<Mutex<Option<NotificationCallback>>>,
     term_sinks: Arc<Mutex<HashMap<u32, TerminalFrameCallback>>>,
+    generation: u64,
 ) {
     loop {
         match read_frame(&mut read_half, &mut buf).await {
             Ok(Some(Frame::Json(raw))) => {
                 if let Ok(resp) = serde_json::from_slice::<JsonRpcResponse>(&raw) {
-                    if let Some(tx) = pending.lock().await.remove(&resp.id) {
-                        let outcome = match resp.error {
+                    if let Some(waiter) = pending.lock().await.remove(&resp.id) {
+                        let mut outcome = match resp.error {
                             Some(err) => Err(err),
                             None => Ok(resp.result.unwrap_or(Value::Null)),
                         };
-                        let _ = tx.send(outcome);
+                        if let (Some(sink), Ok(Value::Object(value))) =
+                            (waiter.term_sink, &mut outcome)
+                            && let Some(stream_id) = value
+                                .get("streamId")
+                                .and_then(Value::as_u64)
+                                .and_then(|id| u32::try_from(id).ok())
+                        {
+                            term_sinks.lock().await.insert(stream_id, sink);
+                            value.insert("connectionGeneration".to_string(), json!(generation));
+                        }
+                        let _ = waiter.response.send(outcome);
                     }
                     continue;
                 }
@@ -547,8 +655,8 @@ async fn run_reader(
 
     // Wake any waiters when pipe disconnects so RPC callers can fail/reconnect immediately.
     let mut map = pending.lock().await;
-    for (_, tx) in map.drain() {
-        let _ = tx.send(Err(JsonRpcError {
+    for (_, waiter) in map.drain() {
+        let _ = waiter.response.send(Err(JsonRpcError {
             code: -32099,
             message: "daemon pipe disconnected".to_string(),
             data: None,

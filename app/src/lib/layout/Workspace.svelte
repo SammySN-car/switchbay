@@ -1,9 +1,9 @@
 <script lang="ts">
   // 09 §3 layouts: Focus (one pane), Split (2 to 4 panes, 2×2), Grid (cards only).
-  // Terminal panes are U-03 and fleet cards U-06; this renders their frames and selection.
   import type { Writable } from 'svelte/store';
   import type { SessionSummary, StateClaimRecord } from '../protocol/generated';
   import Chip from '../fleet/Chip.svelte';
+  import TerminalPane from '../term/TerminalPane.svelte';
   import { MAX_SPLIT, type LayoutMode, type LayoutStore } from './layout';
   import { NEEDS_YOU_LABEL, STATE_GLYPH, STATE_LABEL, sortSessions } from './states';
   import { AGENT_LABEL } from './quota';
@@ -77,7 +77,9 @@
         <span class="title">{header(s)}</span>
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
       </div>
-      <div class="terminal" data-session-id={s.sessionId}></div>
+      {#key s.currentRunId ?? s.sessionId}
+        <TerminalPane session={s} focused={$layout.focused === s.sessionId} />
+      {/key}
     </section>
   {/snippet}
 
@@ -127,3 +129,12 @@
     {/if}
   {/if}
 </main>
+
+<style>
+  .workspace { min-width: 0; flex: 1; }
+  .pane { display: flex; flex-direction: column; min-width: 0; min-height: 15rem; }
+  .workspace > .pane { min-height: 60vh; }
+  .pane-head { display: flex; gap: 0.5rem; align-items: center; }
+  .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; min-height: 60vh; }
+  .split-1 { grid-template-columns: minmax(0, 1fr); }
+</style>

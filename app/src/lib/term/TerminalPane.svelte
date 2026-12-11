@@ -1,0 +1,231 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import type { SessionSummary } from '../protocol/generated';
+  import { copyOrInterrupt, multilineEnter, needsPasteConfirmation } from './input';
+  import { TerminalDelivery, type TerminalFrame } from './manager';
+  import { attachTerminal } from './transport';
+  import { suppressReplies } from './suppressReplies';
+  import '@xterm/xterm/css/xterm.css';
+
+  let { session, focused }: { session: SessionSummary; focused: boolean } = $props();
+  let host: HTMLDivElement;
+  let error = $state(false);
+  let searching = $state(false);
+  let searchInput = $state<HTMLInputElement>();
+  let search = (query: string) => { void query; };
+  let focusTerminal = () => {};
+  let fitFocused = $state<() => void>(() => {});
+
+  $effect(() => {
+    if (focused) fitFocused();
+  });
+
+  onMount(() => {
+    if (!isTauri()) return;
+    let stop = () => {};
+    let disposed = false;
+    let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+    let visible = true;
+
+    async function show() {
+      const [{ Terminal }, { FitAddon }, { Unicode11Addon }, { SearchAddon }, { WebglAddon }, { WebLinksAddon }] =
+        await Promise.all([
+          import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode11'),
+          import('@xterm/addon-search'), import('@xterm/addon-webgl'), import('@xterm/addon-web-links'),
+        ]);
+      if (disposed || !visible) return;
+      const terminal = new Terminal({
+        allowProposedApi: true,
+        fontFamily: '"Cascadia Mono", Consolas, monospace',
+        fontSize: 13,
+        cursorBlink: false,
+        scrollback: 10_000,
+        theme: { background: '#11151b', foreground: '#dbe4ee' },
+      });
+      const fit = new FitAddon();
+      const finder = new SearchAddon();
+      terminal.loadAddon(fit);
+      terminal.loadAddon(finder);
+      terminal.loadAddon(new Unicode11Addon());
+      terminal.loadAddon(new WebLinksAddon((_, uri) => {
+        if (/^https?:\/\//i.test(uri)) window.open(uri, '_blank', 'noopener,noreferrer');
+      }));
+      terminal.unicode.activeVersion = '11';
+      terminal.open(host);
+      try {
+        const renderer = new WebglAddon();
+        renderer.onContextLoss(() => renderer.dispose());
+        terminal.loadAddon(renderer);
+      } catch {
+        // xterm keeps its DOM renderer on systems without a usable WebGL context.
+      }
+      const querySuppression = suppressReplies(terminal);
+      focusTerminal = () => terminal.focus();
+      search = (query) => { finder.findNext(query); };
+      const encoder = new TextEncoder();
+      let stream: Awaited<ReturnType<typeof attachTerminal>> | undefined;
+      let stopped = false;
+      let inputQueue = Promise.resolve();
+      let lastSize = '';
+
+      function send(bytes: Uint8Array) {
+        const destination = stream;
+        if (!destination || !session.live) return;
+        inputQueue = inputQueue.then(async () => {
+          for (let start = 0; !stopped && start < bytes.length; start += 64 * 1024) {
+            await destination.input(bytes.subarray(start, start + 64 * 1024));
+          }
+        }).catch(() => { if (!stopped) error = true; });
+      }
+
+      terminal.onData((text) => send(encoder.encode(text)));
+      terminal.onBinary((text) => send(Uint8Array.from(text, (c) => c.charCodeAt(0))));
+      terminal.attachCustomKeyEventHandler((event) => {
+        if (event.type !== 'keydown' || event.isComposing) return true;
+        const key = event.key.toLowerCase();
+        if (event.ctrlKey && !event.altKey && key === 'c') {
+          const selection = terminal.getSelection();
+          if (copyOrInterrupt(selection, event.shiftKey) === 'copy') {
+            if (selection) void navigator.clipboard.writeText(selection).catch(() => {});
+          } else {
+            send(encoder.encode('\x03'));
+          }
+        } else if (event.ctrlKey && key === 'f') {
+          searching = true;
+          requestAnimationFrame(() => searchInput?.focus());
+        } else if (key === 'enter' && (event.shiftKey || event.ctrlKey || event.altKey)) {
+          const rebound = session.agent === 'claude' &&
+            session.capabilities.selfChecks['SC-C11'] === 'fallback';
+          const codexFallback = session.agent === 'codex' &&
+            session.capabilities.selfChecks['SC-X12'] === 'fallback';
+          send(encoder.encode(multilineEnter(session.agent,
+            rebound ? 'backslash_cr' : codexFallback ? 'cr' : undefined)));
+        } else if (event.ctrlKey && key === 'v') {
+          return false; // Let the browser dispatch the paste event.
+        } else {
+          return true;
+        }
+        event.preventDefault();
+        return false;
+      });
+
+      function paste(event: ClipboardEvent) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const text = event.clipboardData?.getData('text/plain');
+        if (text && (!needsPasteConfirmation(text) || window.confirm('Paste this large block into the terminal?'))) {
+          terminal.paste(text);
+        }
+      }
+      host.addEventListener('paste', paste, true);
+
+      function refit() {
+        if (!focused || stopped || !session.live) return;
+        fit.fit();
+        const size = { cols: terminal.cols, rows: terminal.rows };
+        const key = [size.cols, size.rows].join('x');
+        if (stream && key !== lastSize) {
+          lastSize = key;
+          void stream.resize(size).catch(() => { if (!stopped) error = true; });
+        }
+      }
+      fitFocused = refit;
+      const resizes = new ResizeObserver(refit);
+      resizes.observe(host);
+      if (focused) fit.fit();
+
+      const delivery = new TerminalDelivery({
+        schedule: requestAnimationFrame,
+        reset: () => terminal.reset(),
+        write: (bytes, done) => terminal.write(bytes, done),
+        ack: (seq) => { void stream?.ack(seq).catch(() => { if (!stopped) error = true; }); },
+      });
+      const queued: TerminalFrame[] = [];
+      stop = () => {
+        stopped = true;
+        delivery.dispose();
+        resizes.disconnect();
+        host.removeEventListener('paste', paste, true);
+        querySuppression.dispose();
+        terminal.dispose();
+        void stream?.close().catch(() => {});
+        fitFocused = () => {};
+        focusTerminal = () => {};
+      };
+      try {
+        const result = await attachTerminal({
+          sessionId: session.sessionId, resize: focused && session.live,
+          size: { cols: terminal.cols, rows: terminal.rows },
+        }, (frame) => {
+          if (stopped) return;
+          if (stream) delivery.push(frame);
+          else queued.push(frame);
+        });
+        if (stopped) {
+          await result.close();
+          return;
+        }
+        lastSize = [result.info.cols, result.info.rows].join('x');
+        terminal.resize(result.info.cols, result.info.rows);
+        stream = result;
+        for (const frame of queued.splice(0)) delivery.push(frame);
+        if (focused) terminal.focus();
+      } catch {
+        if (!stopped) error = true;
+      }
+    }
+
+    function start() {
+      error = false;
+      void show().catch(() => { if (!disposed) error = true; });
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        clearTimeout(hiddenTimer);
+        if (!visible) {
+          visible = true;
+          start();
+        }
+      } else {
+        clearTimeout(hiddenTimer);
+        hiddenTimer = setTimeout(() => {
+          visible = false;
+          stop();
+        }, 30_000);
+      }
+    });
+    observer.observe(host);
+    start();
+    return () => {
+      disposed = true;
+      clearTimeout(hiddenTimer);
+      observer.disconnect();
+      stop();
+    };
+  });
+</script>
+
+<div class="terminal-shell" data-session-id={session.sessionId}>
+  {#if searching}
+    <label class="terminal-search">
+      Find in scrollback
+      <input bind:this={searchInput} onkeydown={(event) => {
+        if (event.key === 'Enter') search(event.currentTarget.value);
+        if (event.key === 'Escape') {
+          searching = false;
+          focusTerminal();
+        }
+      }} />
+    </label>
+  {/if}
+  {#if error}<p class="terminal-error" role="status">Terminal connection unavailable.</p>{/if}
+  <div class="terminal-host" bind:this={host}></div>
+</div>
+
+<style>
+  .terminal-shell { position: relative; display: grid; min-height: 14rem; min-width: 0; flex: 1; overflow: hidden; }
+  .terminal-host { position: absolute; inset: 0; overflow: hidden; background: #11151b; }
+  .terminal-search, .terminal-error { z-index: 1; padding: 0.35rem; background: #171d25; }
+  .terminal-search { position: absolute; right: 0.5rem; top: 0.5rem; }
+</style>

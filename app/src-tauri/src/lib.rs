@@ -154,6 +154,23 @@ async fn rpc(
 }
 
 #[tauri::command]
+async fn term_attach_channel(
+    params: Value,
+    on_frame: Channel<tauri::ipc::Response>,
+    bridge: State<'_, Arc<DaemonBridge>>,
+) -> Result<Value, String> {
+    bridge
+        .attach_terminal(
+            params,
+            Arc::new(move |bytes| {
+                let _ = on_frame.send(tauri::ipc::Response::new(bytes));
+            }),
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn term_open_channel(
     stream_id: u32,
     on_frame: Channel<Vec<u8>>,
@@ -183,10 +200,11 @@ async fn term_close_channel(
 async fn term_send_input(
     stream_id: u32,
     data: Vec<u8>,
+    connection_generation: u64,
     bridge: State<'_, Arc<DaemonBridge>>,
 ) -> Result<(), String> {
     bridge
-        .send_term_input(stream_id, data)
+        .send_term_input(stream_id, data, connection_generation)
         .await
         .map_err(|e| e.to_string())
 }
@@ -195,12 +213,26 @@ async fn term_send_input(
 async fn term_send_ack(
     stream_id: u32,
     acked_seq: u64,
+    connection_generation: u64,
     bridge: State<'_, Arc<DaemonBridge>>,
 ) -> Result<(), String> {
     bridge
-        .send_term_ack(stream_id, acked_seq)
+        .send_term_ack(stream_id, acked_seq, connection_generation)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn term_control(
+    stream_id: u32,
+    connection_generation: u64,
+    size: Option<sb_protocol::TermSize>,
+    bridge: State<'_, Arc<DaemonBridge>>,
+) -> Result<(), String> {
+    bridge
+        .terminal_control(stream_id, connection_generation, size)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Builds the configured Tauri 2 application builder with Switchbay's v0.1 desktop plugins and IPC bridge.
@@ -254,9 +286,11 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
         .invoke_handler(tauri::generate_handler![
             rpc,
             term_open_channel,
+            term_attach_channel,
             term_close_channel,
             term_send_input,
             term_send_ack,
+            term_control,
             notify_set_focus,
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
