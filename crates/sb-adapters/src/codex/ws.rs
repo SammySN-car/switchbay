@@ -145,6 +145,7 @@ pub enum Request {
     Resume,
     Unsubscribe,
     Interrupt,
+    StartTurn,
 }
 
 impl Request {
@@ -155,6 +156,7 @@ impl Request {
             Self::Resume => "thread/resume",
             Self::Unsubscribe => "thread/unsubscribe",
             Self::Interrupt => "turn/interrupt",
+            Self::StartTurn => "turn/start",
         }
     }
 }

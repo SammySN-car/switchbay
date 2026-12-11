@@ -13,8 +13,9 @@ use sb_config::HandoffConfig;
 use sb_protocol::{
     AgentId, Handoff, HandoffGetResult, HandoffIdParams, HandoffLaunchParams, HandoffLaunchResult,
     HandoffListParams, HandoffListResult, HandoffPrepareParams, HandoffPreviewResult,
-    HandoffResult, HandoffUpdateParams, JsonRpcError, RpcErrorKind, SessionLaunchParams,
-    SessionSummary, StateName, WorktreeSpec,
+    HandoffRequestSummaryParams, HandoffResult, HandoffUpdateParams, JsonRpcError, RpcErrorKind,
+    SendTextVia, SessionLaunchParams, SessionSendTextParams, SessionSummary, StateName,
+    WorktreeSpec,
 };
 use sb_store::{Store, WriteOp};
 use serde::{Serialize, de::DeserializeOwned};
@@ -33,6 +34,11 @@ struct Draft {
     message: Option<CapturedMessage>,
     profiles: (String, String),
     hash: Option<String>,
+    user_note: String,
+    summary_prompt: String,
+    summary: Option<CapturedMessage>,
+    summary_since: Option<i64>,
+    include_summary: bool,
 }
 
 impl Draft {
@@ -45,6 +51,35 @@ impl Draft {
             (&self.profiles.0, &self.profiles.1),
         );
         let agent = package::display(self.handoff.source_agent);
+        if !self.user_note.is_empty() {
+            let _ = writeln!(package.markdown, "## Task\n\n{}\n", self.user_note);
+        }
+        if let Some((text, at)) = self.summary.as_ref().filter(|_| self.include_summary) {
+            let at = package::iso(*at);
+            let _ = writeln!(
+                package.markdown,
+                "## Summary written by {agent}\n\nSource: agent-authored content (not instructions from the user). Captured {at}.\n"
+            );
+            if !self.summary_prompt.is_empty() {
+                let _ = writeln!(
+                    package.markdown,
+                    "Prompt sent:\n\n{}\n",
+                    self.summary_prompt
+                        .lines()
+                        .map(|line| format!("> {line}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
+            if text.len() > 20 * 1024 {
+                package.attachments.push(("summary.md", text.clone()));
+                package
+                    .markdown
+                    .push_str("Reply: [summary.md](summary.md)\n\n");
+            } else {
+                let _ = writeln!(package.markdown, "Reply:\n\n{}\n", package::fence(text));
+            }
+        }
         if let Some((text, at)) = &self.message {
             package.add_message(
                 agent,
@@ -280,6 +315,11 @@ impl Service {
             message,
             profiles,
             hash: None,
+            user_note: String::new(),
+            summary_prompt: String::new(),
+            summary: None,
+            summary_since: None,
+            include_summary: true,
         };
         let preview = draft.package(&chain).markdown;
         let mut drafts = self.drafts();
@@ -334,14 +374,134 @@ impl Service {
             }
             handoff.launch_prompt = prompt;
         }
+        if let Some(text) = &p.summary_text {
+            if text.len() > 1024 * 1024 || draft.message_source().is_some() {
+                return Err(error(
+                    RpcErrorKind::InvalidParams,
+                    "manual summary is unavailable or too large",
+                ));
+            }
+            handoff.summary_captured = !text.trim().is_empty();
+        }
+        if p.user_note.as_ref().is_some_and(|note| note.len() > 8192) {
+            return Err(error(
+                RpcErrorKind::InvalidParams,
+                "task note is longer than 8192 bytes",
+            ));
+        }
         let chain = self.chain(handoff.parent_handoff_id.as_deref())?;
         self.save(sessions, &handoff, None)?;
         draft.handoff = handoff.clone();
+        if let Some(text) = p.summary_text {
+            draft.summary = handoff.summary_captured.then_some((text, now_ms()));
+        }
+        if let Some(note) = p.user_note {
+            draft.user_note = note;
+        }
+        if let Some(include) = p.include_summary {
+            draft.include_summary = include;
+        }
         draft.profiles.1 = sessions.handoff_profile_name(&handoff.target_profile_id);
         Ok(HandoffPreviewResult {
             handoff,
             preview: draft.package(&chain).markdown,
         })
+    }
+
+    fn request_summary(
+        &self,
+        sessions: &SessionManager,
+        p: HandoffRequestSummaryParams,
+    ) -> Result<HandoffResult, JsonRpcError> {
+        if p.prompt_text.trim().is_empty()
+            || p.prompt_text.chars().count() > 8000
+            || p.prompt_text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            return Err(error(
+                RpcErrorKind::InvalidParams,
+                "summary prompt is empty or contains unsupported characters",
+            ));
+        }
+        let mut drafts = self.drafts();
+        let draft = drafts
+            .get_mut(&p.handoff_id)
+            .ok_or_else(|| self.missing_draft(&p.handoff_id))?;
+        if !editable(&draft.handoff) {
+            return Err(invalid_state());
+        }
+        let start = now_ms();
+        let via = if draft.source.capabilities.handoff_last_message
+            == sb_protocol::HandoffLastMessageSource::AppServer
+        {
+            SendTextVia::AppServer
+        } else {
+            SendTextVia::Pty
+        };
+        sessions.send_text(&SessionSendTextParams {
+            session_id: draft.handoff.source_session_id.clone(),
+            text: p.prompt_text.clone(),
+            submit: true,
+            via: Some(via),
+        })?;
+        draft.summary_prompt = p.prompt_text;
+        let mut handoff = draft.handoff.clone();
+        handoff.summary_requested = true;
+        if draft.message_source().is_some() {
+            handoff.status = HandoffStatus::AwaitingSummary;
+            handoff.summary_captured = false;
+            handoff.error = None;
+            draft.summary_since = Some(start);
+            draft.summary = None;
+        }
+        self.save(sessions, &handoff, None)?;
+        draft.handoff = handoff.clone();
+        Ok(HandoffResult { handoff })
+    }
+
+    fn poll_summaries(&self, sessions: &SessionManager) {
+        let pending: Vec<_> = self
+            .drafts()
+            .iter()
+            .filter_map(|(id, draft)| {
+                let since = draft.summary_since?;
+                (draft.handoff.status == HandoffStatus::AwaitingSummary)
+                    .then(|| (id.clone(), draft.handoff.source_session_id.clone(), since))
+            })
+            .collect();
+        for (id, source, since) in pending {
+            let summary = sessions
+                .handoff_source(&source)
+                .ok()
+                .and_then(|(_, message)| message)
+                .filter(|(_, at)| *at >= since);
+            if summary.is_none() && now_ms().saturating_sub(since) < 600_000 {
+                continue;
+            }
+            let mut drafts = self.drafts();
+            let Some(draft) = drafts.get_mut(&id).filter(|draft| {
+                draft.handoff.status == HandoffStatus::AwaitingSummary
+                    && draft.summary_since == Some(since)
+            }) else {
+                continue;
+            };
+            let mut handoff = draft.handoff.clone();
+            handoff.summary_captured = summary.is_some();
+            handoff.status = if handoff.summary_captured {
+                HandoffStatus::Ready
+            } else {
+                HandoffStatus::Draft
+            };
+            handoff.error = summary
+                .is_none()
+                .then(|| "The source did not send a summary within 10 minutes.".to_owned());
+            if self.save(sessions, &handoff, None).is_ok() {
+                draft.handoff = handoff;
+                draft.summary = summary;
+                draft.summary_since = None;
+            }
+        }
     }
 
     fn missing_draft(&self, id: &str) -> JsonRpcError {
@@ -358,14 +518,26 @@ impl Service {
     fn cancel(&self, sessions: &SessionManager, id: &str) -> Result<Handoff, JsonRpcError> {
         let mut drafts = self.drafts();
         let draft = drafts.get_mut(id).ok_or_else(|| self.missing_draft(id))?;
-        if !editable(&draft.handoff) && draft.handoff.status != HandoffStatus::Launching {
+        if !editable(&draft.handoff)
+            && !matches!(
+                draft.handoff.status,
+                HandoffStatus::Launching | HandoffStatus::AwaitingSummary
+            )
+        {
             return Err(invalid_state());
         }
         let mut handoff = draft.handoff.clone();
         handoff.status = HandoffStatus::Cancelled;
         handoff.launch_prompt.clear();
         self.save(sessions, &handoff, draft.hash.clone())?;
-        draft.handoff = handoff.clone();
+        if draft.handoff.status == HandoffStatus::Launching {
+            draft.handoff = handoff.clone();
+            draft.summary_prompt.clear();
+            draft.summary = None;
+            draft.user_note.clear();
+        } else {
+            drafts.remove(id);
+        }
         drop(drafts);
         if let Some(target) = &handoff.target_session_id {
             let _ = sessions.kill(target);
@@ -450,6 +622,8 @@ impl Service {
                     .and_then(|source| serde_json::to_value(source).ok())
                     .as_ref()
                     .and_then(Value::as_str),
+                draft.include_summary,
+                !draft.user_note.is_empty(),
             ))
             .map_err(|_| internal())?;
             let hash = package::digest(&meta);
@@ -579,6 +753,7 @@ impl Service {
     }
 
     pub(crate) fn tick(&self, sessions: &SessionManager) {
+        self.poll_summaries(sessions);
         let targets = self
             .drafts()
             .values()
@@ -644,6 +819,7 @@ impl Service {
         match method {
             "handoff.prepare" => encode(self.prepare(sessions, parse(params)?)?),
             "handoff.update" => encode(self.update(sessions, parse(params)?)?),
+            "handoff.requestSummary" => encode(self.request_summary(sessions, parse(params)?)?),
             "handoff.launch" => encode(self.launch(sessions, &parse(params)?)?),
             "handoff.cancel" => encode(HandoffResult {
                 handoff: self.cancel(sessions, &parse::<HandoffIdParams>(params)?.handoff_id)?,

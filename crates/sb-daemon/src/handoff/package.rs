@@ -234,6 +234,8 @@ pub(super) fn metadata(
     source: &SessionSummary,
     git: &GitContext,
     message: Option<&str>,
+    include_summary: bool,
+    has_note: bool,
 ) -> Value {
     json!({
         "schema": "switchbay.handoff/1",
@@ -250,7 +252,7 @@ pub(super) fn metadata(
             "repoRoot": git.root, "worktree": h.worktree_path,
             "branch": h.branch, "head": h.head_commit, "dirtyCount": h.dirty_count,
         },
-        "content": {"lastMessage": message, "summary": false, "userNote": false},
+        "content": {"lastMessage": message, "summary": h.summary_captured && include_summary, "userNote": has_note},
         "switchbayVersion": env!("CARGO_PKG_VERSION"),
     })
 }

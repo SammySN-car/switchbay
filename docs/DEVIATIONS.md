@@ -298,4 +298,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### U-09 — Command routing
 
 - E2E-05 is deferred until the E2E harness task. The palette exposes navigation and terminal commands. Approval decision gestures stay in the inbox.
+
+### U-12 — Handoff dialog
+
+- E2E-06 stays deferred until the E2E harness task.
+- The dialog submits the optional task note and pasted agent summary through `handoff.update` as `userNote` and `summaryText`. Both stay in draft memory until package creation. Return packages and the chain board remain later tasks.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.

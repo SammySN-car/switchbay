@@ -21,6 +21,8 @@
   import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
   import { keyboard } from '../lib/commands/preferences';
   import TimelineDrawer from '../lib/timeline/Drawer.svelte';
+  import HandoffDialog from '../lib/handoff/Dialog.svelte';
+  import type { HandoffReason } from '../lib/protocol/generated';
   import pkg from '../../package.json';
 
   let {
@@ -41,6 +43,7 @@
   let showPalette = $state(false);
   let timelineId = $state<string>();
   let handoffId = $state<string>();
+  let handoffReason = $state<HandoffReason>('manual');
   let mru = $state<string[]>([]);
   let cycling = false;
   const terminals: Record<string, string> = {
@@ -72,6 +75,11 @@
   function jumpWaiting() {
     const id = nextWaiting(fleet, $layout.focused);
     if (id) layout.focusSession(id);
+  }
+
+  function handoff(id: string, reason: HandoffReason = 'manual') {
+    handoffReason = reason;
+    handoffId = id;
   }
 
   $effect(() => {
@@ -140,7 +148,7 @@
     ];
     if (focused && $sessions[focused]) active.push(
       { id: 'timeline', label: 'Toggle timeline drawer', run: () => timelineId = timelineId === focused ? undefined : focused },
-      { id: 'handoff', label: 'Hand off focused session', run: () => handoffId = focused },
+      { id: 'handoff', label: 'Hand off focused session', run: () => handoff(focused) },
       { id: 'seen', label: 'Mark seen', run: () => void rpc('session.markSeen', { sessionId: focused }).catch(() => {}) },
       ...Object.entries(terminals).map(([id, label]) => ({ id, label, run: () => terminal(id) })),
     );
@@ -191,7 +199,8 @@
     <Sidebar sessions={stores.sessions} {layout} />
     {#if $layout.screen === 'fleet'}
       <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
-        quotas={stores.quota} timelines={stores.timelines} {layout} ontimeline={(id) => timelineId = id} />
+        quotas={stores.quota} timelines={stores.timelines} {layout}
+        ontimeline={(id) => timelineId = id} onhandoff={handoff} />
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
     {:else}
@@ -214,8 +223,11 @@
 {#if showPalette}
   <Palette items={actions.filter((item) => item.id !== 'palette')} onclose={() => showPalette = false} />
 {/if}
-{#if handoffId}
-  <dialog open aria-label="Handoff"><p>Handoff editor is unavailable.</p><button type="button" onclick={() => handoffId = undefined}>Close handoff</button></dialog>
+{#if handoffId && $sessions[handoffId]}
+  {#key handoffId}
+    <HandoffDialog source={$sessions[handoffId]} reason={handoffReason} onclose={() => handoffId = undefined}
+      onlaunch={(session) => { sessionLaunched(session); handoffId = undefined; }} />
+  {/key}
 {/if}
 
 <style>

@@ -434,6 +434,11 @@ enum Control {
         sent: oneshot::Sender<()>,
     },
     Unsubscribe(String),
+    StartTurn {
+        thread: String,
+        text: String,
+        reply: oneshot::Sender<bool>,
+    },
 }
 
 impl Remote {
@@ -546,6 +551,20 @@ impl Remote {
 
     pub fn schedule_unsubscribe(&self, thread: String) {
         let _ = self.commands.try_send(Control::Unsubscribe(thread));
+    }
+
+    pub async fn start_turn(&self, thread: String, text: String) -> bool {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .try_send(Control::StartTurn {
+                thread,
+                text,
+                reply,
+            })
+            .is_ok()
+            && timeout(Duration::from_secs(4), result)
+                .await
+                .is_ok_and(|r| r.unwrap_or(false))
     }
 
     pub async fn stop(&self) {
@@ -753,6 +772,7 @@ impl Drop for Requests {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn drive_connection(
     mut client: Client,
     threads: &mut lifecycle::Threads,
@@ -848,6 +868,13 @@ async fn drive_connection(
                     }
                     Some(Control::Unsubscribe(thread)) => {
                         Server::unsubscribe(&mut client, &thread).await;
+                    }
+                    Some(Control::StartTurn { thread, text, reply }) => {
+                        if !reply.is_closed() && requests.subscribed.contains(&thread) {
+                            let result = client.request(sb_adapters::codex::ws::Request::StartTurn,
+                                json!({"threadId": thread, "input":[{"type":"text", "text":text, "text_elements":[]}]})).await;
+                            let _ = reply.send(result.is_ok());
+                        }
                     }
                     None => return true,
                 },

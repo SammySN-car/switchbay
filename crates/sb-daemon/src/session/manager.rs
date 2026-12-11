@@ -386,6 +386,7 @@ fn run_capabilities(
         capabilities.codex_transport = Some(CodexTransport::None);
         if let Some(remote) = &started.run.remote {
             capabilities.codex_mode = Some(CodexMode::AppServer);
+            capabilities.handoff_last_message = HandoffLastMessageSource::AppServer;
             capabilities.codex_transport = Some(remote.server.kind());
             capabilities.status_sources.insert(0, Source::AppServer);
         }
@@ -4598,7 +4599,23 @@ impl SessionManager {
             ));
         }
         if p.via == Some(SendTextVia::AppServer) {
-            self.live_run(&p.session_id, |_| Ok(()))?;
+            let (remote, thread) = self.live_run(&p.session_id, |inner| {
+                Ok((
+                    inner.run.as_ref().and_then(|run| run.remote.clone()),
+                    inner.summary.agent_session_id.clone(),
+                ))
+            })?;
+            if let (Some(remote), Some(thread)) = (remote, thread)
+                && p.submit
+                && blocking(|| {
+                    tokio::runtime::Handle::current()
+                        .block_on(remote.start_turn(thread, p.text.clone()))
+                })
+            {
+                return Ok(SessionSendTextResult {
+                    via: SendTextVia::AppServer,
+                });
+            }
             return Err(rpc_err(
                 RpcErrorKind::Unavailable,
                 "this session has no app-server connection",

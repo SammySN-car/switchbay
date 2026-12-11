@@ -1891,6 +1891,12 @@
             "null"
           ]
         },
+        "summaryText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "targetAgent": {
           "anyOf": [
             {
@@ -1902,6 +1908,12 @@
           ]
         },
         "targetProfileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userNote": {
           "type": [
             "string",
             "null"
