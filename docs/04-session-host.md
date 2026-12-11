@@ -266,6 +266,16 @@ Per session:
 - **Persistence:** scrollback is in memory only. `terminal.persist_scrollback = false` by default; when true, on run exit the plain-text scrollback is written to `<data>\scrollback\<ses_id>\<run_id>.txt` (user-only DACL) and kept per retention ([10 §5](10-data-model.md#5-retention)). Secrets warning in [12 §5](12-security-privacy.md#5-handling-the-users-data).
 - **Titles:** OSC 0/2 (after §8.3 filtering) are captured (control characters stripped, ≤ 256 chars), passed to the adapter (`on_title`, used by Gemini, [05 §4.4](05-agent-adapters.md#44-hooks-and-status-mapping)) and surfaced as `term.titleChanged`.
 
+### 10.1 Power throttling (normative)
+
+At startup, after logging is set up, the daemon calls `SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, {Version 1, ControlMask EXECUTION_SPEED, StateMask 0})`. This opts it out of efficiency mode (EcoQoS). It does not change the priority class. Failure is logged (`power_throttling_opt_out_failed`) and ignored.
+
+**Why:** a windowless background process can be put in efficiency mode, which on hybrid CPUs runs it on efficiency cores. Measured on an i5-12450H with IT-PTY-08 (200 MB):
+- Efficiency mode on: VT ingestion 13.1–13.3 s, total 15.3–15.5 s on both hosts, so NFR-011 fails.
+- Opted out: ingestion 4.4–4.6 s, total 5.2–8.0 s.
+
+Pinning to the efficiency cores reproduces the slowdown; a below-normal or idle priority class does not. A laptop on battery is throttled by the OS in ways this does not override; NFR-011 is measured on AC power.
+
 ## 11. Resize
 
 - `term.resize` → `ResizePseudoConsole(hpc, COORD{X: cols, Y: rows})` → `vt100::Parser::set_size(rows, cols)`.

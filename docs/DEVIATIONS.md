@@ -120,5 +120,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - The reader thread made 82k `ReadFile` calls on inbox conhost (about 2.4 KB each) and 43k on OpenConsole (about 4.7 KB each). OpenConsole's larger reads are why it is faster.
   - The pipeline alone parses plain record text at about 49 MB/s in the debug profile and about 78 MB/s in release.
   - Inbox conhost inserts no escape sequences into this payload beyond about 0.3 per MB.
-- **Why the earlier WIP numbers were slow:** the WIP run measured 20.45 s on inbox and 14.15 s on OpenConsole, with 12–15 s of ingestion. That is about 3× the ingestion time of an unloaded machine, which points to CPU contention during that run, not the code. The test is timing-sensitive: on a heavily loaded machine it can still fail, so treat a failure as a reason to re-run unloaded before suspecting a regression.
+- **Why the earlier WIP numbers were slow (root cause found):** the WIP and baseline runs measured 15–20 s, with 12–15 s of ingestion. The runner had started the processes in Windows efficiency mode (EcoQoS), which on this hybrid CPU means efficiency cores.
+  - Forcing EcoQoS on in IT-PTY-08 reproduces it exactly: 13.1–13.3 s of ingestion and 15.3–15.5 s in total.
+  - Fix, a spec addition: the daemon opts out of execution-speed power throttling at startup (04 §10.1, `sb_pty::power`). IT-PTY-08 does the same, because the test process plays the daemon.
+  - A power cut during the run (the laptop on battery) may have added to the slowdown.
 - **Remaining margin and follow-up:** inbox conhost has about 20–25 % headroom. Parsing runs inline on the ConPTY reader thread, so read time and parse time add up. If a later task needs more headroom, move the vt100 mirror to its own thread fed in stream order. The responder already keys replies to stream position, so that move is safe.

@@ -991,6 +991,9 @@ async fn it_pty_08_two_hundred_mb_sustained_throughput() {
     const LIMIT: Duration = Duration::from_secs(10);
     const END: &[u8] = b"THROUGHPUT COMPLETE";
     let mut worst = Duration::ZERO;
+    // This process plays the daemon, which opts out of efficiency mode at startup (`04 §10.1`).
+    // Without it, a test runner that starts processes in EcoQoS measures 15 s, not 5–8 s.
+    sb_pty::power::opt_out_of_power_throttling().expect("opt out of EcoQoS like the daemon");
     for host in hosts() {
         let dir = fixture_dir();
         let expected_crc = write_records(&dir.path().join("large.txt"), RECORDS);

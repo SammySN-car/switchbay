@@ -349,6 +349,12 @@ fn run_daemon_inner(opts: &DaemonOptions) -> Result<(), LifecycleError> {
         .ok()
     };
 
+    // `04 §10.1`: a windowless daemon may be put in efficiency mode (EcoQoS), which halves
+    // terminal throughput on hybrid CPUs (NFR-011). Opt out; failure is non-fatal.
+    if let Err(err) = sb_pty::power::opt_out_of_power_throttling() {
+        tracing::warn!(event = "power_throttling_opt_out_failed", error = %err);
+    }
+
     let version = env!("CARGO_PKG_VERSION").to_string();
 
     // SC-H01: select the console host once per daemon (bundled OpenConsole next to

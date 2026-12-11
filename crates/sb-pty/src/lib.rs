@@ -3,6 +3,7 @@
 pub mod console_mode;
 pub mod direct;
 pub mod host;
+pub mod power;
 pub mod probe;
 pub mod quote;
 pub mod shim;
