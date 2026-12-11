@@ -7,6 +7,7 @@ use crate::osc::{HostTitleFilter, OscEvent, route};
 use crate::responder::{MirrorState, ModeSource, QueryKind, Theme, classify, reply};
 use crate::ring::RawRing;
 use crate::scan::{Scanner, Seq};
+use crate::snapshot::Snapshot;
 
 /// Default `terminal.scrollback_lines`.
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -174,6 +175,7 @@ pub struct VtPipeline {
     host: HostKind,
     theme: Theme,
     title_filter: HostTitleFilter,
+    title: Option<String>,
     cell_px: Option<(u16, u16)>,
     own: OwnModes,
     query_seen: bool,
@@ -203,6 +205,7 @@ impl VtPipeline {
             host: cfg.host,
             theme: cfg.theme,
             title_filter: cfg.title_filter,
+            title: None,
             cell_px: cfg.cell_px,
             own: OwnModes::default(),
             query_seen: false,
@@ -232,11 +235,18 @@ impl VtPipeline {
                 });
             }
         }
-        let mut tail = std::mem::take(&mut self.utf8_carry);
-        tail.extend_from_slice(&chunk[pos..]);
-        let keep = tail.len() - incomplete_utf8_tail(&tail);
-        self.parser.process(&tail[..keep]);
-        self.utf8_carry = tail.split_off(keep);
+        let tail = &chunk[pos..];
+        if self.utf8_carry.is_empty() {
+            let keep = tail.len() - incomplete_utf8_tail(tail);
+            self.parser.process(&tail[..keep]);
+            self.utf8_carry.extend_from_slice(&tail[keep..]);
+        } else {
+            let mut joined = std::mem::take(&mut self.utf8_carry);
+            joined.extend_from_slice(tail);
+            let keep = joined.len() - incomplete_utf8_tail(&joined);
+            self.parser.process(&joined[..keep]);
+            self.utf8_carry.extend_from_slice(&joined[keep..]);
+        }
         events
     }
 
@@ -299,6 +309,9 @@ impl VtPipeline {
             }
             Seq::Osc(o) => {
                 let ev = route(o, &self.title_filter)?;
+                if let OscEvent::Title(title) = &ev {
+                    self.title = Some(title.clone());
+                }
                 if let OscEvent::Osc7501(r) = &ev
                     && r.is_root()
                 {
@@ -314,6 +327,34 @@ impl VtPipeline {
     /// `term.resize` → `set_size(rows, cols)` (`04 §11`).
     pub fn resize(&mut self, rows: u16, cols: u16) {
         self.parser.set_size(nz(rows), nz(cols));
+    }
+
+    /// Captures the mirror, its metadata, and its output offset together. Rendering can take
+    /// place after releasing the pipeline's owning lock.
+    #[must_use]
+    pub fn capture_snapshot(&self, replay_lines: u16) -> Snapshot {
+        let screen = self.screen().clone();
+        let (rows, cols) = screen.size();
+        Snapshot {
+            seq: self.ring.end_seq(),
+            title: self.title.clone(),
+            rows: rows.get(),
+            cols: cols.get(),
+            screen,
+            replay_lines,
+            focus_events: self.own.focus_events,
+            autowrap: self.own.autowrap,
+            pending: self
+                .scanner
+                .pending_prefix()
+                .unwrap_or_else(|| self.utf8_carry.clone()),
+        }
+    }
+
+    /// Last accepted title, with the pipeline's title filtering already applied.
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
     }
 
     /// Pushes a new theme (`config.set terminal.theme`).

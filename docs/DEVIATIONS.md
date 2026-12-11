@@ -99,3 +99,15 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - The handler table in `app/src/lib/stores/dispatch.ts` is typed as a mapped type over `NotificationMap`, so a method without a handler does not compile.
   - Stores use `svelte/store` (writable/derived), so plain `.ts` modules can use them and vitest can test them without a component. Unknown methods are ignored, and `handleNotification` returns `false` for them, so an older UI keeps working with a newer daemon.
 - **Why:** this adds no new generator output. Vitest checks that the list has all 18 methods and that each has a handler.
+
+### C-08 — Terminal ordering and replay verification
+
+- **Spec reference:** [03 §2, §6.13, §8.2 and §10](03-ipc-protocol.md#8-terminal-byte-stream-channel), [04 §10](04-session-host.md#10-scrollback-and-reattach) and [01 §5, NFR-012](01-product-spec.md#5-non-functional-requirements).
+- **What we did:** Stop output at exactly 2 MiB outstanding, including when a frame must be split to fit the remaining credit. Queue `term.snapshotDone` with terminal frames. IT-PTY-07 uses the original recorded VT fixture in `spikes/results` and times 10,000-line reattachment through frame receipt and VT replay. Measuring the xterm.js draw requires U-03 and E2E-02.
+- **Why:** The IPC-04 ceiling in §10 takes precedence over the overshoot implied by §8.2. Moving `term.snapshotDone` to the general notification priority would let it overtake the snapshot bytes. The tracked spike fixture already contains the measured stream.
+
+### C-08 — NFR-011 throughput remains below the acceptance threshold
+
+- **Spec reference:** [01 §5, NFR-011](01-product-spec.md#5-non-functional-requirements), [04 IT-PTY-08](04-session-host.md#14-tests) and [14 §4.2 C-08](14-implementation-plan.md#42-core-daemon-c).
+- **Measurement:** The focused debug run transferred and checked all 200 MB through a real named pipe and ConPTY on both hosts. It took 20.45 s on inbox conhost and 14.15 s on OpenConsole. The VT ingestion path accounted for 15.26 s and 12.04 s, respectively. Cold 10,000-line reattachment through VT replay measured 123.5 ms and 128.5 ms p95. Actual window draw timing remains with U-03.
+- **Why C-08 remains open:** Neither host reached 20 MB/s with the pinned parser on this Windows machine. IT-PTY-08 still asserts the full rate and verifies the exact source payload checksum. The host can insert title and cursor VT sequences into the stream, so the test verifies reconstructed source records in addition to contiguous transport offsets.

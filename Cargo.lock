@@ -3432,6 +3432,7 @@ name = "sb-daemon"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "directories",
  "sb-config",
  "sb-ipc",
@@ -3439,6 +3440,7 @@ dependencies = [
  "sb-pty",
  "sb-state",
  "sb-store",
+ "sb-vt",
  "serde",
  "serde_json",
  "tempfile",
@@ -3531,7 +3533,10 @@ name = "sb-testkit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
+ "crc32fast",
  "futures-util",
+ "memchr",
  "proptest",
  "regex",
  "sb-daemon",
@@ -3545,6 +3550,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "vt100",
  "windows 0.101.0",
 ]
 
@@ -3552,6 +3558,7 @@ dependencies = [
 name = "sb-vt"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "proptest",
  "vt100",
 ]

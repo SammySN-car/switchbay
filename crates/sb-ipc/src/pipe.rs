@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
@@ -33,6 +33,8 @@ use crate::security::{
 pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum simultaneous pipe instances (`03 §1`: 16).
 pub const MAX_PIPE_INSTANCES: usize = 16;
+const TERMINAL_QUEUE_FRAMES: usize = 16;
+static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 /// `ERROR_PIPE_BUSY` Win32 code.
 const ERROR_PIPE_BUSY: i32 = 231;
 
@@ -82,22 +84,35 @@ pub trait RpcHandler: Send + Sync + 'static {
     ) -> Result<Value, JsonRpcError>;
 
     /// Handles an incoming `TERM_INPUT` binary frame.
-    fn on_term_input(&self, _stream_id: u32, _bytes: Bytes) {}
+    fn on_term_input(&self, _conn: &ConnectionHandle, _stream_id: u32, _bytes: Bytes) {}
 
     /// Handles an incoming `TERM_ACK` binary frame.
-    fn on_term_ack(&self, _stream_id: u32, _acked_seq: u64) {}
+    fn on_term_ack(&self, _conn: &ConnectionHandle, _stream_id: u32, _acked_seq: u64) {}
+
+    /// Starts work whose first frame must follow a successful RPC reply.
+    fn after_response(&self, _conn: &ConnectionHandle, _method: &str, _result: &Value) {}
+
+    /// Releases all work owned by the authenticated connection.
+    fn on_disconnect(&self, _conn: &ConnectionHandle) {}
 }
 
 /// Queued priority writer handle (`JsonResponse` > `JsonNotification` > `TermFrame`, `03 §2`).
 #[derive(Clone)]
 pub struct ConnectionHandle {
+    id: u64,
     tx_high: mpsc::UnboundedSender<Frame>,
     tx_mid: mpsc::UnboundedSender<Frame>,
-    tx_low: mpsc::UnboundedSender<Frame>,
+    tx_low: mpsc::Sender<TerminalFrame>,
     subscriptions: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ConnectionHandle {
+    /// Identifies the authenticated pipe instance for connection-local stream IDs.
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
     /// Enqueues a JSON-RPC response at highest writer priority.
     pub fn send_response(&self, resp: &JsonRpcResponse) {
         if let Ok(bytes) = serde_json::to_vec(resp) {
@@ -107,25 +122,84 @@ impl ConnectionHandle {
 
     /// Enqueues a JSON-RPC notification at medium priority.
     pub fn send_notification(&self, method: &str, params: Value) {
-        let note = JsonRpcNotification {
-            jsonrpc: "2.0".to_string(),
-            method: method.to_string(),
-            params,
-        };
-        if let Ok(bytes) = serde_json::to_vec(&note) {
-            let _ = self.tx_mid.send(Frame::Json(Bytes::from(bytes)));
+        if let Some(frame) = notification_frame(method, params) {
+            let _ = self.tx_mid.send(frame);
         }
     }
 
     /// Enqueues a `TERM_OUTPUT` or `TERM_SNAPSHOT` frame at terminal priority.
     pub fn send_term_frame(&self, frame: Frame) {
-        let _ = self.tx_low.send(frame);
+        let _ = self.tx_low.try_send(TerminalFrame {
+            frame,
+            cancelled: None,
+        });
+    }
+
+    /// Creates an ordered terminal sender for one attachment.
+    #[must_use]
+    pub fn terminal_sender(&self) -> TerminalSender {
+        TerminalSender {
+            queue: self.tx_low.clone(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// Returns subscribed notification topics on this connection.
     pub async fn subscriptions(&self) -> HashSet<String> {
         self.subscriptions.lock().await.clone()
     }
+}
+
+struct TerminalFrame {
+    frame: Frame,
+    cancelled: Option<Arc<AtomicBool>>,
+}
+
+/// A single attachment's frames, ordered with its snapshot completion notification.
+#[derive(Clone)]
+pub struct TerminalSender {
+    queue: mpsc::Sender<TerminalFrame>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl TerminalSender {
+    /// Queues a frame for this attachment, waiting only in its sender task.
+    pub async fn send_frame(&self, frame: Frame) -> bool {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.queue
+            .send(TerminalFrame {
+                frame,
+                cancelled: Some(Arc::clone(&self.cancelled)),
+            })
+            .await
+            .is_ok()
+    }
+
+    /// Queues a terminal notification behind all previously queued frames for the attachment.
+    pub async fn send_notification(&self, method: &str, params: Value) -> bool {
+        let Some(frame) = notification_frame(method, params) else {
+            return false;
+        };
+        self.send_frame(frame).await
+    }
+
+    /// Skips remaining queued frames when the attachment is detached.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+fn notification_frame(method: &str, params: Value) -> Option<Frame> {
+    let note = JsonRpcNotification {
+        jsonrpc: "2.0".to_string(),
+        method: method.to_string(),
+        params,
+    };
+    serde_json::to_vec(&note)
+        .ok()
+        .map(|bytes| Frame::Json(Bytes::from(bytes)))
 }
 
 /// Server configuration for [`NamedPipeServerListener`].
@@ -249,14 +323,18 @@ async fn spawn_priority_writer(
     mut writer: WriteHalf<NamedPipeServer>,
     mut rx_high: mpsc::UnboundedReceiver<Frame>,
     mut rx_mid: mpsc::UnboundedReceiver<Frame>,
-    mut rx_low: mpsc::UnboundedReceiver<Frame>,
+    mut rx_low: mpsc::Receiver<TerminalFrame>,
 ) {
     loop {
         let next = tokio::select! {
             biased;
             f = rx_high.recv() => f,
             f = rx_mid.recv() => f,
-            f = rx_low.recv() => f,
+            f = rx_low.recv() => match f {
+                Some(item) if item.cancelled.as_ref().is_none_or(|flag| !flag.load(Ordering::Relaxed)) => Some(item.frame),
+                Some(_) => continue,
+                None => None,
+            },
         };
         let Some(frame) = next else {
             break;
@@ -275,10 +353,11 @@ async fn serve_connection(
     let (mut reader, writer) = split(pipe);
     let (tx_high, rx_high) = mpsc::unbounded_channel();
     let (tx_mid, rx_mid) = mpsc::unbounded_channel();
-    let (tx_low, rx_low) = mpsc::unbounded_channel();
+    let (tx_low, rx_low) = mpsc::channel(TERMINAL_QUEUE_FRAMES);
 
     let writer_task = tokio::spawn(spawn_priority_writer(writer, rx_high, rx_mid, rx_low));
     let conn = ConnectionHandle {
+        id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
         tx_high,
         tx_mid,
         tx_low,
@@ -305,16 +384,17 @@ async fn serve_connection(
                     conn.send_response(&err_resp(-1, RpcErrorKind::ParseError, "invalid JSON-RPC"));
                 }
             },
-            Frame::TermInput { stream_id, bytes } => handler.on_term_input(stream_id, bytes),
+            Frame::TermInput { stream_id, bytes } => handler.on_term_input(&conn, stream_id, bytes),
             Frame::TermAck {
                 stream_id,
                 acked_seq,
-            } => handler.on_term_ack(stream_id, acked_seq),
+            } => handler.on_term_ack(&conn, stream_id, acked_seq),
             Frame::TermOutput { .. } | Frame::TermSnapshot { .. } => {}
         }
     }
 
-    drop(conn);
+    handler.on_disconnect(&conn);
+    writer_task.abort();
     let _ = writer_task.await;
 }
 
@@ -430,7 +510,13 @@ async fn dispatch_authenticated_rpc(
     }
 
     match handler.handle_request(conn, &req.method, req.params) {
-        Ok(result) => conn.send_response(&ok_resp(req.id, result)),
+        Ok(result) => {
+            let response = ok_resp(req.id, result);
+            conn.send_response(&response);
+            if let Some(result) = &response.result {
+                handler.after_response(conn, &req.method, result);
+            }
+        }
         Err(err) => conn.send_response(&JsonRpcResponse {
             jsonrpc: "2.0".to_string(),
             id: req.id,

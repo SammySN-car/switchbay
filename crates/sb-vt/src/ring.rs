@@ -85,6 +85,14 @@ impl RawRing {
     /// # Errors
     /// [`Evicted`] when `from_seq` is older than the oldest retained byte.
     pub fn read_from(&self, from_seq: u64) -> Result<Vec<u8>, Evicted> {
+        self.read_chunk(from_seq, usize::MAX)
+    }
+
+    /// Copies at most `limit` retained bytes starting at the requested absolute offset.
+    ///
+    /// # Errors
+    /// [`Evicted`] when the requested offset precedes the retained range.
+    pub fn read_chunk(&self, from_seq: u64, limit: usize) -> Result<Vec<u8>, Evicted> {
         if from_seq < self.start_seq {
             return Err(Evicted {
                 oldest: self.start_seq,
@@ -93,7 +101,16 @@ impl RawRing {
         let end = self.end_seq();
         let from = from_seq.min(end);
         let offset = usize::try_from(from - self.start_seq).unwrap_or(usize::MAX);
-        Ok(self.buf.range(offset..).copied().collect())
+        let len = limit.min(self.buf.len() - offset);
+        let (first, second) = self.buf.as_slices();
+        let from_first = len.min(first.len().saturating_sub(offset));
+        let mut bytes = Vec::with_capacity(len);
+        if from_first > 0 {
+            bytes.extend_from_slice(&first[offset..offset + from_first]);
+        }
+        let second_offset = offset.saturating_sub(first.len());
+        bytes.extend_from_slice(&second[second_offset..second_offset + len - from_first]);
+        Ok(bytes)
     }
 }
 
@@ -110,6 +127,9 @@ mod tests {
         assert_eq!(r.push(b"ij"), 8);
         assert_eq!(r.start_seq(), 2);
         assert_eq!(r.end_seq(), 10);
+        assert_eq!(r.read_chunk(6, 3).expect("wraparound"), b"ghi");
+        assert_eq!(r.read_chunk(9, 20).expect("last byte"), b"j");
+        assert_eq!(r.read_chunk(3, 0).expect("empty"), b"");
         assert_eq!(r.read_from(1), Err(Evicted { oldest: 2 }));
         assert_eq!(r.read_from(10).expect("end"), b"");
         assert_eq!(r.read_from(99).expect("past end"), b"");

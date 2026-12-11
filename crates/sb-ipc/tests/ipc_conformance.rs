@@ -270,16 +270,16 @@ async fn ipc_04_flow_control_2mib_window_and_snapshot_resync() {
     assert_eq!(FLOW_WINDOW_BYTES, 2 * 1024 * 1024);
 
     let mut tracker = TermFlowTracker::new(1, 0);
-    // Send 2 MiB + 1 byte -> enters paused state after exceeding 2 MiB unacked.
+    // Fill the window without allowing a frame to overshoot it.
     let one_mib = Bytes::from(vec![b'x'; 1024 * 1024]);
     assert!(tracker.try_prepare_output(one_mib.clone()).is_some());
-    assert!(tracker.try_prepare_output(one_mib).is_some());
     assert!(
         tracker
-            .try_prepare_output(Bytes::from_static(b"!"))
-            .is_some()
+            .try_prepare_output(Bytes::from(vec![b'x'; 1024 * 1024 + 1]))
+            .is_none()
     );
-    assert!(!tracker.can_send(), "window > 2 MiB must pause output");
+    assert!(tracker.try_prepare_output(one_mib).is_some());
+    assert!(!tracker.can_send(), "a full 2 MiB window must pause output");
     assert!(
         tracker
             .try_prepare_output(Bytes::from_static(b"blocked"))
@@ -287,7 +287,7 @@ async fn ipc_04_flow_control_2mib_window_and_snapshot_resync() {
     );
 
     // Ack catches up -> output resumes.
-    tracker.on_ack(2 * 1024 * 1024 + 1);
+    tracker.on_ack(2 * 1024 * 1024);
     assert!(tracker.can_send());
     let resumed = tracker
         .try_prepare_output(Bytes::from_static(b"resumed"))

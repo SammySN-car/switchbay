@@ -191,6 +191,7 @@ struct DaemonRpcHandler {
     store: Arc<Store>,
     live_sessions: Arc<AtomicU32>,
     shutdown_tx: watch::Sender<bool>,
+    terminal: crate::term::TerminalService,
 }
 
 fn rpc_error(kind: RpcErrorKind, message: String) -> JsonRpcError {
@@ -204,7 +205,7 @@ fn rpc_error(kind: RpcErrorKind, message: String) -> JsonRpcError {
 impl RpcHandler for DaemonRpcHandler {
     fn handle_request(
         &self,
-        _conn: &ConnectionHandle,
+        conn: &ConnectionHandle,
         method: &str,
         params: Value,
     ) -> Result<Value, JsonRpcError> {
@@ -247,11 +248,30 @@ impl RpcHandler for DaemonRpcHandler {
                 serde_json::to_value(res)
                     .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
             }
+            "term.attach" | "term.detach" | "term.resize" | "term.snapshotText" => {
+                self.terminal.handle_request(conn, method, params)
+            }
             _ => Err(rpc_error(
                 RpcErrorKind::MethodNotFound,
                 format!("unknown method `{method}`"),
             )),
         }
+    }
+
+    fn after_response(&self, conn: &ConnectionHandle, method: &str, result: &Value) {
+        self.terminal.after_response(conn, method, result);
+    }
+
+    fn on_term_input(&self, conn: &ConnectionHandle, stream_id: u32, bytes: bytes::Bytes) {
+        self.terminal.on_term_input(conn, stream_id, bytes);
+    }
+
+    fn on_term_ack(&self, conn: &ConnectionHandle, stream_id: u32, acked_seq: u64) {
+        self.terminal.on_term_ack(conn, stream_id, acked_seq);
+    }
+
+    fn on_disconnect(&self, conn: &ConnectionHandle) {
+        self.terminal.on_disconnect(conn);
     }
 }
 
@@ -412,6 +432,7 @@ async fn run_async_loop(
         features: vec!["lifecycle".to_string()],
     });
     let handler: Arc<dyn RpcHandler> = Arc::new(DaemonRpcHandler {
+        terminal: crate::term::TerminalService::default(),
         version,
         cache_dir: paths.cache_dir(),
         store: Arc::clone(&store),

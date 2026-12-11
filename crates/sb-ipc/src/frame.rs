@@ -325,10 +325,17 @@ impl TermFlowTracker {
         }
     }
 
-    /// Returns `true` if `sent_seq - acked_seq <= window_bytes`.
+    /// Returns `true` when the stream has credit for more output.
     #[must_use]
     pub const fn can_send(&self) -> bool {
-        self.sent_seq.saturating_sub(self.acked_seq) <= self.window_bytes
+        self.available_credit() > 0
+    }
+
+    /// Returns the number of additional bytes permitted before the next acknowledgement.
+    #[must_use]
+    pub const fn available_credit(&self) -> u64 {
+        self.window_bytes
+            .saturating_sub(self.sent_seq.saturating_sub(self.acked_seq))
     }
 
     /// Advances `acked_seq` monotonically when receiving `TERM_ACK`.
@@ -340,13 +347,12 @@ impl TermFlowTracker {
 
     /// Returns a `TERM_OUTPUT` frame if within the 2 MiB flow window, or `None` when paused.
     pub fn try_prepare_output(&mut self, bytes: Bytes) -> Option<Frame> {
-        if !self.can_send() {
+        let len = u64::try_from(bytes.len()).ok()?;
+        if len == 0 || len > self.available_credit() {
             return None;
         }
         let seq = self.sent_seq;
-        self.sent_seq = self
-            .sent_seq
-            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        self.sent_seq = self.sent_seq.checked_add(len)?;
         Some(Frame::TermOutput {
             stream_id: self.stream_id,
             seq,

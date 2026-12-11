@@ -49,9 +49,13 @@ thiserror = { workspace = true }
 regex = { workspace = true }
 
 [dev-dependencies]
+bytes = { workspace = true }
+crc32fast = "1.5.6"
+memchr = { workspace = true }
 proptest = { workspace = true }
 sb-daemon = { path = "../sb-daemon" }
 sb-protocol = { path = "../sb-protocol" }
 sb-vt = { path = "../sb-vt" }
 tempfile = { workspace = true }
+vt100 = { workspace = true }
 windows = { workspace = true }

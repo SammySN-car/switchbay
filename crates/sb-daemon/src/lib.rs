@@ -8,4 +8,5 @@ pub mod logging;
 pub mod paths;
 pub mod selfcheck;
 pub mod session;
+pub mod term;
 pub mod timeline;

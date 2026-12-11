@@ -123,14 +123,42 @@ impl Scanner {
         Self::default()
     }
 
+    /// Recreates an unfinished sequence at an attach boundary. Completed sequences and
+    /// embedded controls whose effects are already in the mirror are omitted.
+    pub(crate) fn pending_prefix(&self) -> Option<Vec<u8>> {
+        let (introducer, body) = match &self.state {
+            State::Ground => return None,
+            State::Esc(inter) => (&[ESC][..], inter),
+            State::Csi { buf, .. } => (&[ESC, b'['][..], buf),
+            State::Osc { buf, .. } => (&[ESC, b']'][..], buf),
+            State::Str { kind, buf } => {
+                let mut prefix = vec![ESC, *kind];
+                prefix.extend(buf.iter().copied().filter(|b| *b >= 0x20 && *b != 0x7f));
+                return Some(prefix);
+            }
+        };
+        let mut prefix = Vec::with_capacity(introducer.len() + body.len());
+        prefix.extend_from_slice(introducer);
+        prefix.extend_from_slice(body);
+        Some(prefix)
+    }
+
     /// Scans `chunk`; returns each completed sequence with the chunk offset one past its last
     /// byte, in stream order.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<(usize, Seq)> {
         let mut out = Vec::new();
-        for (i, &b) in chunk.iter().enumerate() {
-            if let Some(seq) = self.step(b) {
-                out.push((i + 1, seq));
+        let mut offset = 0;
+        while offset < chunk.len() {
+            if matches!(self.state, State::Ground) {
+                let Some(next) = memchr::memchr2(ESC, BEL, &chunk[offset..]) else {
+                    break;
+                };
+                offset += next;
             }
+            if let Some(seq) = self.step(chunk[offset]) {
+                out.push((offset + 1, seq));
+            }
+            offset += 1;
         }
         out
     }

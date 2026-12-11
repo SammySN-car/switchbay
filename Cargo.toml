@@ -68,6 +68,7 @@ anyhow = "1.0.105"
 directories = "6.0.0"
 base64 = "0.23.1"
 regex = "1.13.2"
+memchr = "2.8.4"
 # UI shell
 tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-build = "2.8.0"
@@ -90,6 +91,24 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Keep the terminal parser fast in debug builds so integration tests and local panes
+# exercise the transport without spending most of their time in unoptimized parsing.
+[profile.dev.package.sb-vt]
+opt-level = 3
+codegen-units = 1
+
+[profile.dev.package.vt100]
+opt-level = 3
+codegen-units = 1
+
+[profile.dev.package.vte]
+opt-level = 3
+codegen-units = 1
+
+[profile.dev.package.unicode-width]
+opt-level = 3
+codegen-units = 1
 
 [profile.release]
 lto = "thin"

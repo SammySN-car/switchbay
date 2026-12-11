@@ -8,6 +8,7 @@ pub mod pipeline;
 pub mod responder;
 pub mod ring;
 pub mod scan;
+mod snapshot;
 
 pub use osc::{HostTitleFilter, Osc7501Record, OscEvent};
 pub use pipeline::{
@@ -15,4 +16,5 @@ pub use pipeline::{
 };
 pub use responder::{OSC7501_REPLY, QueryKind, Rgb, Theme};
 pub use ring::RawRing;
+pub use snapshot::Snapshot;
 pub use vt100;

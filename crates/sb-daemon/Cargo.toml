@@ -20,6 +20,8 @@ sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
 sb-state = { path = "../sb-state" }
 sb-store = { path = "../sb-store" }
+sb-vt = { path = "../sb-vt" }
+bytes = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

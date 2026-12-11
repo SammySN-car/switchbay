@@ -36,6 +36,8 @@ pub enum QueryKind {
 pub enum ScriptStep {
     /// Print text to stdout.
     Print { text: String },
+    /// Stream a fixture file to stdout without altering its bytes.
+    PrintFile { path: PathBuf },
     /// Emit an OSC 7501 record (`ESC ] 7501 ; k=v:... BEL`).
     Osc7501 { pairs: Vec<(String, String)> },
     /// Emit an OSC 9 notification (`ESC ] 9 ; <text> BEL`).
@@ -603,6 +605,12 @@ pub fn execute_script_with_io<R: Read, W: Write>(
             ScriptStep::Print { text } => {
                 writeln!(writer, "{text}")?;
                 writer.flush()?;
+            }
+            ScriptStep::PrintFile { path } => {
+                let mut file = std::fs::File::open(resolve_path(ctx, path))?;
+                let mut output = std::io::BufWriter::with_capacity(64 * 1024, &mut *writer);
+                std::io::copy(&mut file, &mut output)?;
+                output.flush()?;
             }
             ScriptStep::Osc7501 { pairs } => {
                 let encoded = pairs
