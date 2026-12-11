@@ -3,14 +3,143 @@
 //! Tauri 2 desktop shell for Switchbay (`U-01`).
 
 pub mod daemon_client;
+pub mod notify;
 pub mod payload;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use tauri::{Emitter, Manager, State, ipc::Channel};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, ipc::Channel};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::daemon_client::{DaemonBridge, DaemonUiConfig};
+use crate::notify::{Notifier, NotifySettings, ToastRequest, tray_ids, tray_tooltip};
+
+/// Tray icon ID.
+const TRAY_ID: &str = "main";
+
+type SharedNotifier = Arc<Mutex<Notifier>>;
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn with_notifier<R>(app: &AppHandle, f: impl FnOnce(&mut Notifier) -> R) -> Option<R> {
+    let shared = app.try_state::<SharedNotifier>()?;
+    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(f(&mut guard))
+}
+
+/// Shows toasts through `tauri-plugin-notification` (no action buttons, FR-206) and refreshes
+/// the tray tooltip.
+fn deliver(app: &AppHandle, toasts: &[ToastRequest]) {
+    for toast in toasts {
+        let mut builder = app
+            .notification()
+            .builder()
+            .id(toast.id)
+            .title(&toast.text.title)
+            .body(&toast.text.body);
+        if let Some(session_id) = &toast.session_id {
+            builder = builder.extra("sessionId", session_id);
+        }
+        let _ = builder.show();
+    }
+    refresh_tray(app);
+}
+
+fn refresh_tray(app: &AppHandle) {
+    let now = now_ms();
+    let Some(text) = with_notifier(app, |n| tray_tooltip(n.pending_count(), n.is_paused(now)))
+    else {
+        return;
+    };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Tray menu (`09 §9`): Show, Jump to next waiting, Pause notifications 1 h, Quit UI, Quit
+/// Switchbay. Jump and Quit Switchbay are handled by the webview (`sb://tray`), which owns the
+/// session list and the confirm dialog listing live sessions.
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, tray_ids::SHOW, "Show", true, None::<&str>)?;
+    let jump = MenuItem::with_id(
+        app,
+        tray_ids::JUMP_NEXT,
+        "Jump to next waiting",
+        true,
+        None::<&str>,
+    )?;
+    let pause = MenuItem::with_id(
+        app,
+        tray_ids::PAUSE_1H,
+        "Pause notifications 1 h",
+        true,
+        None::<&str>,
+    )?;
+    let quit_ui = MenuItem::with_id(
+        app,
+        tray_ids::QUIT_UI,
+        "Quit UI (sessions keep running)",
+        true,
+        None::<&str>,
+    )?;
+    let quit_all = MenuItem::with_id(
+        app,
+        tray_ids::QUIT_ALL,
+        "Quit Switchbay",
+        true,
+        None::<&str>,
+    )?;
+    let menu = Menu::with_items(app, &[&show, &jump, &pause, &quit_ui, &quit_all])?;
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip(tray_tooltip(0, false))
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            tray_ids::SHOW => show_main_window(app),
+            tray_ids::PAUSE_1H => {
+                let now = now_ms();
+                with_notifier(app, |n| n.pause(now));
+                refresh_tray(app);
+            }
+            tray_ids::QUIT_UI => app.exit(0),
+            id @ (tray_ids::JUMP_NEXT | tray_ids::QUIT_ALL) => {
+                show_main_window(app);
+                let _ = app.emit("sb://tray", json!({ "action": id }));
+            }
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+/// The webview reports which session its focus layout shows (no toast for it while the window
+/// is in the foreground, `09 §9`).
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri commands take `State` by value.
+fn notify_set_focus(session_id: Option<String>, notifier: State<'_, SharedNotifier>) {
+    notifier
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .set_focused_session(session_id);
+}
 
 #[tauri::command]
 async fn rpc(
@@ -79,21 +208,48 @@ async fn term_send_ack(
 pub fn create_builder() -> tauri::Builder<tauri::Wry> {
     let bridge = Arc::new(DaemonBridge::new(DaemonUiConfig::default()));
     let setup_bridge = Arc::clone(&bridge);
+    let notifier: SharedNotifier = Arc::new(Mutex::new(Notifier::new(NotifySettings::default())));
 
     tauri::Builder::default()
         .manage(bridge)
+        .manage(notifier)
         .setup(move |app| {
             let handle = app.handle().clone();
             let b = Arc::clone(&setup_bridge);
             tauri::async_runtime::spawn(async move {
                 b.set_notification_callback(Arc::new(move |method, params| {
+                    let toasts =
+                        with_notifier(&handle, |n| n.on_notification(method, &params, now_ms()))
+                            .unwrap_or_default();
+                    deliver(&handle, &toasts);
                     let _ =
                         handle.emit("sb://notify", json!({ "method": method, "params": params }));
                 }))
                 .await;
             });
+            build_tray(app.handle())?;
+            // Toast click (`tap`): bring the window forward and focus the toast's session.
+            let click = app.handle().clone();
+            let _ = app.notification().on_action(move |performed| {
+                if performed.action_id() != "tap" {
+                    return;
+                }
+                let target = performed.notification().and_then(|n| {
+                    with_notifier(&click, |notifier| notifier.session_for_toast(n.id())).flatten()
+                });
+                show_main_window(&click);
+                if let Some(Some(session_id)) = target {
+                    let _ = click.emit("sb://focus-session", json!({ "sessionId": session_id }));
+                }
+            });
             let _ = app.state::<Arc<DaemonBridge>>();
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                let focused = *focused;
+                with_notifier(window.app_handle(), |n| n.set_foreground(focused));
+            }
         })
         .invoke_handler(tauri::generate_handler![
             rpc,
@@ -101,6 +257,7 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             term_close_channel,
             term_send_input,
             term_send_ack,
+            notify_set_focus,
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
         .plugin(tauri_plugin_notification::init())

@@ -171,3 +171,14 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec reference:** [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c), [09](09-monitor-ui.md).
 - **What we did:** E2E-01/E2E-11 deferred until the E2E harness task. The C-09 daemon behaviour they exercise is covered by the sb-testkit integration tests (`c09_sessions.rs`, `ipc_contract.rs`) against the real `switchbayd.exe`.
 - **Why:** they need the WebdriverIO harness, which does not exist yet.
+
+### U-10 — Tray badge, toast click and settings source
+
+- **Spec reference:** [09 §9](09-monitor-ui.md#9-windows-toast-notifications), [14 §4.4 U-10](14-implementation-plan.md).
+- **What we did:**
+  - `app/src-tauri/src/notify.rs` holds the pure logic: toast triggers (entry into `NeedsYou` of any kind, `Error`, `Done` when `on_done`), title/body text (detail sanitised, credential-looking values redacted, capped at 80 chars), the rate limiter (one toast per state entry, one per session per 10 s, five per minute globally, then one "N more sessions need you" summary), "Pause notifications 1 h", and the tray tooltip. `lib.rs` feeds every daemon notification through it and shows the result with `tauri-plugin-notification` (no action buttons, FR-206).
+  - **Badge:** the Windows tray has no badge API, so the pending count is shown in the tray tooltip ("Switchbay: 3 sessions need you"); an icon overlay needs icon artwork (U-14).
+  - **Toast click → focus session:** each toast gets a notification ID that the notifier maps to its session; the plugin's `on_action` `tap` brings the window forward and emits `sb://focus-session {sessionId}` to the webview. On Windows the plugin reports a click only while the toast is on screen, not from the Action Center. The end-to-end click (E2E-11) is deferred with the E2E harness.
+  - **Settings:** `notifications.enabled` / `on_done` use their defaults until the UI reads config (U-13). The focused session comes from the webview (`notify_set_focus`), window foreground from `WindowEvent::Focused`.
+  - **Tray "Jump to next waiting" / "Quit Switchbay":** emitted to the webview as `sb://tray {action}`; the webview owns the session list and the confirm dialog that lists live sessions (U-09 / U-04).
+- **Why:** no new packages; tests never build the Tauri app, so no real toast fires and no system notification setting is touched.
