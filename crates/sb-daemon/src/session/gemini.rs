@@ -368,11 +368,22 @@ impl Worktree {
         name: &str,
         mode: WorktreeMode,
     ) -> Result<Self, JsonRpcError> {
+        Self::prepare_at(git, cwd, name, mode, ".gemini/worktrees")
+    }
+
+    pub fn prepare_codex(git: &Path, cwd: &Path, name: &str) -> Result<Self, JsonRpcError> {
+        Self::prepare_at(git, cwd, name, WorktreeMode::B, ".switchbay/worktrees")
+    }
+
+    fn prepare_at(
+        git: &Path,
+        cwd: &Path,
+        name: &str,
+        mode: WorktreeMode,
+        relative: &str,
+    ) -> Result<Self, JsonRpcError> {
         if !valid_worktree_name(name) {
-            return Err(invalid_params(
-                "worktree.name",
-                "invalid Gemini worktree name",
-            ));
+            return Err(invalid_params("worktree.name", "invalid worktree name"));
         }
         let branch = format!("worktree-{name}");
         run_git(git, cwd, &["check-ref-format", "--branch", &branch])?;
@@ -388,11 +399,11 @@ impl Worktree {
                 invalid_params("cwd", "Git did not report an absolute common directory")
             })?
             .to_owned();
-        let target = root.join(".gemini/worktrees").join(name);
+        let target = root.join(relative).join(name);
         if target.exists() || target.symlink_metadata().is_ok() {
             return Err(invalid_params(
                 "worktree.name",
-                "the Gemini worktree path already exists",
+                "the worktree path already exists",
             ));
         }
         if mode == WorktreeMode::B {
@@ -429,7 +440,7 @@ impl Worktree {
 }
 
 fn run_git(git: &Path, root: &Path, command: &[&str]) -> Result<String, JsonRpcError> {
-    let mut argv = vec!["--no-optional-locks", "-C"];
+    let mut argv = vec!["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"];
     let root = root.to_string_lossy();
     argv.push(&root);
     argv.extend_from_slice(command);
@@ -445,7 +456,7 @@ fn run_git(git: &Path, root: &Path, command: &[&str]) -> Result<String, JsonRpcE
         .ok_or_else(|| {
             rpc_err(
                 RpcErrorKind::LaunchFailed,
-                "Git could not prepare the Gemini worktree",
+                "Git could not prepare the worktree",
                 json!({"step":"worktree","win32Error":null}),
             )
         })

@@ -4,6 +4,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### X-02 — Readiness and remaining Codex app-server integration
+
+- **Spec references.** [05 §3.5](05-agent-adapters.md#35-app-server-client), [16 §4](16-runtime-self-checks.md#4-codex).
+- **Current behavior.** Startup probes the WebSocket upgrade. The secondary client sends `initialize` after the first root OSC record or the 15-second attach deadline, preserving Codex's first-initializer identity. SC-X04 validates the selected profile at that point and relaunches in TUI mode on mismatch. Startup does not send a pre-TUI `initialize`.
+- **Remaining.** VT-09 covers both transport paths and the detached/reattach cycle in fixtures. The full reconnect, identity and late-attach matrix still needs acceptance coverage.
+
 ### C-16 — Gemini status and consumer-login follow-up
 
 - **Spec references.** [05 §4.1–4.5](05-agent-adapters.md#4-gemini-cli-adapter), [SC-G06 and SC-G07](16-runtime-self-checks.md#5-gemini-cli).
@@ -12,7 +18,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-15 — Codex TUI mode and follow-up checks
 
 - **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
-- **Current behavior.** All Codex panes use `tui` with alert-only approvals pending X-02. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
+- **Current behavior.** X-02 adds app-server startup for eligible Codex panes and retains TUI fallback. Codex approvals stay alert-only until X-03. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
 
 ### C-13 — Claude approvals wait for C-18 (resolved)
 

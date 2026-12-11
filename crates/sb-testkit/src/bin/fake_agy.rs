@@ -19,9 +19,11 @@ fn main() -> anyhow::Result<()> {
 
     record_invocation_if_requested("fake-agy", &args)?;
 
-    let mut script_path = std::env::var_os("SB_TESTKIT_AGY_SCRIPT")
-        .or_else(|| std::env::var_os("SWITCHBAY_FAKE_SCRIPT"))
-        .map(PathBuf::from);
+    let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    if script_path.is_none() {
+        script_path = std::env::var_os("SB_TESTKIT_AGY_SCRIPT").map(PathBuf::from);
+    }
     let mut settings_path: Option<PathBuf> = None;
 
     let mut i = 0;

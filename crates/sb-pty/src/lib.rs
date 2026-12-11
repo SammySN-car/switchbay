@@ -10,8 +10,8 @@ pub mod shim;
 pub mod winenv;
 
 pub use direct::{
-    ConsoleHost, JobDrainOutcome, JobHandle, OwnedHandle, PtyError, PtySize, SpawnRequest,
-    SpawnedPty, spawn, spawn_with_host,
+    BackgroundChild, ConsoleHost, JobDrainOutcome, JobHandle, OwnedHandle, PtyError, PtySize,
+    SpawnRequest, SpawnedPty, spawn, spawn_with_host,
 };
 pub use host::{HostSelection, default_host, select_host};
 pub use probe::reset_inherited_ctrl_c_ignore;

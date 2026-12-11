@@ -1,5 +1,9 @@
 //! Codex interactive TUI adapter (05 §3.3–3.4).
 
+pub mod app_server;
+pub mod lifecycle;
+pub mod ws;
+
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -24,6 +28,7 @@ pub const ENV_REMOVE: &[&str] = &[
     "ZELLIJ*",
 ];
 
+#[derive(Clone, Copy)]
 pub struct Plan<'a> {
     pub resume: bool,
     pub thread: Option<&'a str>,

@@ -3,6 +3,7 @@
 mod agy;
 mod claude;
 mod codex;
+mod codex_server;
 pub mod env;
 mod gemini;
 pub mod ids;

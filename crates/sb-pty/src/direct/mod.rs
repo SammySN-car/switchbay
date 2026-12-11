@@ -1,5 +1,8 @@
 //! Normative `DirectConptyBackend` implementation (`04 §1.1`, `§1.2`, `§1.3`, `§5`).
 
+mod background;
+pub use background::BackgroundChild;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString, c_void};
 use std::io::{self, Read, Write};
@@ -122,6 +125,15 @@ impl OwnedHandle {
         } else {
             Ok(false)
         }
+    }
+
+    /// Terminates a process whose handle was returned by a spawn helper.
+    ///
+    /// # Errors
+    /// Returns a Win32 error if the process could not be terminated.
+    pub fn terminate_process(&self) -> Result<(), PtyError> {
+        // SAFETY: The caller received an owned process handle from CreateProcessW.
+        unsafe { TerminateProcess(self.0, 1) }.map_err(|e| launch_err("terminate_process", e))
     }
 
     /// Queries process exit code (`GetExitCodeProcess`).

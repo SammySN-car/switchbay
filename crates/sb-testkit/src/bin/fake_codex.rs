@@ -28,6 +28,27 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    #[cfg(debug_assertions)]
+    if let Some(helper) = std::env::var_os("SB_TESTKIT_CODEX_APP_SERVER")
+        && args.first().is_some_and(|arg| arg == "app-server")
+    {
+        if let Some(socket) = args
+            .windows(2)
+            .find(|w| w[0] == "--listen")
+            .and_then(|w| w[1].strip_prefix("unix://"))
+        {
+            let leaf = std::path::Path::new(socket)
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("socket leaf"))?;
+            std::fs::create_dir(leaf)?;
+        }
+        let status = std::process::Command::new(helper)
+            .args(&args[1..])
+            .args(["--thread", "01bf4e2c-c860-49ef-9eca-406754361cf5"])
+            .status()?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
+
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
     #[cfg(debug_assertions)]
     if script_path.is_none() {

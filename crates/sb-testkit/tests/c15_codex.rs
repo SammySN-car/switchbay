@@ -60,7 +60,7 @@ async fn codex_tui_launches_a_real_cmd_shim_and_captures_exit_id() {
         store.writer().flush().await.expect("persist test profile");
     }
     let config = format!(
-        "\n[agents.codex]\npath = {}\n[agents.codex.env]\nSB_TESTKIT_CODEX_SCRIPT = {}\nSB_TESTKIT_CODEX_ARGV = {}\n",
+        "\n[agents.codex]\nintegration = \"tui\"\npath = {}\n[agents.codex.env]\nSB_TESTKIT_CODEX_SCRIPT = {}\nSB_TESTKIT_CODEX_ARGV = {}\n",
         toml_lit(&shim.to_string_lossy()),
         toml_lit(&script.to_string_lossy()),
         toml_lit(&argv.to_string_lossy()),

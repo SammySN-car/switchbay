@@ -160,6 +160,19 @@ pub fn local_clock(millis: i64) -> Option<[u16; 6]> {
     ])
 }
 
+/// Windows build number for scoping capability cache entries to the host OS.
+#[must_use]
+pub fn windows_build_number() -> Option<String> {
+    reg_string(
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "CurrentBuildNumber",
+    )?
+    .into_string()
+    .ok()
+    .filter(|build| !build.is_empty() && build.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<OsString> {
     let sub = wide(OsStr::new(subkey));
     let val = wide(OsStr::new(value));

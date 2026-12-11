@@ -220,6 +220,7 @@ struct RunHandle {
     startup_retry: Option<RunPlan>,
     registry: Option<super::claude::RegistryWatch>,
     codex: Option<super::codex::Run>,
+    remote: Option<Arc<super::codex_server::Remote>>,
     gemini: Option<super::gemini::Run>,
     agy: Option<super::agy::Run>,
     cause: Arc<Mutex<EndCause>>,
@@ -237,6 +238,7 @@ struct SessionInner {
     run: Option<RunHandle>,
     /// `SC-H05`: processes left in the job after the direct child exited.
     lingering_job: Option<Arc<JobHandle>>,
+    detached_codex: Option<Arc<super::codex_server::Remote>>,
     last_output_at: Option<i64>,
     last_heuristic: Option<(StateName, Option<NeedsYouKind>, i64)>,
     heuristic: Option<HeuristicEvaluator>,
@@ -286,6 +288,7 @@ struct RunPlan {
     cwd: PathBuf,
     size: TermSize,
     initial_prompt: Option<String>,
+    detached_codex: Option<Arc<super::codex_server::Remote>>,
 }
 
 #[derive(Clone)]
@@ -316,6 +319,7 @@ struct Started {
     host_check: SelfCheckStatus,
     agent_version: Option<String>,
     hooks_active_by_design: bool,
+    codex_worktree: Option<super::gemini::Worktree>,
     hook_events: tokio::sync::mpsc::Receiver<HookDelivery>,
     io: RunIo,
 }
@@ -378,6 +382,11 @@ fn run_capabilities(
         capabilities.resume = true;
         capabilities.codex_mode = Some(CodexMode::Tui);
         capabilities.codex_transport = Some(CodexTransport::None);
+        if let Some(remote) = &started.run.remote {
+            capabilities.codex_mode = Some(CodexMode::AppServer);
+            capabilities.codex_transport = Some(remote.server.kind());
+            capabilities.status_sources.insert(0, Source::AppServer);
+        }
     }
     if let Some(agy) = &started.run.agy {
         capabilities.resume = true;
@@ -645,6 +654,7 @@ impl SessionManager {
                         transitions_seen: 0,
                         run: None,
                         lingering_job: None,
+                        detached_codex: None,
                         last_output_at: None,
                         last_heuristic: None,
                         heuristic: None,
@@ -939,6 +949,16 @@ impl SessionManager {
                         self.gemini_title(&mut inner, &mut outbox, title)
                     }
                     VtEvent::Osc(OscEvent::Osc7501(rec)) => {
+                        if rec.is_root()
+                            && rec
+                                .fields
+                                .iter()
+                                .any(|(key, value)| key == "app" && value == "codex")
+                            && let Some(remote) =
+                                inner.run.as_ref().and_then(|run| run.remote.as_ref())
+                        {
+                            remote.root.notify_one();
+                        }
                         if let Some(agy) = inner.run.as_mut().and_then(|run| run.agy.as_mut()) {
                             agy.osc_seen = true;
                             if rec.is_root()
@@ -2062,7 +2082,10 @@ impl SessionManager {
     pub fn sweep_runtime_dirs(&self) -> Vec<PathBuf> {
         let live: HashSet<String> = lock(&self.sessions)
             .values()
-            .filter(|e| lock(&e.inner).run.is_some())
+            .filter(|e| {
+                let inner = lock(&e.inner);
+                inner.run.is_some() || inner.detached_codex.is_some()
+            })
             .map(|e| e.id.clone())
             .collect();
         runtime::sweep(&self.cfg.paths.sessions_run_dir(), &live, now_ms())
@@ -2231,9 +2254,14 @@ impl SessionManager {
                     ),
                 )
             }
-            Some(WorktreeSpec::New { .. }) if p.agent == AgentId::Codex => {
-                (p.cwd.clone(), None, None)
-            }
+            Some(WorktreeSpec::New { name }) if p.agent == AgentId::Codex => (
+                p.cwd.clone(),
+                None,
+                Some(
+                    name.clone()
+                        .unwrap_or_else(|| super::ids::new_ulid().to_ascii_lowercase()),
+                ),
+            ),
             Some(WorktreeSpec::New { .. }) => {
                 return Err(rpc_err(
                     RpcErrorKind::Unavailable,
@@ -2319,6 +2347,7 @@ impl SessionManager {
             cwd: cwd.clone(),
             size: p.size,
             initial_prompt: p.initial_prompt.clone(),
+            detached_codex: None,
         };
         let started = match self.start_run(&session_id, &plan) {
             Ok(s) => s,
@@ -2349,10 +2378,9 @@ impl SessionManager {
             agent_version: started.agent_version.clone(),
             profile_id,
             cwd: started
-                .run
-                .gemini
+                .codex_worktree
                 .as_ref()
-                .and_then(|g| g.tree.as_ref())
+                .or_else(|| started.run.gemini.as_ref().and_then(|g| g.tree.as_ref()))
                 .map_or_else(
                     || cwd.to_string_lossy().into_owned(),
                     |tree| {
@@ -2368,10 +2396,9 @@ impl SessionManager {
             head_commit: None,
             dirty_count: None,
             worktree: started
-                .run
-                .gemini
+                .codex_worktree
                 .as_ref()
-                .and_then(|g| g.tree.as_ref())
+                .or_else(|| started.run.gemini.as_ref().and_then(|g| g.tree.as_ref()))
                 .map(super::gemini::Worktree::info)
                 .or_else(|| {
                     worktree.map(|path| WorktreeInfo {
@@ -2409,6 +2436,7 @@ impl SessionManager {
                 transitions_seen: 0,
                 run: None,
                 lingering_job: None,
+                detached_codex: None,
                 last_output_at: None,
                 last_heuristic: None,
                 heuristic: None,
@@ -2441,7 +2469,7 @@ impl SessionManager {
         let _start = lock(&entry.start_lock);
         Self::check_size(p.size)?;
         Self::check_prompt(p.initial_prompt.as_deref())?;
-        let (agent, preset, agent_session_id, cwd, profile_id, launch_options) = {
+        let (agent, preset, agent_session_id, cwd, profile_id, launch_options, detached_codex) = {
             let inner = lock(&entry.inner);
             if inner.run.is_some() {
                 return Err(invalid_params("sessionId", "the session is live"));
@@ -2453,8 +2481,19 @@ impl SessionManager {
                 inner.summary.cwd.clone(),
                 inner.summary.profile_id.clone(),
                 inner.launch_options.clone(),
+                inner.detached_codex.clone(),
             )
         };
+        if detached_codex.is_some()
+            && p.profile_id
+                .as_deref()
+                .is_some_and(|requested| requested != profile_id)
+        {
+            return Err(invalid_params(
+                "profileId",
+                "reattaching Codex uses its original profile",
+            ));
+        }
         let missing = || {
             rpc_err(
                 RpcErrorKind::NotResumable,
@@ -2540,11 +2579,19 @@ impl SessionManager {
             profile,
             cwd,
             size: p.size,
-            initial_prompt: p.initial_prompt.clone(),
+            initial_prompt: if detached_codex.is_some() {
+                None
+            } else {
+                p.initial_prompt.clone()
+            },
+            detached_codex,
         };
         let started = self.start_run(&entry.id, &plan)?;
         {
             let mut inner = lock(&entry.inner);
+            if inner.detached_codex.take().is_some() {
+                self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
+            }
             inner
                 .summary
                 .profile_id
@@ -2826,6 +2873,7 @@ impl SessionManager {
         let mut http_arrival = None;
         let mut gemini_runtime = None;
         let mut agy_runtime = None;
+        let mut codex_worktree = None;
         let mut launch_cwd = plan.cwd.clone();
         let args = if let (Some(vendor), Some(policy)) = (&plan.vendor, &policy) {
             let relay = self
@@ -2869,7 +2917,7 @@ impl SessionManager {
             .argv()
             .map_err(|e| invalid_params("extraArgs", e))?
         } else if let Some(vendor) = plan.vendor.as_ref().filter(|v| v.agent == AgentId::Codex) {
-            codex::Plan {
+            let codex_plan = codex::Plan {
                 resume: plan.kind == "resume",
                 thread: Some(&vendor.session_id),
                 worktree: vendor.new_worktree,
@@ -2877,6 +2925,34 @@ impl SessionManager {
                 config_profile: vendor.codex_profile.as_deref(),
                 extra: &plan.args,
                 prompt: plan.initial_prompt.as_deref(),
+            };
+            if let Some(name) = vendor.worktree.as_deref().filter(|_| {
+                vendor.new_worktree
+                    && !vendor.retry_with_fallback
+                    && codex_config.integration == "app_server"
+                    && codex::app_server::eligible(
+                        agent_version.as_deref(),
+                        codex_config.allow_unpinned_app_server,
+                    )
+                    && codex::app_server::remote_plan(
+                        &codex::Plan {
+                            worktree: false,
+                            ..codex_plan
+                        },
+                        "ws://127.0.0.1:1/",
+                        &launch_cwd,
+                        true,
+                    )
+                    .is_some()
+            }) {
+                let git = resolve_command("git", &search)?;
+                let tree = super::gemini::Worktree::prepare_codex(&git.path, &plan.cwd, name)?;
+                launch_cwd.clone_from(&tree.target);
+                codex_worktree = Some(tree);
+            }
+            codex::Plan {
+                worktree: vendor.new_worktree && codex_worktree.is_none(),
+                ..codex_plan
             }
             .argv()
             .map_err(|e| invalid_params("extraArgs", e))?
@@ -2985,6 +3061,95 @@ impl SessionManager {
             plan.args.clone()
         };
         let shim_mode = NpmShimMode::from_config(&config.launcher.npm_shim_mode);
+        let mut args = args;
+        let remote = plan
+            .vendor
+            .as_ref()
+            .filter(|vendor| {
+                vendor.agent == AgentId::Codex
+                    && codex_config.integration == "app_server"
+                    && !vendor.retry_with_fallback
+                    && plan.detached_codex.is_none()
+                    && codex::app_server::eligible(
+                        agent_version.as_deref(),
+                        codex_config.allow_unpinned_app_server,
+                    )
+            })
+            .and_then(|vendor| {
+                let version = agent_version.as_deref().unwrap_or("unknown");
+                let socket_key = format!(
+                    "unixSocket:{}",
+                    sb_pty::winenv::windows_build_number()
+                        .as_deref()
+                        .unwrap_or("unknown")
+                );
+                let ws_first =
+                    early_cache.flag(SelfCheckScope::Codex, version, &socket_key) == Some(false);
+                let request = super::codex_server::StartRequest {
+                    paths: &self.cfg.paths,
+                    resolved: &resolved,
+                    cwd: &launch_cwd,
+                    env: &vars,
+                    path_env: &path_env,
+                    shim_mode,
+                    flags: codex::Plan {
+                        resume: plan.kind == "resume",
+                        thread: Some(&vendor.session_id),
+                        worktree: vendor.new_worktree && codex_worktree.is_none(),
+                        model: vendor.model.as_deref(),
+                        config_profile: vendor.codex_profile.as_deref(),
+                        extra: &plan.args,
+                        prompt: plan.initial_prompt.as_deref(),
+                    },
+                    ws_first,
+                };
+                let handle = tokio::runtime::Handle::try_current().ok()?;
+                let started =
+                    blocking(|| handle.block_on(super::codex_server::Server::start(request)))?;
+                if started.unix_failed {
+                    let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                        SelfCheckScope::Codex,
+                        version,
+                        "SC-X02",
+                        &socket_key,
+                        Some(false),
+                        now_ms(),
+                        None,
+                        None,
+                        Some(&self.store),
+                    );
+                }
+                Some(started)
+            });
+        let remote = remote.map(|started| {
+            args = started.tui;
+            started.server.tui_environment(&mut vars);
+            Arc::new(super::codex_server::Remote::new(started.server))
+        });
+        let remote = if let Some(detached) = &plan.detached_codex {
+            let vendor = plan
+                .vendor
+                .as_ref()
+                .ok_or_else(|| not_running(session_id))?;
+            args = detached
+                .remote_argv(
+                    &codex::Plan {
+                        resume: true,
+                        thread: Some(&vendor.session_id),
+                        worktree: false,
+                        model: None,
+                        config_profile: None,
+                        extra: &[],
+                        prompt: None,
+                    },
+                    &launch_cwd,
+                )
+                .ok_or_else(|| invalid_params("sessionId", "cannot reattach Codex"))?;
+            detached.server.tui_environment(&mut vars);
+            Some(Arc::clone(detached))
+        } else {
+            remote
+        };
         let built = build_launch(&resolved, &args, shim_mode, &path_env)?;
         let mode = launch_mode(&built.kind);
         let registry = if agent == AgentId::Claude {
@@ -3149,6 +3314,17 @@ impl SessionManager {
                         .map(|_| plan.clone())
                 })
                 .or_else(|| {
+                    remote.as_ref().map(|_| RunPlan {
+                        detached_codex: None,
+                        cwd: launch_cwd.clone(),
+                        vendor: plan.vendor.clone().map(|vendor| VendorPlan {
+                            new_worktree: false,
+                            ..vendor
+                        }),
+                        ..plan.clone()
+                    })
+                })
+                .or_else(|| {
                     agy_runtime
                         .as_ref()
                         .filter(|agy| agy.prompt_probe)
@@ -3158,6 +3334,7 @@ impl SessionManager {
             codex: (agent == AgentId::Codex).then(|| {
                 super::codex::Run::new(&env, &self.cfg.paths.cache_dir(), agent_version.as_deref())
             }),
+            remote,
             gemini: gemini_runtime,
             agy: agy_runtime,
             cause: Arc::new(Mutex::new(EndCause::Exit)),
@@ -3170,6 +3347,7 @@ impl SessionManager {
             host_check,
             agent_version,
             hooks_active_by_design,
+            codex_worktree,
             hook_events,
             io: RunIo {
                 reader: pty.reader,
@@ -3239,6 +3417,10 @@ impl SessionManager {
                 )
             }
         });
+        let codex_identity_failure = run
+            .remote
+            .as_ref()
+            .map(|remote| Arc::clone(&remote.identity_failed));
         let agy_prompt_probe = run.agy.as_ref().is_some_and(|agy| agy.prompt_probe);
         let console = Arc::clone(&run.terminal);
         let executor = tokio::runtime::Handle::current();
@@ -3282,14 +3464,100 @@ impl SessionManager {
                         });
                     let rejected = rejected_marker
                         .is_some_and(|marker| terminal_has(&console, marker))
-                        || agy_retry;
+                        || agy_retry
+                        || codex_identity_failure
+                            .as_ref()
+                            .is_some_and(|failed| failed.load(Ordering::Acquire));
+                    let _runtime = executor.enter();
                     mgr.finish_run(&sid, &run_id, code, lingering, rejected);
                     if rejected {
-                        let _runtime = executor.enter();
                         mgr.retry_startup(&sid, &run_id);
                     }
                 }
             });
+    }
+
+    fn codex_update(
+        &self,
+        entry: &SessionEntry,
+        owner: &Arc<super::codex_server::Remote>,
+        update: super::codex_server::Update,
+    ) {
+        use super::codex_server::Update;
+        let at = now_ms();
+        let mut inner = lock(&entry.inner);
+        let Some(run) = inner.run.as_ref().filter(|run| {
+            run.remote
+                .as_ref()
+                .is_some_and(|remote| Arc::ptr_eq(remote, owner))
+        }) else {
+            if inner
+                .detached_codex
+                .as_ref()
+                .is_some_and(|remote| Arc::ptr_eq(remote, owner))
+            {
+                let run_id = inner.summary.current_run_id.as_deref();
+                if let Update::Thread(_) = update {
+                    let _ = append_timeline_event(
+                        &self.store,
+                        NewTimelineEvent {
+                            session_id: &entry.id,
+                            run_id,
+                            at,
+                            kind: TimelineEventKind::Notification,
+                            source: Source::AppServer,
+                            summary: "Detached Codex thread updated",
+                            data: None,
+                        },
+                    );
+                }
+            }
+            return;
+        };
+        let mut outbox = Vec::new();
+        match update {
+            Update::IdentityMismatch => {
+                if let Some(remote) = &run.remote {
+                    remote.server.terminate();
+                }
+                let _ = run.job.terminate();
+            }
+            Update::ConnectionLost | Update::SubscribeFailed => {
+                let (id, message) = match update {
+                    Update::ConnectionLost => {
+                        ("SC-X09", "Codex approvals: alert-only (connection lost)")
+                    }
+                    _ => ("SC-X05", "Codex approvals: alert-only (subscribe failed)"),
+                };
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert(id.into(), SelfCheckStatus::Fallback);
+                outbox.push((
+                    "daemon.notice",
+                    json!({
+                        "level":"warn", "code":id, "message":message, "sessionId":entry.id,
+                    }),
+                ));
+            }
+            Update::Thread(event) => {
+                inner.summary.agent_session_id = Some(event.thread);
+                if let Some(cwd) = event
+                    .cwd
+                    .filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
+                {
+                    inner.summary.cwd = cwd;
+                }
+                if let Some(claim) = event.claim {
+                    outbox.extend(self.claim(&mut inner, &claim, at));
+                }
+                self.persist_session(&inner);
+            }
+        }
+        outbox.push(("session.updated", json!({ "session": inner.summary })));
+        drop(inner);
+        self.broadcast(outbox);
     }
 
     fn capture_codex_id(&self, sid: &str, run_id: &str, terminal: &TerminalSession) {
@@ -3299,6 +3567,9 @@ impl SessionManager {
             let Some(run) = inner.run.as_ref().filter(|run| run.run_id == run_id) else {
                 return;
             };
+            if run.remote.is_some() {
+                return;
+            }
             let Some(codex) = &run.codex else { return };
             (
                 codex.home.clone(),
@@ -3403,6 +3674,19 @@ impl SessionManager {
             );
             let summary = inner.summary.clone();
             self.spawn_threads(&entry.id, &run, started.io);
+            if let Some(remote) = &run.remote {
+                let manager = self.weak_self.clone();
+                let entry = Arc::downgrade(entry);
+                let owner = Arc::downgrade(remote);
+                let version = self.cfg.version.clone();
+                remote.drive(version, move |update| {
+                    if let (Some(manager), Some(entry), Some(owner)) =
+                        (manager.upgrade(), entry.upgrade(), owner.upgrade())
+                    {
+                        manager.codex_update(&entry, &owner, update);
+                    }
+                });
+            }
             inner.run = Some(run);
             outbox.push((
                 if created {
@@ -3453,7 +3737,14 @@ impl SessionManager {
         };
         vendor.retry_with_fallback = true;
         let agent = vendor.agent;
-        let (scope, check, flag, flag_value) = if agent == AgentId::Agy {
+        let (scope, check, flag, flag_value) = if agent == AgentId::Codex {
+            (
+                SelfCheckScope::Codex,
+                "SC-X04",
+                "identityMatched".to_owned(),
+                false,
+            )
+        } else if agent == AgentId::Agy {
             (
                 SelfCheckScope::Agy,
                 "SC-A06",
@@ -3521,7 +3812,7 @@ impl SessionManager {
         };
         let at = now_ms();
         let mut outbox = Vec::new();
-        let finished = {
+        let (finished, detached) = {
             let mut inner = lock(&entry.inner);
             let Some(run) = inner.run.take_if(|r| r.run_id == run_id) else {
                 return;
@@ -3582,11 +3873,31 @@ impl SessionManager {
                     })));
                 }
             }
+            let detached = !retryable_exit
+                && matches!(cause, EndCause::Exit)
+                && run.remote.as_ref().is_some_and(|remote| remote.running());
+            if let Some(remote) = run.remote.take() {
+                if detached {
+                    inner.detached_codex = Some(remote);
+                } else if matches!(cause, EndCause::Exit) && !retryable_exit {
+                    if let Some(thread) = inner.summary.agent_session_id.clone() {
+                        remote.schedule_unsubscribe(thread);
+                    }
+                    tokio::runtime::Handle::try_current()
+                        .map(|runtime| {
+                            runtime.spawn(async move {
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                                drop(remote);
+                            })
+                        })
+                        .ok();
+                }
+            }
             let exit = SessionExitInfo {
                 code,
                 reason,
                 at,
-                detail: None,
+                detail: detached.then(|| "Detached – running".into()),
             };
             inner.summary.live = false;
             inner.summary.exit = Some(exit.clone());
@@ -3619,9 +3930,11 @@ impl SessionManager {
                     "resumable": inner.summary.resumable,
                 }),
             ));
-            Arc::clone(&run.finished)
+            (Arc::clone(&run.finished), detached)
         };
-        self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
+        if !detached {
+            self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
+        }
         runtime::mark_ended(&self.cfg.paths.sessions_run_dir(), session_id, at);
         self.broadcast(outbox);
         finished.set(code);
@@ -3738,6 +4051,17 @@ impl SessionManager {
     /// # Errors
     /// `-32010`, `-32011`.
     pub fn stop(&self, p: &SessionStopParams) -> Result<SessionStopResult, JsonRpcError> {
+        if let Some(remote) = self.take_detached(&p.session_id) {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                blocking(|| runtime.block_on(remote.stop()));
+            } else {
+                remote.server.terminate();
+            }
+            return Ok(SessionStopResult {
+                exit_code: None,
+                killed: true,
+            });
+        }
         let RunControl {
             process,
             job,
@@ -3773,6 +4097,10 @@ impl SessionManager {
     /// # Errors
     /// `-32010`, `-32011`.
     pub fn kill(&self, session_id: &str) -> Result<(), JsonRpcError> {
+        if let Some(remote) = self.take_detached(session_id) {
+            remote.server.terminate();
+            return Ok(());
+        }
         let RunControl { job, cause, .. } = self.run_control(session_id)?;
         *lock(&cause) = EndCause::Killed;
         job.terminate().map_err(|e| {
@@ -3784,6 +4112,21 @@ impl SessionManager {
         })
     }
 
+    fn take_detached(&self, session_id: &str) -> Option<Arc<super::codex_server::Remote>> {
+        let entry = self.entry(session_id).ok()?;
+        let mut inner = lock(&entry.inner);
+        let remote = inner.detached_codex.take()?;
+        self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
+        if let Some(exit) = &mut inner.summary.exit {
+            exit.detail = None;
+        }
+        self.persist_session(&inner);
+        let outbox = vec![("session.updated", json!({"session":inner.summary}))];
+        drop(inner);
+        self.broadcast(outbox);
+        Some(remote)
+    }
+
     /// Kills every live run (daemon shutdown) and waits for their exit bookkeeping.
     pub fn kill_all(&self, daemon_exit: bool) -> Vec<String> {
         if daemon_exit {
@@ -3791,8 +4134,13 @@ impl SessionManager {
         }
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let mut waits = Vec::new();
+        let mut detached = Vec::new();
         for entry in entries {
             let _start = lock(&entry.start_lock);
+            if let Some(remote) = self.take_detached(&entry.id) {
+                remote.server.terminate();
+                detached.push(entry.id.clone());
+            }
             let mut inner = lock(&entry.inner);
             if let Some(job) = inner.lingering_job.take() {
                 let _ = job.terminate();
@@ -3813,7 +4161,8 @@ impl SessionManager {
                 let _ = finished.wait(deadline.saturating_duration_since(Instant::now()));
             }
         });
-        waits.into_iter().map(|(id, _)| id).collect()
+        detached.extend(waits.into_iter().map(|(id, _)| id));
+        detached
     }
 
     /// Session IDs with a live run.
@@ -3821,7 +4170,10 @@ impl SessionManager {
     pub fn live_session_ids(&self) -> Vec<String> {
         lock(&self.sessions)
             .values()
-            .filter(|e| lock(&e.inner).run.is_some())
+            .filter(|e| {
+                let inner = lock(&e.inner);
+                inner.run.is_some() || inner.detached_codex.is_some()
+            })
             .map(|e| e.id.clone())
             .collect()
     }
@@ -3975,6 +4327,19 @@ impl SessionManager {
     pub fn remove(&self, p: &SessionRemoveParams) -> Result<(), JsonRpcError> {
         let entry = self.entry(&p.session_id)?;
         let _start = lock(&entry.start_lock);
+        let detached = lock(&entry.inner).detached_codex.is_some();
+        if detached {
+            if p.kill_if_live != Some(true) {
+                return Err(rpc_err(
+                    RpcErrorKind::SessionNotRunning,
+                    "the Codex server is running; pass killIfLive to remove it",
+                    json!({"sessionId":p.session_id}),
+                ));
+            }
+            if let Some(remote) = self.take_detached(&p.session_id) {
+                remote.server.terminate();
+            }
+        }
         let live = {
             let inner = lock(&entry.inner);
             inner.run.as_ref().map(|r| {

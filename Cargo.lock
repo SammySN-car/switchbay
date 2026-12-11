@@ -3455,6 +3455,7 @@ dependencies = [
 name = "sb-adapters"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "proptest",
  "regex",
  "sb-config",
@@ -3465,6 +3466,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -3512,6 +3515,7 @@ dependencies = [
  "sb-vt",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
