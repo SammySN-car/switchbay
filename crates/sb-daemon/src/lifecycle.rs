@@ -194,7 +194,6 @@ pub fn cleanup_old_bin_dirs(
 
 struct DaemonRpcHandler {
     version: String,
-    cache_dir: PathBuf,
     store: Arc<Store>,
     live_sessions: Arc<AtomicU32>,
     shutdown_tx: watch::Sender<bool>,
@@ -245,11 +244,10 @@ impl RpcHandler for DaemonRpcHandler {
                 Ok(json!({ "stoppedSessions": stopped }))
             }
             "diag.collect" => {
-                let _: DiagCollectParams = serde_json::from_value(params).map_err(|e| {
+                let options: DiagCollectParams = serde_json::from_value(params).map_err(|e| {
                     rpc_error(RpcErrorKind::InvalidParams, format!("invalid params: {e}"))
                 })?;
-                // C-28 attaches the self-check cache. The other sections are owned by C-23.
-                serde_json::to_value(crate::diag::collect_self_check_cache(&self.cache_dir))
+                serde_json::to_value(self.sessions.collect_diagnostics(options))
                     .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
             }
             "session.timeline" => {
@@ -496,7 +494,6 @@ async fn run_async_loop(
         terminal,
         sessions: Arc::clone(&sessions),
         version,
-        cache_dir: paths.cache_dir(),
         store: Arc::clone(&store),
         live_sessions: Arc::clone(&live_sessions),
         shutdown_tx: shutdown_tx.clone(),

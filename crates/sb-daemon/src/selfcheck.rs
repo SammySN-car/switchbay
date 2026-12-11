@@ -95,6 +95,13 @@ impl SelfCheckCache {
                 .unwrap_or_default();
             scopes.insert(scope, parsed);
         }
+        Self::from_scopes(cache_dir, scopes)
+    }
+
+    pub(crate) fn from_scopes(
+        cache_dir: &Path,
+        scopes: BTreeMap<SelfCheckScope, ScopeCapsFile>,
+    ) -> Self {
         Self {
             cache_dir: cache_dir.to_path_buf(),
             scopes,

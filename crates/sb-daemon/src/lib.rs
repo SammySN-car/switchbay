@@ -3,7 +3,7 @@
 //! Switchbay background session daemon library modules.
 
 mod approvals;
-mod diag;
+pub mod diag;
 mod git;
 mod handoff;
 pub mod lifecycle;

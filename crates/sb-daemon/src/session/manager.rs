@@ -740,6 +740,21 @@ impl SessionManager {
         out
     }
 
+    pub(crate) fn collect_diagnostics(
+        &self,
+        options: sb_protocol::DiagCollectParams,
+    ) -> sb_protocol::DiagCollectResult {
+        blocking(|| {
+            crate::diag::collect(
+                &self.cfg.paths,
+                &self.cfg.config,
+                &self.summaries(),
+                &self.cfg.version,
+                &options,
+            )
+        })
+    }
+
     pub(crate) fn notify_handoff(&self, handoff: &sb_protocol::Handoff) {
         self.broadcast(vec![("handoff.updated", json!({ "handoff": handoff }))]);
     }
