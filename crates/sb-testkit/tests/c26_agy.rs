@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 const CONVERSATION: &str = "01bf4e2c-c860-49ef-9eca-406754361cf5";
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vt11_agy_cmd_shim_launch_title_relay_quota_and_resume() {
     let temp = tempfile::Builder::new()
@@ -109,10 +110,22 @@ async fn vt11_agy_cmd_shim_launch_title_relay_quota_and_resume() {
     assert_eq!(quota["entries"][0]["source"], "agy_title");
     assert_eq!(quota["entries"][0]["windows"][0]["usedPercent"], 50.0);
     ui.rpc("session.kill", json!({"sessionId":sid})).await;
+    // `session.kill` is asynchronous (03 §6.9): resume only after the run has ended.
+    ui.wait_session(sid, Duration::from_secs(8), |v| {
+        v["session"]["live"] == false
+    })
+    .await;
     ui.rpc("session.resume", json!({"sessionId":sid,"size":size}))
         .await;
     let launch = std::fs::read_to_string(runtime.join("launch.json")).expect("resume record");
-    assert!(launch.contains(&format!("--conversation {CONVERSATION}")));
+    // cmd-mode launches quote every argument (04 §3.3), so accept both spellings.
+    let record: serde_json::Value = serde_json::from_str(&launch).expect("resume record JSON");
+    let command = record["commandLine"].as_str().expect("resume command line");
+    assert!(
+        command.contains(&format!("--conversation {CONVERSATION}"))
+            || command.contains(&format!("\"--conversation\" \"{CONVERSATION}\"")),
+        "resume command line: {command}"
+    );
     assert!(launch.contains("--settings"));
     ui.rpc("session.kill", json!({"sessionId":sid})).await;
     assert_eq!(

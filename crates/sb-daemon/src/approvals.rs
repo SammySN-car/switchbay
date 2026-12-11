@@ -77,7 +77,9 @@ impl Held {
     // The only outbound frame containing an authorization. The response handler below
     // checks the authenticated connection, user gesture, live channel, and offered option.
     fn encode_decision(&self, p: &ApprovalRespondParams) -> Option<Decision> {
-        use ApprovalOption::*;
+        use ApprovalOption::{
+            AllowOnce, AllowSession, AnswerInPane, CancelTurn, Deny, DenyWithMessage,
+        };
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Envelope {
@@ -216,6 +218,7 @@ pub(crate) struct Resolution {
 }
 
 #[derive(Default)]
+#[allow(clippy::struct_field_names)]
 struct Cards {
     cards: BTreeMap<String, Card>,
     subscribers: HashMap<u64, ConnectionHandle>,
@@ -952,6 +955,7 @@ impl Broker {
         self.dispatch_authorized(&mut state, conn, p, card)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn dispatch_authorized(
         &self,
         state: &mut Cards,
@@ -1091,6 +1095,7 @@ impl Broker {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve(
         &self,
         state: &mut Cards,

@@ -246,3 +246,21 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Component tests use jsdom per file (`// @vitest-environment jsdom`); store and logic tests stay in the node environment.
 - **Why:** U-03, U-06 and Q-02 own those parts; this task provides the frame and the state they plug into.
 - **Wave 6 status:** U-03 replaced the empty terminal host and U-06 replaced the grid cells. The title-bar quota strip is still awaiting Q-02.
+
+### Wave 8 — Post-review fixes (verification was skipped when the wave was committed)
+
+- **Build:** `codex_server::Update::ApprovalWritten` was used but never declared, so sb-daemon did not compile. Added the variant. It records the `channel_written` audit after a Codex decision reaches the app-server.
+- **agy title relay (C-26/C-27):** the daemon routed every agy event to the Claude hook mapper. Title-relay posts therefore produced no `status_cmd` claim and no quota entry, and `first_title`/`hooks_seen` were never set, so SC-A02/SC-A09 would have marked working agy sessions inactive. Fixed:
+  - `title` → `agy::Title::parse` (status_cmd claim at priority 60, conversation id, cwd, quota windows, context %, list-price estimate);
+  - `tui+hooks` events → `session::agy::hook_claim` (05 §4A table), with `SessionStart` binding `conversationId`.
+  - The quota entry is `agy_title`; its status is `limit` when a bucket is fully used, otherwise `ok`.
+- **Spec note (05 §4A / 11 §1):** "use the raw `remaining_amount` when only that is given" stores a remaining amount in `usedPercent`. The code follows the spec as written. Revisit when Q-02 builds the quota strip.
+- **Tests:**
+  - `c26_agy`: `session.kill` is asynchronous (03 §6.9), so the test now waits for `live == false` before resuming. The resume check also accepts cmd-mode quoting (`"--conversation" "<id>"`).
+  - `x02_codex_server`: the seeded `codex-caps.json` lacked the required `checkedAt` (16 §1.3), so the whole cache was rejected and the WebSocket path never ran.
+  - `fake-codex-app-server`: it reported a hard-coded `C:\repo` thread cwd, so resume failed with -32014. It now reports its working directory, which is the session cwd, as a real app-server does.
+- **Lint:** 19 clippy errors fixed. Size and structure lints (`too_many_lines`, `too_many_arguments`, `struct_excessive_bools`, `struct_field_names`, `similar_names`) are allowed per item, following existing practice. The rest were fixed in code.
+- **Approval safety review (manual):**
+  - Allow-type decisions start only from `approval.respond`, which requires a subscribed UI connection and a click timestamp from the last 5 s.
+  - Claude decisions are built only in `Held::encode_decision`. Codex decisions are built only as `CodexDecision`, whose fields are private, and the decision expires with the click window.
+  - Timeouts and releases send an empty body (no decision).

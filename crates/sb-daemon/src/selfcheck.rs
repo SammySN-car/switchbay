@@ -284,6 +284,7 @@ pub fn record_host_selection(
 
 /// Builds merged `(capabilities, capabilityText)` for `agents.list` (`16 §9`, `05 §6`, `03 §6.5`).
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn build_agent_capabilities(
     agent: AgentId,
     version: Option<&str>,

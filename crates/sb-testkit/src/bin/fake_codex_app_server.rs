@@ -78,7 +78,12 @@ async fn main() -> anyhow::Result<()> {
         transport,
         threads: vec![FakeThread {
             id: thread_id,
-            cwd: "C:\\repo".to_string(),
+            // Like a real app-server, report the thread's actual folder: the daemon starts the
+            // server in the session's working directory.
+            cwd: std::env::current_dir().map_or_else(
+                |_| "C:\\repo".to_string(),
+                |dir| dir.to_string_lossy().into_owned(),
+            ),
         }],
         emit_approval_on_resume: emit_approval,
         emit_rate_limits_on_read: true,

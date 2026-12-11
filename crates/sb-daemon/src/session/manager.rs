@@ -934,6 +934,7 @@ impl SessionManager {
     }
 
     /// Handles everything the VT pipeline found in one output chunk (`04 §8`, `05 §5`).
+    #[allow(clippy::too_many_lines)]
     fn on_output(&self, entry: &SessionEntry, events: &[sb_vt::StampedEvent], at: i64) {
         let mut outbox = Vec::new();
         let mut titles = Vec::new();
@@ -1183,6 +1184,8 @@ impl SessionManager {
         let at = now_ms();
         let outbox = {
             let mut inner = lock(&entry.inner);
+            let was_working = inner.summary.state.state == StateName::Working;
+            let profile_id = inner.summary.profile_id.clone();
             let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
                 return;
             };
@@ -1230,6 +1233,57 @@ impl SessionManager {
                     outcome.last_message,
                     outcome.note,
                 )
+            } else if let Some(agy) = run.agy.as_mut() {
+                // 05 §4A: the title relay is the status_cmd source (priority 60) and carries
+                // quota; tui+hooks events map per the opt-in hook table. agy approvals are
+                // alert-only, so nothing here reaches the broker's answer path.
+                if event.name == "title" {
+                    agy.first_title.get_or_insert_with(Instant::now);
+                    let title = agy_adapter::Title::parse(&event.payload, was_working, at);
+                    agy.list_price_usd = title.list_price_usd.or(agy.list_price_usd);
+                    agy.context_percent = title.context_percent.or(agy.context_percent);
+                    if let Some(claim) = &title.claim {
+                        agy.last_working = claim.state == StateName::Working;
+                    }
+                    if !title.windows.is_empty() {
+                        *lock(&self.agy_quota) = Some(QuotaEntry {
+                            agent: AgentId::Agy,
+                            profile_id: profile_id.clone(),
+                            status: if title.windows.iter().any(|w| w.used_percent >= 100.0) {
+                                QuotaStatus::Limit
+                            } else {
+                                QuotaStatus::Ok
+                            },
+                            windows: title.windows,
+                            session_cost_usd: agy.list_price_usd.map(|usd| {
+                                vec![SessionCostUsd {
+                                    session_id: entry.id.clone(),
+                                    usd,
+                                }]
+                            }),
+                            tokens: None,
+                            source: QuotaSource::AgyTitle,
+                            observed_at: Some(at),
+                            unknown_reason: None,
+                            plan_type: None,
+                        });
+                    }
+                    (title.claim, title.conversation, title.cwd, None, None)
+                } else {
+                    agy.hooks_seen = true;
+                    let conversation = (event.name == "SessionStart")
+                        .then(|| event.payload["conversationId"].as_str())
+                        .flatten()
+                        .filter(|id| sb_adapters::claude::is_session_id(id))
+                        .map(str::to_owned);
+                    (
+                        super::agy::hook_claim(&event.name, &event.payload),
+                        conversation,
+                        None,
+                        None,
+                        None,
+                    )
+                }
             } else {
                 self.approvals
                     .native_hook(run_id, &event.name, &event.payload);
@@ -1667,7 +1721,7 @@ impl SessionManager {
         }
         let osc_query_seen = run
             .terminal
-            .with_pipeline(|pipeline| pipeline.osc7501_query_seen());
+            .with_pipeline(sb_vt::VtPipeline::osc7501_query_seen);
         if !agy.osc_checked && (agy.osc_seen || now - agy.started >= super::agy::OSC_WAIT) {
             agy.osc_checked = true;
             let usable =
@@ -2289,7 +2343,7 @@ impl SessionManager {
                 AgentId::Codex => codex::validate_extra(&extra),
                 AgentId::Gemini => gemini_adapter::validate_extra(&extra),
                 AgentId::Agy => agy_adapter::validate_extra(&extra),
-                _ => unreachable!("supported vendor"),
+                AgentId::Generic => unreachable!("supported vendor"),
             }
             .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
             extra.clone()
@@ -2654,7 +2708,7 @@ impl SessionManager {
                 &config.agents.agy.env,
                 false,
             ),
-            _ => ("generic", &[][..], "", &claude_config.env, false),
+            AgentId::Generic => ("generic", &[][..], "", &claude_config.env, false),
         };
         let configured = (!config_path.is_empty()).then(|| Path::new(config_path));
         let detected = (!names.is_empty())
@@ -3362,6 +3416,7 @@ impl SessionManager {
     }
 
     /// Reader (`04 §1.2` step 5) and waiter (step 12) threads of a run.
+    #[allow(clippy::too_many_lines)]
     fn spawn_threads(&self, session_id: &str, run: &RunHandle, io: RunIo) {
         let RunIo {
             mut reader,
@@ -3457,7 +3512,7 @@ impl SessionManager {
                 if let Some(mgr) = weak.upgrade() {
                     mgr.capture_codex_id(&sid, &run_id, &console);
                     let agy_retry = agy_prompt_probe
-                        && mgr.entry(&sid).ok().is_some_and(|entry| {
+                        && mgr.entry(&sid).is_ok_and(|entry| {
                             let inner = lock(&entry.inner);
                             inner
                                 .run
@@ -3481,6 +3536,7 @@ impl SessionManager {
             });
     }
 
+    #[allow(clippy::too_many_lines)]
     fn codex_update(
         &self,
         entry: &SessionEntry,
@@ -3733,6 +3789,7 @@ impl SessionManager {
     }
 
     /// Installs a started run in its entry and announces it.
+    #[allow(clippy::too_many_lines)]
     fn attach_run(
         &self,
         entry: &Arc<SessionEntry>,
@@ -3938,6 +3995,7 @@ impl SessionManager {
     }
 
     /// Exit bookkeeping (waiter thread): state, run row, `session.exited`.
+    #[allow(clippy::too_many_lines)]
     fn finish_run(
         &self,
         session_id: &str,

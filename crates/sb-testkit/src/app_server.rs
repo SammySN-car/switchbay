@@ -306,13 +306,14 @@ async fn handle_method(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle_thread_resume(
     id: Option<Value>,
     params: &Value,
     config: &AppServerConfig,
     state: &Arc<Mutex<ServerState>>,
     direct_tx: &tokio::sync::mpsc::Sender<String>,
-    _bcast_tx: &broadcast::Sender<String>,
+    bcast_tx: &broadcast::Sender<String>,
 ) {
     let thread_id = params
         .get("threadId")
@@ -401,7 +402,7 @@ async fn handle_thread_resume(
                 "params":{"threadId":thread.id, "turnId":"turn_1","itemId":"fake_permission"}});
             let _ = direct_tx.send(permissions.to_string()).await;
             if let Some(path) = std::env::var_os("SB_TESTKIT_CODEX_NATIVE_RESULT") {
-                let bcast = _bcast_tx.clone();
+                let bcast = bcast_tx.clone();
                 let state = Arc::clone(state);
                 let thread = thread.id.clone();
                 tokio::spawn(async move {

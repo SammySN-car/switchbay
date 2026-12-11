@@ -19,6 +19,7 @@ pub(super) const HOOKS_CHECK: &str = "tuiHooks";
 pub(super) const FOOTPRINT_CHECK: &str = "injection";
 pub(super) const PROMPT_CHECK: &str = "resumePrompt";
 
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Run {
     pub settings: Option<PathBuf>,
     pub hooks_dir: Option<PathBuf>,

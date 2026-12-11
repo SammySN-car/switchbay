@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 const WAIT: Duration = Duration::from_secs(10);
 
 fn post(endpoint: &str, event: &str, payload: &Value) {
-    assert!(post_body(endpoint, event, payload).is_empty());
+    assert_eq!(post_body(endpoint, event, payload).len(), 0);
 }
 
 fn post_body(endpoint: &str, event: &str, payload: &Value) -> String {
@@ -257,6 +257,7 @@ struct ApprovalFixture {
 }
 
 impl ApprovalFixture {
+    #[allow(clippy::similar_names)]
     async fn new() -> Self {
         let (daemon, _, profile) = daemon(false).await;
         let mut launcher = daemon.client().await;
@@ -340,7 +341,7 @@ fn gesture(id: &Value, option: &str) -> Value {
 async fn it_apr_02_no_ui_returns_empty_and_audits_native_fallback() {
     let mut fixture = ApprovalFixture::new().await;
     let start = std::time::Instant::now();
-    assert!(fixture.request().await.expect("HTTP response").is_empty());
+    assert_eq!(fixture.request().await.expect("HTTP response").len(), 0);
     assert!(start.elapsed() < Duration::from_millis(50));
     let history = fixture.launcher.rpc("approval.history", json!({})).await;
     assert_eq!(history["approvals"][0]["status"], "timeout_native");
@@ -428,7 +429,7 @@ async fn it_apr_04_timeout_and_focus_emit_no_allow_on_wire() {
     let start = std::time::Instant::now();
     let wire = fixture.request();
     let timed_out = fixture.card().await;
-    assert!(wire.await.expect("HTTP response").is_empty());
+    assert_eq!(wire.await.expect("HTTP response").len(), 0);
     assert!(start.elapsed() >= Duration::from_secs(20));
     assert!(start.elapsed() < Duration::from_secs(21));
     assert!(matches!(
@@ -445,7 +446,7 @@ async fn it_apr_04_timeout_and_focus_emit_no_allow_on_wire() {
     fixture.card().await;
     ui.rpc("session.markSeen", json!({"sessionId":fixture.session}))
         .await;
-    assert!(wire.await.expect("HTTP response").is_empty());
+    assert_eq!(wire.await.expect("HTTP response").len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -455,7 +456,7 @@ async fn it_apr_05_raced_and_disconnected_emit_no_allow_on_wire() {
     let wire = fixture.request();
     let raced = fixture.card().await;
     post(&fixture.endpoint, "PostToolUse", &fixture.payload);
-    assert!(wire.await.expect("HTTP response").is_empty());
+    assert_eq!(wire.await.expect("HTTP response").len(), 0);
     assert_eq!(
         ui.rpc_err(
             "approval.respond",
@@ -473,5 +474,5 @@ async fn it_apr_05_raced_and_disconnected_emit_no_allow_on_wire() {
         .await
         .expect("last UI disconnect released the hook")
         .expect("HTTP response");
-    assert!(response.is_empty());
+    assert_eq!(response.len(), 0);
 }

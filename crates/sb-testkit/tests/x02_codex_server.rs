@@ -36,7 +36,7 @@ async fn fixture(ws: bool, approvals: bool) -> Daemon {
         let key = format!("unixSocket:{build}");
         std::fs::write(
             paths.cache_dir().join("codex-caps.json"),
-            json!({"0.174.0":{(key):false}}).to_string(),
+            json!({"0.174.0":{(key):false, "checkedAt":0}}).to_string(),
         )
         .expect("cached AF_UNIX failure");
     }
@@ -157,6 +157,7 @@ async fn it_apr_06_codex_ws_approval_and_resolved_elsewhere_no_second_wire_reply
     codex_approval_cycle(true).await;
 }
 
+#[allow(clippy::too_many_lines)]
 async fn codex_approval_cycle(ws: bool) {
     let daemon = fixture(ws, true).await;
     let mut ui = daemon.client().await;

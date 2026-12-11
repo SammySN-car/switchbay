@@ -90,14 +90,6 @@ impl JobHandle {
         error: HANDLE,
         inherited: &[HANDLE],
     ) -> Result<OwnedHandle, PtyError> {
-        let mut bytes = 0;
-        // SAFETY: The null attribute list requests the required allocation size.
-        let _ = unsafe { InitializeProcThreadAttributeList(None, 2, Some(0), &raw mut bytes) };
-        let mut buffer = vec![0_usize; bytes.div_ceil(size_of::<usize>())];
-        let ptr = LPPROC_THREAD_ATTRIBUTE_LIST(buffer.as_mut_ptr().cast());
-        // SAFETY: The buffer has at least the requested size and pointer alignment.
-        unsafe { InitializeProcThreadAttributeList(Some(ptr), 2, Some(0), &raw mut bytes) }
-            .map_err(|e| launch_err("server_attributes", e))?;
         // This buffer uses pointer-aligned storage, unlike the ConPTY-only attribute guard.
         struct Guard(LPPROC_THREAD_ATTRIBUTE_LIST);
         impl Drop for Guard {
@@ -106,6 +98,14 @@ impl JobHandle {
                 unsafe { super::DeleteProcThreadAttributeList(self.0) };
             }
         }
+        let mut bytes = 0;
+        // SAFETY: The null attribute list requests the required allocation size.
+        let _ = unsafe { InitializeProcThreadAttributeList(None, 2, Some(0), &raw mut bytes) };
+        let mut buffer = vec![0_usize; bytes.div_ceil(size_of::<usize>())];
+        let ptr = LPPROC_THREAD_ATTRIBUTE_LIST(buffer.as_mut_ptr().cast());
+        // SAFETY: The buffer has at least the requested size and pointer alignment.
+        unsafe { InitializeProcThreadAttributeList(Some(ptr), 2, Some(0), &raw mut bytes) }
+            .map_err(|e| launch_err("server_attributes", e))?;
         let _guard = Guard(ptr);
         let job = [self.job.0];
         // SAFETY: Both attribute arrays and their handles outlive the process creation call.

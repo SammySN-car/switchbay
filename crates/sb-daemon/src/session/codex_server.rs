@@ -150,8 +150,8 @@ impl Server {
         };
         let mut unix_failed = false;
         if !req.ws_first {
-            if let Some(socket) = new_socket(&req.paths.data_dir) {
-                if let Some((server, tui)) = Self::try_start(
+            if let Some(socket) = new_socket(&req.paths.data_dir)
+                && let Some((server, tui)) = Self::try_start(
                     Transport::Unix(socket),
                     &launcher,
                     &home,
@@ -159,13 +159,12 @@ impl Server {
                     START_TIMEOUT,
                 )
                 .await
-                {
-                    return Some(Started {
-                        server,
-                        tui,
-                        unix_failed,
-                    });
-                }
+            {
+                return Some(Started {
+                    server,
+                    tui,
+                    unix_failed,
+                });
             }
             unix_failed = true;
         }
@@ -370,6 +369,7 @@ pub(super) enum Update {
     Resolved { thread: String, id: i64 },
     ApprovalRoutingFailed,
     Subscribed,
+    ApprovalWritten { thread: String, id: i64 },
     ApprovalUnconfirmed { thread: String, id: i64 },
     DialogStillOpen,
     IdentityMismatch,
@@ -377,12 +377,15 @@ pub(super) enum Update {
     ConnectionLost,
 }
 
+/// Thread id and optional turn id of the thread the TUI is attached to.
+type ActiveThread = (String, Option<String>);
+
 pub(super) struct Remote {
     pub server: Arc<Server>,
     pub root: Arc<Notify>,
     pub identity_failed: Arc<AtomicBool>,
     task: Mutex<Option<JoinHandle<()>>>,
-    active: Arc<Mutex<Option<(String, Option<String>)>>>,
+    active: Arc<Mutex<Option<ActiveThread>>>,
     commands: mpsc::Sender<Control>,
     receiver: Mutex<Option<mpsc::Receiver<Control>>>,
 }
