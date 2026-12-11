@@ -98,6 +98,13 @@ async fn vt11_agy_cmd_shim_launch_title_relay_quota_and_resume() {
         v["session"]["agentSessionId"] == CONVERSATION
     })
     .await;
+    // V43: the end-to-end claim retains status_cmd provenance.
+    ui.wait_session(sid, Duration::from_secs(4), |v| {
+        v["session"]["state"]["state"] == "idle"
+            && v["session"]["state"]["source"] == "status_cmd"
+            && v["session"]["capabilities"]["statusCmd"] == "active"
+    })
+    .await;
     let quota = ui.rpc("quota.get", json!({})).await;
     assert_eq!(quota["entries"][0]["source"], "agy_title");
     assert_eq!(quota["entries"][0]["windows"][0]["usedPercent"], 50.0);

@@ -337,6 +337,13 @@ impl StateEngine {
                 let ttl_ms = i64::try_from(self.cfg.hint_ttl_s * 1000).unwrap_or(30_000);
                 Some(at + ttl_ms)
             }
+            Source::StatusCmd
+                if claim.needs_you_kind == Some(NeedsYouKind::Question)
+                    && claim.detail.as_deref() == Some("review pending") =>
+            {
+                let ttl_ms = i64::try_from(self.cfg.hint_ttl_s * 1000).unwrap_or(30_000);
+                Some(at + ttl_ms)
+            }
             Source::Heuristic if claim.state == StateName::Working => {
                 let ttl_ms = i64::try_from(self.cfg.heuristic_working_ttl_ms).unwrap_or(1500);
                 Some(at + ttl_ms)
@@ -540,6 +547,16 @@ impl StateEngine {
     }
 
     fn select_winning_claim<'a>(&self, live: &[&'a StoredClaim]) -> (&'a StoredClaim, bool) {
+        let priority = |c: &StoredClaim| {
+            if c.source == Source::StatusCmd
+                && c.needs_you_kind == Some(NeedsYouKind::Question)
+                && c.detail.as_deref() == Some("review pending")
+            {
+                source_priority(Source::Osc9)
+            } else {
+                source_priority(c.source)
+            }
+        };
         let pool: Vec<&StoredClaim> = {
             let non_demoted: Vec<&StoredClaim> =
                 live.iter().copied().filter(|c| !c.demoted).collect();
@@ -552,15 +569,15 @@ impl StateEngine {
 
         let mut best = *pool
             .iter()
-            .max_by_key(|c| (source_priority(c.source), c.at))
+            .max_by_key(|c| (priority(c), c.at))
             .expect("pool non-empty");
 
         // `06 §4.2`: newer lower-priority override (source prio >= 50, at > best.at + grace, unlocked).
         let mut by_time_desc = pool;
         by_time_desc.sort_by_key(|a| std::cmp::Reverse(a.at));
         for c in by_time_desc {
-            let prio = source_priority(c.source);
-            let best_prio = source_priority(best.source);
+            let prio = priority(c);
+            let best_prio = priority(best);
             if prio >= 50
                 && prio < best_prio
                 && c.at > best.at + self.cfg.override_grace_ms
@@ -588,19 +605,18 @@ impl StateEngine {
         // `06 §4.6`: NeedsYou kind precedence `auth > permission > question` among live NeedsYou claims
         // (hints `< 50` never override a higher-priority source per `06 §4.2` and `V32`).
         if best.state == StateName::NeedsYou {
-            let best_prio = source_priority(best.source);
+            let best_prio = priority(best);
             let best_needs = live
                 .iter()
                 .copied()
                 .filter(|c| {
                     c.state == StateName::NeedsYou
                         && (!c.demoted || c.lock.is_some())
-                        && (source_priority(c.source) >= 50
-                            || source_priority(c.source) >= best_prio)
+                        && (priority(c) >= 50 || priority(c) >= best_prio)
                 })
                 .max_by_key(|c| {
                     let kind_rank = c.needs_you_kind.map_or(0, needs_you_kind_rank);
-                    (kind_rank, source_priority(c.source), c.at)
+                    (kind_rank, priority(c), c.at)
                 });
             if let Some(winner) = best_needs
                 && winner.needs_you_kind.map_or(0, needs_you_kind_rank)

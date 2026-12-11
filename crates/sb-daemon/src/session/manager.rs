@@ -30,7 +30,7 @@ use sb_protocol::{
     SessionStopParams, SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo,
     StateName, TermSize, TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
 };
-use sb_protocol::{QuotaEntry, QuotaSource, QuotaStatus, SessionCostUsd};
+use sb_protocol::{QuotaEntry, QuotaSource, QuotaStatus, SessionCostUsd, StatusCmdCapability};
 use sb_pty::shim::NpmShimMode;
 use sb_pty::{ConsoleHost, HostSelection, JobDrainOutcome, JobHandle, OwnedHandle, PtySize};
 use sb_state::{ClaimInput, ParsedSignal, StateConfig, StateEngine, StateEvent};
@@ -381,6 +381,15 @@ fn run_capabilities(
     }
     if let Some(agy) = &started.run.agy {
         capabilities.resume = true;
+        capabilities.status_sources.insert(0, Source::StatusCmd);
+        if agy.hooks_dir.is_some() {
+            capabilities.status_sources.insert(0, Source::Hook);
+        }
+        capabilities.status_cmd = Some(if agy.settings.is_some() {
+            StatusCmdCapability::Pending
+        } else {
+            StatusCmdCapability::Inactive
+        });
         capabilities.quota = QuotaCapability::Vendor;
         capabilities.hooks = if agy.hooks_dir.is_some() {
             HooksCapability::Pending
@@ -1250,6 +1259,18 @@ impl SessionManager {
                 self.probe_claude_dialog(&inner, true);
             }
             let mut changed = false;
+            if is_agy
+                && event.name == "title"
+                && inner.summary.capabilities.status_cmd != Some(StatusCmdCapability::Active)
+            {
+                inner.summary.capabilities.status_cmd = Some(StatusCmdCapability::Active);
+                inner
+                    .summary
+                    .capabilities
+                    .self_checks
+                    .insert("SC-A02".into(), SelfCheckStatus::Pass);
+                changed = true;
+            }
             if event.name == "SessionStart" {
                 if !is_agy {
                     inner.summary.capabilities.hooks = HooksCapability::Active;
@@ -1605,6 +1626,20 @@ impl SessionManager {
                 SelfCheckStatus::Fallback
             };
             changed |= caps.self_checks.insert("SC-A02".into(), result) != Some(result);
+            if result == SelfCheckStatus::Fallback
+                && caps.status_cmd != Some(StatusCmdCapability::Inactive)
+            {
+                caps.status_cmd = Some(StatusCmdCapability::Inactive);
+                outbox.push((
+                    "daemon.notice",
+                    json!({
+                        "level":"info", "code":"agy_title_inactive",
+                        "message":"agy status: OSC 7501 (title relay inactive: no title POST)",
+                        "sessionId": inner.summary.session_id,
+                    }),
+                ));
+                changed = true;
+            }
         }
         let osc_query_seen = run
             .terminal
