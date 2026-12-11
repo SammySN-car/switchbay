@@ -97,6 +97,7 @@ const FORBIDDEN_ARG_PREFIXES: &[&str] = &[
     "--dangerously-bypass-hook-trust",
     "--approve-for-me",
     "--yolo",
+    "--full-auto",
     "--bare",
     "--safe-mode",
     "--acp",

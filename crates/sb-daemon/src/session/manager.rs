@@ -2353,6 +2353,12 @@ impl SessionManager {
                 "initialPrompt is longer than 2000 characters",
             ));
         }
+        if prompt.is_some_and(|p| p.trim_start().starts_with('-')) {
+            return Err(invalid_params(
+                "initialPrompt",
+                "initialPrompt cannot begin with an option prefix",
+            ));
+        }
         Ok(())
     }
 
@@ -2462,14 +2468,13 @@ impl SessionManager {
         } else {
             requested_profile
         };
-        if p.agent == AgentId::Agy
-            && p.model
-                .as_deref()
-                .is_some_and(|model| model.starts_with('-'))
+        if p.model
+            .as_deref()
+            .is_some_and(|model| model.trim_start().starts_with('-') || model.contains('\0'))
         {
             return Err(invalid_params(
                 "model",
-                "Antigravity models cannot start with a dash",
+                "model cannot begin with an option prefix or contain a NUL",
             ));
         }
         let (cwd_param, worktree, worktree_new) = match &p.worktree {
@@ -4790,6 +4795,39 @@ impl SessionManager {
     /// The method's `03 §4.1` errors; `-32601` for an unknown method.
     pub fn handle(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
         match method {
+            "agents.list" | "agents.refresh" => blocking(|| {
+                let cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+                to_value(&sb_protocol::AgentsListResult {
+                    agents: super::choices::agents(
+                        &self.cfg.config,
+                        &cache,
+                        &self.version_cache,
+                        method == "agents.refresh",
+                    ),
+                })
+            }),
+            "profile.list" => {
+                let profiles = self
+                    .store
+                    .read_conn()
+                    .and_then(|conn| sb_store::queries::list_profiles(&conn))
+                    .map_err(|_| {
+                        rpc_err(
+                            RpcErrorKind::InternalError,
+                            "could not list profiles",
+                            json!({}),
+                        )
+                    })?;
+                to_value(&sb_protocol::ProfileListResult { profiles })
+            }
+            "worktree.list" => {
+                let p: sb_protocol::WorktreeListParams = parse(params)?;
+                let cwd = Self::canonical_cwd(&p.repo_path)?;
+                let worktrees = blocking(|| {
+                    tokio::runtime::Handle::current().block_on(super::choices::worktrees(&cwd))
+                });
+                to_value(&sb_protocol::WorktreeListResult { worktrees })
+            }
             method if method.starts_with("handoff.") => {
                 blocking(|| self.handoffs.handle(self, method, params))
             }

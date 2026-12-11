@@ -54,6 +54,30 @@ pub fn supports_initial_prompt(preset: &GenericPreset) -> bool {
     !preset.initial_prompt_args.is_empty()
 }
 
+fn validate_policy_args(args: &[String]) -> Result<(), GenericAdapterError> {
+    for (index, arg) in args.iter().enumerate() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
+        let value = inline
+            .or_else(|| args.get(index + 1).map(String::as_str))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let prohibited = match flag {
+            "-a" | "--ask-for-approval" => value == "never",
+            "--approval-mode" => matches!(value.as_str(), "yolo" | "auto_edit"),
+            "--permission-mode" => {
+                matches!(value.as_str(), "bypasspermissions" | "auto" | "dontask")
+            }
+            _ => false,
+        };
+        if is_forbidden_arg(arg) || prohibited {
+            return Err(GenericAdapterError::ForbiddenArgument(flag.to_owned()));
+        }
+    }
+    Ok(())
+}
+
 /// Builds launch CLI arguments for `preset` (`args` + `initial_prompt_args` + validated `extra_args`).
 ///
 /// # Errors
@@ -86,6 +110,7 @@ pub fn expand_launch_args(
         }
         out.push(arg.clone());
     }
+    validate_policy_args(&out)?;
     Ok(out)
 }
 
@@ -126,6 +151,7 @@ pub fn expand_resume_args(
             out.push(raw.replace("{prompt}", prompt));
         }
     }
+    validate_policy_args(&out)?;
     Ok(out)
 }
 

@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { writable } from 'svelte/store';
+import { expect, it, vi } from 'vitest';
+import Dialog from './Dialog.svelte';
+import { validateExtra } from './validation';
+import type { AgentId, AgentInfo } from '../protocol/generated';
+import type { rpc } from '../rpc';
+
+function agent(id: AgentId, displayName: string): AgentInfo {
+  return { agent: id, displayName, supported: 'yes', version: '1.2.3',
+    minVersion: '1.0', capabilities: {}, capabilityText: {},
+    launch: id === 'gemini' ? 'cmd' : 'direct' };
+}
+
+function setup() {
+  const agents = [
+    agent('gemini', 'Gemini CLI'), agent('agy', 'Antigravity CLI'),
+    agent('codex', 'Codex'), agent('claude', 'Claude Code'),
+  ];
+  const call = vi.fn(async (method: string) => {
+    if (method === 'agents.list') return { agents };
+    if (method === 'profile.list') return { profiles: [
+      { profileId: 'prf_default', name: 'Default', isDefault: true },
+      { profileId: 'prf_other', name: 'Work', isDefault: false },
+    ] };
+    if (method === 'worktree.list') return { worktrees: [
+      { path: 'C:\\fixture-linked', branch: 'topic', head: 'abc', isMain: false },
+    ] };
+    return { session: { sessionId: 'ses_new' } };
+  });
+  const complete = vi.fn();
+  const browse = vi.fn(async () => 'C:\\fixture');
+  render(Dialog, { props: {
+    agents: writable(agents), recentFolders: ['C:\\recent'], call: call as typeof rpc,
+    onclose: vi.fn(), onlaunch: complete, chooseFolder: browse,
+  } });
+  return { call, complete, browse };
+}
+
+it('orders Antigravity before Gemini and applies their launch rules', async () => {
+  setup();
+  const picker = await screen.findByLabelText('Agent');
+  const choices = within(picker).getAllByRole('option');
+  expect(choices.map((option) => (option as HTMLOptionElement).value))
+    .toEqual(['claude', 'codex', 'agy', 'gemini']);
+  await fireEvent.change(picker, { target: { value: 'agy' } });
+  expect((screen.getByLabelText('Profile') as HTMLSelectElement).disabled).toBe(true);
+  expect((screen.getByRole('option', { name: 'New worktree' }) as HTMLOptionElement).disabled).toBe(true);
+  await fireEvent.change(picker, { target: { value: 'gemini' } });
+  expect(screen.getByText(/personal Google accounts/)).toBeTruthy();
+  expect((screen.getByLabelText('Profile') as HTMLSelectElement).disabled).toBe(false);
+});
+
+it('uses the folder picker, worktree and profile, and validates before launching', async () => {
+  const { call, complete, browse } = setup();
+  await fireEvent.change(await screen.findByLabelText('Agent'), { target: { value: 'gemini' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Browse…' }));
+  expect(browse).toHaveBeenCalled();
+  await fireEvent.change(screen.getByLabelText('Worktree'), { target: { value: 'existing' } });
+  await screen.findByRole('option', { name: /topic/ });
+  await fireEvent.change(screen.getByLabelText('Existing worktree'), { target: { value: 'C:\\fixture-linked' } });
+  await fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'prf_other' } });
+  const prompt = screen.getByLabelText('Initial prompt');
+  await fireEvent.input(prompt, { target: { value: 'Read "this"' } });
+  const launch = screen.getByRole('button', { name: 'Launch session' }) as HTMLButtonElement;
+  expect(launch.disabled).toBe(true);
+  await fireEvent.input(prompt, { target: { value: 'Run the unit tests.' } });
+  const args = screen.getByLabelText('Extra arguments');
+  await fireEvent.input(args, { target: { value: '--approval-mode=yolo' } });
+  expect(launch.disabled).toBe(true);
+  await fireEvent.input(args, { target: { value: '--approval-mode\nplan' } });
+  await fireEvent.click(launch);
+  await waitFor(() => expect(complete).toHaveBeenCalledWith({ sessionId: 'ses_new' }));
+  expect(call).toHaveBeenCalledWith('session.launch', expect.objectContaining({
+    agent: 'gemini', profileId: 'prf_other', initialPrompt: 'Run the unit tests.',
+    cwd: 'C:\\fixture', extraArgs: ['--approval-mode', 'plan'],
+    worktree: { mode: 'existing', path: 'C:\\fixture-linked' },
+  }));
+});
+
+it('mirrors adapter rules for switch, list and value arguments', () => {
+  expect(validateExtra('claude', ['--permission-mode', 'plan', '--debug', 'hooks'])).toBeNull();
+  expect(validateExtra('claude', ['--permission-mode=auto'])).toBe('--permission-mode');
+  expect(validateExtra('codex', ['-c', 'model_reasoning_effort=high'])).toBeNull();
+  expect(validateExtra('codex', ['--ask-for-approval=never'])).toBe('--ask-for-approval');
+  expect(validateExtra('codex', ['-c', "projects.'repo'.trust_level='trusted'"])).toBe('-c');
+  expect(validateExtra('agy', ['--mode', 'accept-edits'])).toBeNull();
+  expect(validateExtra('agy', ['--settings', 'other.json'])).toBe('--settings');
+  expect(validateExtra('gemini', ['--extensions', 'one', 'two', '-s'])).toBeNull();
+  expect(validateExtra('generic', ['--foo', 'positional'])).toBeNull();
+  expect(validateExtra('generic', ['--yolo'])).toBe('--yolo');
+});

@@ -209,6 +209,30 @@ pub struct StoredProfile {
     pub is_default: bool,
 }
 
+/// Lists saved profile labels and config directory locations (03 §6.22).
+///
+/// # Errors
+/// Returns an error if the query fails.
+pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT profile_id, name, color, claude_config_dir, codex_home, gemini_cli_home,
+                is_default, created_at FROM profiles ORDER BY is_default DESC, name, profile_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(sb_protocol::Profile {
+            profile_id: row.get(0)?,
+            name: row.get(1)?,
+            color: row.get(2)?,
+            claude_config_dir: row.get(3)?,
+            codex_home: row.get(4)?,
+            gemini_cli_home: row.get(5)?,
+            is_default: row.get(6)?,
+            created_at: row.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// Reads one profile (`session.launch` `profileId`, `03 §6.6`).
 ///
 /// # Errors

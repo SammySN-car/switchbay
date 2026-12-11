@@ -131,6 +131,7 @@ pub fn validate_extra(extra: &[String]) -> Result<(), String> {
                                 | "tui.notifications"
                         )
                 }) && !clean.contains("approval")
+                    && !clean.contains("trust_level")
                     && !clean.contains("sandbox_mode=danger")
             }
             _ => true,

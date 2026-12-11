@@ -273,7 +273,13 @@ impl RpcHandler for DaemonRpcHandler {
                 }
                 Ok(result)
             }
-            m if m.starts_with("session.") || m.starts_with("handoff.") => {
+            m if m.starts_with("session.")
+                || m.starts_with("handoff.")
+                || matches!(
+                    m,
+                    "agents.list" | "agents.refresh" | "profile.list" | "worktree.list"
+                ) =>
+            {
                 self.sessions.handle(m, params)
             }
             _ => Err(rpc_error(

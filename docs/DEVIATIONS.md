@@ -283,3 +283,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - **Spec reference:** [03 §6.26](03-ipc-protocol.md#626-diagcollect), [12 §5](12-security-privacy.md#5-handling-the-users-data).
 - Diagnostics retain typed log metadata and numeric fields, withhold free-form log and config values, and filter unknown self-check keys from attachments. Agent versions reflect observed sessions. This keeps arbitrary prompt, environment and hook text out of the clipboard bundle even when it does not match a credential pattern.
+
+### U-07 — Launch picker and argv validation
+
+- The dialog reads detected agents, saved profiles, and Git worktrees from the daemon. The agent list shows configured generic presets. Generic version and preset health labels are deferred to the preset inventory work.
+- The launch form and daemon reject a prompt beginning with an option prefix, and reject Codex `trust_level` overrides. The restriction prevents positional prompt text from being interpreted as a CLI flag and keeps workspace trust in the agent's own UI.
+- E2E-01 remains deferred until the E2E harness task.

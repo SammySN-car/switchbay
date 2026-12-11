@@ -14,6 +14,7 @@ const GIT_LINES: usize = 200;
 
 pub(super) fn valid_prompt(text: &str) -> bool {
     !text.is_empty()
+        && !text.trim_start().starts_with('-')
         && text.chars().count() <= 1000
         && text
             .chars()

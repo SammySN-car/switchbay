@@ -9,6 +9,8 @@
   import Sidebar from '../lib/layout/Sidebar.svelte';
   import Workspace from '../lib/layout/Workspace.svelte';
   import StatusBar from '../lib/layout/StatusBar.svelte';
+  import LaunchDialog from '../lib/launch/Dialog.svelte';
+  import type { SessionSummary } from '../lib/protocol/generated';
   import pkg from '../../package.json';
 
   let {
@@ -24,10 +26,29 @@
   } = $props();
 
   let notices = $derived(stores.notices);
+  let sessions = $derived(stores.sessions);
+  let showLaunch = $state(false);
+  const recentFolders = $derived([...new Set(Object.values($sessions)
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    .map((session) => session.repoRoot ?? session.cwd))].slice(0, 12));
   let consumerNotice = $derived($notices.filter((notice) => notice.code === 'gemini_consumer_login').at(-1));
 
   function dismissConsumerNotice() {
     notices.update((current) => current.filter((notice) => notice.code !== 'gemini_consumer_login'));
+  }
+
+  function shortcuts(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey || event.altKey) return;
+    if (event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      showLaunch = true;
+    }
+  }
+
+  function sessionLaunched(session: SessionSummary) {
+    stores.sessions.update((current) => ({ ...current, [session.sessionId]: current[session.sessionId] ?? session }));
+    layout.focusSession(session.sessionId);
+    showLaunch = false;
   }
 
   const screenTitle: Record<string, string> = {
@@ -38,8 +59,10 @@
   };
 </script>
 
+<svelte:window onkeydown={shortcuts} />
+
 <div class="app-shell">
-  <TitleBar {layout} pendingApprovals={stores.pendingApprovals} />
+  <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} />
   <QuotaStrip quota={stores.quota} />
   {#if consumerNotice}
     <aside class="consumer-notice" aria-label="Gemini CLI account notice">
@@ -60,6 +83,10 @@
   </div>
   <StatusBar {daemon} sessions={stores.sessions} footprint={stores.footprint} {version} />
 </div>
+
+{#if showLaunch}
+  <LaunchDialog agents={stores.agents} {recentFolders} onlaunch={sessionLaunched} onclose={() => showLaunch = false} />
+{/if}
 
 <style>
   .consumer-notice {
