@@ -14,10 +14,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
 - **Current behavior.** All Codex panes use `tui` with alert-only approvals pending X-02. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
 
-### C-13 — Claude approvals wait for C-18
+### C-13 — Claude approvals wait for C-18 (resolved)
 
 - **Spec references.** [05 §2.4–2.7](05-agent-adapters.md#24-status-sources-and-mapping), [07 §3](07-approval-inbox.md#3-claude-code-flow).
-- **Current behavior.** Claude launches and resumes with per-run hooks. Permission requests set `needsYou` with hook provenance and return an empty response at the 20-second hold limit. Question tools return an empty response immediately. The adapter builds the redacted approval preview and options for C-18. The native pane handles every decision until the broker is wired. Last messages are captured in memory for C-21. Daemon quota parsing remains Q-01.
+- **Current behavior.** C-18 wires the Claude hook to the approval broker. The broker records native fallback when the hold ends and accepts decisions through gesture-checked UI RPCs. Question tools remain alert-only. Last messages are captured in memory for C-21. Daemon quota parsing remains Q-01.
 
 ### U-06 — Fleet E2E and profile names
 

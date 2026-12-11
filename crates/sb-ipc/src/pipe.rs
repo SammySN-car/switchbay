@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
@@ -104,6 +104,7 @@ pub trait RpcHandler: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct ConnectionHandle {
     id: u64,
+    client_kind: Arc<OnceLock<ClientKind>>,
     tx_high: mpsc::UnboundedSender<Frame>,
     tx_mid: mpsc::UnboundedSender<Frame>,
     tx_low: mpsc::Sender<TerminalFrame>,
@@ -115,6 +116,12 @@ impl ConnectionHandle {
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Returns whether the authenticated UI connection can still receive frames.
+    #[must_use]
+    pub fn is_ui(&self) -> bool {
+        self.client_kind.get() == Some(&ClientKind::Ui) && !self.tx_high.is_closed()
     }
 
     /// Enqueues a JSON-RPC response at highest writer priority.
@@ -362,6 +369,7 @@ async fn serve_connection(
     let writer_task = tokio::spawn(spawn_priority_writer(writer, rx_high, rx_mid, rx_low));
     let conn = ConnectionHandle {
         id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+        client_kind: Arc::new(OnceLock::new()),
         tx_high,
         tx_mid,
         tx_low,
@@ -464,6 +472,7 @@ async fn authenticate_hello(
         return false;
     }
 
+    let _ = conn.client_kind.set(hello_params.client_kind);
     let started_at = i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

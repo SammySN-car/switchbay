@@ -35,7 +35,9 @@ pub struct HookEvent {
     pub payload: Value,
 }
 
-type Handler = dyn Fn(HookEvent) -> Option<oneshot::Receiver<Vec<u8>>> + Send + Sync;
+type Handler = dyn Fn(HookEvent, Option<tokio::time::Instant>) -> Option<oneshot::Receiver<Vec<u8>>>
+    + Send
+    + Sync;
 
 struct Run {
     nonce: String,
@@ -43,6 +45,7 @@ struct Run {
     agent: &'static str,
     agent_session: Mutex<Option<String>>,
     on_event: Box<Handler>,
+    permission_hold: Duration,
 }
 
 /// Owns the socket and in-flight requests for one run.
@@ -66,6 +69,25 @@ impl HookListener {
         agent_session: Option<String>,
         on_event: impl Fn(HookEvent) -> Option<oneshot::Receiver<Vec<u8>>> + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Self::bind_with_hold(agent, agent_session, PERMISSION_HOLD, move |event, _| {
+            on_event(event)
+        })
+    }
+
+    /// Binds a listener with the run's approval hold policy and shares its absolute deadline
+    /// with the response owner.
+    ///
+    /// # Errors
+    /// Returns an error if nonce generation or opening the listener fails.
+    pub fn bind_with_hold(
+        agent: &'static str,
+        agent_session: Option<String>,
+        permission_hold: Duration,
+        on_event: impl Fn(HookEvent, Option<tokio::time::Instant>) -> Option<oneshot::Receiver<Vec<u8>>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> io::Result<Self> {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|e| io::Error::other(e.to_string()))?;
         let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce);
@@ -80,6 +102,7 @@ impl HookListener {
             agent,
             agent_session: Mutex::new(agent_session),
             on_event: Box::new(on_event),
+            permission_hold,
         });
         let app = Router::new()
             .route("/v1/{nonce}/{agent}/{event}", post(receive))
@@ -194,15 +217,25 @@ async fn receive(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    let hold = (agent == "claude" && event == "PermissionRequest").then(tokio::time::Instant::now);
-    let reply = (run.on_event)(HookEvent {
-        name: event,
-        payload,
-    });
-    if let (Some(start), Some(reply)) = (hold, reply)
-        && let Ok(Ok(body)) = tokio::time::timeout_at(start + PERMISSION_HOLD, reply).await
-    {
-        return ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+    let deadline = (agent == "claude" && event == "PermissionRequest")
+        .then(|| tokio::time::Instant::now() + run.permission_hold);
+    let reply = (run.on_event)(
+        HookEvent {
+            name: event,
+            payload,
+        },
+        deadline,
+    );
+    if let (Some(deadline), Some(reply)) = (deadline, reply) {
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(deadline) => {}
+            result = reply => {
+                if let Ok(body) = result && tokio::time::Instant::now() < deadline {
+                    return ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+                }
+            }
+        }
     }
     StatusCode::OK.into_response()
 }

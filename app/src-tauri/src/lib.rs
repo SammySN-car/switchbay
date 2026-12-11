@@ -145,8 +145,12 @@ fn notify_set_focus(session_id: Option<String>, notifier: State<'_, SharedNotifi
 async fn rpc(
     method: String,
     params: Option<Value>,
+    window: tauri::WebviewWindow,
     bridge: State<'_, Arc<DaemonBridge>>,
 ) -> Result<Value, String> {
+    if method == "approval.respond" && !window.is_focused().unwrap_or(false) {
+        return Err("Approval decisions require a focused Switchbay window".into());
+    }
     bridge
         .rpc(&method, params.unwrap_or_else(|| json!({})))
         .await

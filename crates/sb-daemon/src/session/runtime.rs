@@ -26,6 +26,8 @@ pub struct HookConfig {
     pub endpoint: Option<String>,
     pub statusline_chain: Option<Value>,
     pub title_chain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_timeout_s: Option<u64>,
     pub strip_keys: Vec<String>,
     pub daemon_pid: u32,
 }
@@ -157,6 +159,7 @@ mod tests {
                     endpoint: None,
                     statusline_chain: None,
                     title_chain: None,
+                    permission_timeout_s: None,
                     strip_keys: Vec::new(),
                     daemon_pid: 1,
                 },

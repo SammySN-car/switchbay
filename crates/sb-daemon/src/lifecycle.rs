@@ -261,8 +261,18 @@ impl RpcHandler for DaemonRpcHandler {
                 serde_json::to_value(res)
                     .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
             }
+            "approval.list" | "approval.history" | "approval.respond" => {
+                self.sessions.handle_approval(conn, method, params)
+            }
             "term.attach" | "term.detach" | "term.resize" | "term.snapshotText" => {
                 self.terminal.handle_request(conn, method, params)
+            }
+            "session.markSeen" => {
+                let result = self.sessions.handle(method, params.clone())?;
+                if let Some(session) = params["sessionId"].as_str() {
+                    self.sessions.focus_approval_pane(conn, session);
+                }
+                Ok(result)
             }
             m if m.starts_with("session.") => self.sessions.handle(m, params),
             _ => Err(rpc_error(

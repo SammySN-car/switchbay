@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 const WAIT: Duration = Duration::from_secs(10);
 
 fn post(endpoint: &str, event: &str, payload: &Value) {
+    assert!(post_body(endpoint, event, payload).is_empty());
+}
+
+fn post_body(endpoint: &str, event: &str, payload: &Value) -> String {
     let (addr, path) = endpoint
         .strip_prefix("http://")
         .expect("test fixture")
@@ -22,7 +26,7 @@ fn post(endpoint: &str, event: &str, payload: &Value) {
     let body = payload.to_string();
     let mut socket = TcpStream::connect(addr).expect("loopback hook request");
     socket
-        .set_read_timeout(Some(Duration::from_secs(4)))
+        .set_read_timeout(Some(Duration::from_secs(24)))
         .expect("test fixture");
     write!(socket, "POST /{path}/claude/{event} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("loopback hook request");
     let mut result = String::new();
@@ -30,7 +34,11 @@ fn post(endpoint: &str, event: &str, payload: &Value) {
         .read_to_string(&mut result)
         .expect("loopback hook request");
     assert!(result.starts_with("HTTP/1.1 200"));
-    assert!(result.ends_with("\r\n\r\n"));
+    result
+        .split_once("\r\n\r\n")
+        .expect("HTTP headers")
+        .1
+        .to_owned()
 }
 
 async fn daemon(sideload_disabled: bool) -> (Daemon, std::path::PathBuf, &'static str) {
@@ -38,7 +46,7 @@ async fn daemon(sideload_disabled: bool) -> (Daemon, std::path::PathBuf, &'stati
     let config_dir = temp.path().join("claude-config");
     std::fs::create_dir(&config_dir).expect("test fixture");
     let script = temp.path().join("script.json");
-    std::fs::write(&script, r#"[{"sleep":30000}]"#).expect("test fixture");
+    std::fs::write(&script, r#"[{"sleep":90000}]"#).expect("test fixture");
     let profile = "prf_01JF3Z8Q4W5N6P7R8S9T0V1W2X";
     let paths = SwitchbayPaths::from_data_dir(temp.path().to_owned());
     {
@@ -238,4 +246,232 @@ async fn claude_vt08_watches_own_registry_then_polls_native_list() {
     })
     .await;
     ui.rpc("session.kill", json!({"sessionId":sid})).await;
+}
+
+struct ApprovalFixture {
+    daemon: Daemon,
+    launcher: common::Client,
+    endpoint: String,
+    session: String,
+    payload: Value,
+}
+
+impl ApprovalFixture {
+    async fn new() -> Self {
+        let (daemon, _, profile) = daemon(false).await;
+        let mut launcher = daemon.client().await;
+        let launched = launcher
+            .rpc(
+                "session.launch",
+                json!({
+                    "agent": "claude", "cwd": daemon.work, "profileId": profile,
+                    "size":{"cols":100,"rows":30}
+                }),
+            )
+            .await;
+        let session = launched["session"]["sessionId"]
+            .as_str()
+            .expect("session")
+            .to_owned();
+        let run = daemon.data_dir().join("run/sessions").join(&session);
+        let config: Value = serde_json::from_slice(
+            &std::fs::read(run.join("hook.json")).expect("hook configuration"),
+        )
+        .expect("hook configuration");
+        let endpoint = config["endpoint"].as_str().expect("endpoint").to_owned();
+        let payload = json!({
+            "session_id": launched["session"]["agentSessionId"],
+            "tool_name": "Bash", "tool_input": {"command": "echo hello"},
+            "permission_suggestions": [{
+                "type": "addRules", "behavior":"allow", "destination": "localSettings",
+                "rules":[{"toolName":"Bash", "ruleContent":"echo hello"}]
+            }]
+        });
+        Self {
+            daemon,
+            launcher,
+            endpoint,
+            session,
+            payload,
+        }
+    }
+
+    async fn subscriber(&self) -> common::Client {
+        let mut ui = self.daemon.client().await;
+        ui.rpc("daemon.subscribe", json!({"topics":["approvals"]}))
+            .await;
+        ui
+    }
+
+    fn request(&self) -> tokio::task::JoinHandle<String> {
+        let endpoint = self.endpoint.clone();
+        let payload = self.payload.clone();
+        tokio::task::spawn_blocking(move || post_body(&endpoint, "PermissionRequest", &payload))
+    }
+
+    async fn card(&mut self) -> Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let result = self
+                .launcher
+                .rpc("approval.list", json!({"sessionId": self.session}))
+                .await;
+            if let Some(card) = result["approvals"].get(0) {
+                return card.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "permission card did not arrive"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+fn gesture(id: &Value, option: &str) -> Value {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis();
+    json!({"approvalId": id, "option": option, "gestureAt": i64::try_from(timestamp).expect("timestamp")})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_02_no_ui_returns_empty_and_audits_native_fallback() {
+    let mut fixture = ApprovalFixture::new().await;
+    let start = std::time::Instant::now();
+    assert!(fixture.request().await.expect("HTTP response").is_empty());
+    assert!(start.elapsed() < Duration::from_millis(50));
+    let history = fixture.launcher.rpc("approval.history", json!({})).await;
+    assert_eq!(history["approvals"][0]["status"], "timeout_native");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_03_gesture_checked_wire_bodies_and_two_ui_responders() {
+    let mut fixture = ApprovalFixture::new().await;
+    let mut ui = fixture.subscriber().await;
+    let mut second = fixture.subscriber().await;
+    let wire = fixture.request();
+    let card = fixture.card().await;
+    let id = &card["approvalId"];
+    let mut stale = gesture(id, "allow_once");
+    stale["gestureAt"] = json!(0);
+    assert_eq!(ui.rpc_err("approval.respond", stale).await.code, -32602);
+    assert_eq!(
+        ui.rpc_err(
+            "approval.respond",
+            json!({"approvalId":id, "option":"allow_once"})
+        )
+        .await
+        .code,
+        -32602
+    );
+    assert_eq!(
+        fixture
+            .launcher
+            .rpc_err("approval.respond", gesture(id, "allow_once"))
+            .await
+            .code,
+        -32001
+    );
+    assert!(!wire.is_finished());
+
+    let (one, two) = tokio::join!(
+        ui.request("approval.respond", gesture(id, "allow_once")),
+        second.request("approval.respond", gesture(id, "deny"))
+    );
+    let body = wire.await.expect("HTTP response");
+    let allow = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
+    let deny = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}"#;
+    if one.result.is_some() {
+        assert_eq!(two.error.expect("duplicate response").code, -32021);
+        assert_eq!(body, allow);
+    } else {
+        assert_eq!(one.error.expect("duplicate response").code, -32021);
+        assert!(two.result.is_some());
+        assert_eq!(body, deny);
+    }
+
+    for (option, message, expected) in [
+        (
+            "allow_session",
+            None,
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedPermissions":[{"behavior":"allow","destination":"session","rules":[{"ruleContent":"echo hello","toolName":"Bash"}],"type":"addRules"}]}}}"#,
+        ),
+        (
+            "deny_with_message",
+            Some("Use a different command"),
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Use a different command"}}}"#,
+        ),
+        (
+            "cancel_turn",
+            None,
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Cancelled from Switchbay","interrupt":true}}}"#,
+        ),
+        ("answer_in_pane", None, ""),
+    ] {
+        let wire = fixture.request();
+        let card = fixture.card().await;
+        let mut params = gesture(&card["approvalId"], option);
+        if let Some(message) = message {
+            params["message"] = json!(message);
+        }
+        ui.rpc("approval.respond", params).await;
+        assert_eq!(wire.await.expect("HTTP response"), expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_04_timeout_and_focus_emit_no_allow_on_wire() {
+    let mut fixture = ApprovalFixture::new().await;
+    let mut ui = fixture.subscriber().await;
+    let start = std::time::Instant::now();
+    let wire = fixture.request();
+    let timed_out = fixture.card().await;
+    assert!(wire.await.expect("HTTP response").is_empty());
+    assert!(start.elapsed() >= Duration::from_secs(20));
+    assert!(start.elapsed() < Duration::from_secs(21));
+    assert!(matches!(
+        ui.rpc_err(
+            "approval.respond",
+            gesture(&timed_out["approvalId"], "allow_once")
+        )
+        .await
+        .code,
+        -32021 | -32023
+    ));
+
+    let wire = fixture.request();
+    fixture.card().await;
+    ui.rpc("session.markSeen", json!({"sessionId":fixture.session}))
+        .await;
+    assert!(wire.await.expect("HTTP response").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_apr_05_raced_and_disconnected_emit_no_allow_on_wire() {
+    let mut fixture = ApprovalFixture::new().await;
+    let mut ui = fixture.subscriber().await;
+    let wire = fixture.request();
+    let raced = fixture.card().await;
+    post(&fixture.endpoint, "PostToolUse", &fixture.payload);
+    assert!(wire.await.expect("HTTP response").is_empty());
+    assert_eq!(
+        ui.rpc_err(
+            "approval.respond",
+            gesture(&raced["approvalId"], "allow_once")
+        )
+        .await
+        .code,
+        -32021
+    );
+
+    let wire = fixture.request();
+    fixture.card().await;
+    drop(ui);
+    let response = tokio::time::timeout(Duration::from_secs(3), wire)
+        .await
+        .expect("last UI disconnect released the hook")
+        .expect("HTTP response");
+    assert!(response.is_empty());
 }

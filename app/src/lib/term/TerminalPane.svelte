@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { isTauri } from '@tauri-apps/api/core';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
   import type { SessionSummary } from '../protocol/generated';
   import { copyOrInterrupt, multilineEnter, needsPasteConfirmation } from './input';
   import { TerminalDelivery, type TerminalFrame } from './manager';
@@ -218,7 +218,11 @@
     </label>
   {/if}
   {#if error}<p class="terminal-error" role="status">Terminal connection unavailable.</p>{/if}
-  <div class="terminal-host" bind:this={host}></div>
+  <div class="terminal-host" bind:this={host} onfocusin={() => {
+    if (!isTauri() || !session.live) return;
+    void invoke('rpc', { method: 'session.markSeen', params: { sessionId: session.sessionId } })
+      .catch(() => {});
+  }}></div>
 </div>
 
 <style>

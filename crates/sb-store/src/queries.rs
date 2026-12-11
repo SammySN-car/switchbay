@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, types::Value as SqlValue};
 use sb_protocol::{
-    NeedsYouKind, SessionTimelineParams, SessionTimelineResult, Source, StateClaimRecord,
-    StateName, TimelineEvent,
+    Approval, ApprovalHistoryParams, NeedsYouKind, SessionTimelineParams, SessionTimelineResult,
+    Source, StateClaimRecord, StateName, TimelineEvent,
 };
 use serde_json::Value;
 
@@ -336,4 +336,48 @@ pub fn query_sessions(conn: &Connection) -> Result<Vec<StoredSession>, StoreErro
         });
     }
     Ok(out)
+}
+
+// Approval history holds redacted values only. The created event retains the options shown.
+const APPROVAL_JSON: &str = "json_object(
+    'approvalId',a.approval_id,'sessionId',a.session_id,'agent',a.agent,'channel',a.channel,
+    'kind',a.kind,'toolName',a.tool_name,'input',json(a.input_json),'cwd',a.cwd,'reason',a.reason,
+    'suggestions',json(a.suggestions_json),'options',json(COALESCE(
+        (SELECT json_extract(e.data_json,'$.options') FROM approval_events e
+         WHERE e.approval_id=a.approval_id AND e.event='created' ORDER BY e.id LIMIT 1),'[]')),
+    'status',a.status,'createdAt',a.created_at,'expiresAt',a.expires_at,'resolvedAt',a.resolved_at,
+    'resolvedBy',a.resolved_by,'message',a.message)";
+
+/// Reads redacted approval history or looks up a specific card by ID.
+///
+/// # Errors
+/// Returns a storage error if SQLite cannot read the history.
+pub fn query_approvals(
+    conn: &Connection,
+    filter: &ApprovalHistoryParams,
+    id: Option<&str>,
+) -> Result<Vec<Approval>, StoreError> {
+    let sql = format!(
+        "SELECT {APPROVAL_JSON} FROM approvals a
+        WHERE (?1 IS NULL OR a.session_id=?1) AND (?2 IS NULL OR a.created_at<?2)
+          AND (?3 IS NULL OR a.approval_id=?3) AND a.status!='pending'
+        ORDER BY a.created_at DESC, a.approval_id DESC LIMIT ?4"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params![
+            filter.session_id,
+            filter.before_created_at,
+            id,
+            filter.limit.unwrap_or(100).clamp(1, 500)
+        ],
+        |row| row.get::<_, String>(0),
+    )?;
+    let mut result = Vec::new();
+    for row in rows {
+        if let Ok(card) = serde_json::from_str(&row?) {
+            result.push(card);
+        }
+    }
+    Ok(result)
 }

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use sb_config::RetentionConfig;
-use sb_protocol::TimelineEventKind;
+use sb_protocol::{Approval, ApprovalOption, TimelineEventKind};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::StoreError;
@@ -14,6 +14,19 @@ const MAX_BATCH_DELAY: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
 pub enum WriteOp {
+    /// Redacted approval row and audit events, written in one transaction.
+    SaveApproval {
+        run_id: String,
+        approval: Box<Approval>,
+        option: Option<ApprovalOption>,
+        reason: &'static str,
+        events: &'static [&'static str],
+    },
+    /// Expire requests that lost their response channels in an earlier daemon.
+    ExpireApprovals {
+        at: i64,
+    },
+
     /// Inserts or updates a profile row (`10 §3`). `keep_env_json` holds credential variable
     /// **names** only; values are never stored (`04 §4` step 6, `12 §7.1` rule 3).
     UpsertProfile {
@@ -368,6 +381,57 @@ fn flush_batch(
 #[allow(clippy::too_many_lines)]
 fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), StoreError> {
     match op {
+        WriteOp::SaveApproval {
+            run_id,
+            approval,
+            option,
+            reason,
+            events,
+        } => {
+            let card = serde_json::to_value(&approval).unwrap_or_default();
+            let field = |key: &str| card[key].as_str();
+            let input = approval.input.as_ref().map(serde_json::Value::to_string);
+            let suggestions = card.get("suggestions").map(serde_json::Value::to_string);
+            let chosen = option.and_then(|opt| serde_json::to_value(opt).ok());
+            conn.execute(
+                "INSERT INTO approvals (approval_id,session_id,run_id,agent,channel,kind,tool_name,
+                   input_json,suggestions_json,cwd,reason,status,option_chosen,message,resolved_by,
+                   created_at,expires_at,resolved_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+                 ON CONFLICT(approval_id) DO UPDATE SET status=excluded.status,
+                   option_chosen=COALESCE(excluded.option_chosen,approvals.option_chosen),message=excluded.message,
+                   resolved_by=excluded.resolved_by,resolved_at=excluded.resolved_at",
+                params![approval.approval_id, approval.session_id, run_id, field("agent"),
+                    field("channel"), field("kind"), approval.tool_name, input, suggestions,
+                    approval.cwd, approval.reason, field("status"),
+                    chosen.as_ref().and_then(serde_json::Value::as_str), approval.message,
+                    field("resolvedBy"), approval.created_at, approval.expires_at, approval.resolved_at],
+            )?;
+            for event in events {
+                let data = if *event == "created" {
+                    serde_json::json!({"options": approval.options})
+                } else {
+                    serde_json::json!({"reason": reason})
+                };
+                conn.execute(
+                    "INSERT INTO approval_events (approval_id,at,event,data_json) VALUES (?1,?2,?3,?4)",
+                    params![approval.approval_id, approval.resolved_at.unwrap_or(approval.created_at),
+                        event, data.to_string()],
+                )?;
+            }
+        }
+        WriteOp::ExpireApprovals { at } => {
+            conn.execute(
+                "INSERT INTO approval_events (approval_id,at,event)
+                 SELECT approval_id,?1,'expired' FROM approvals WHERE status='pending'",
+                [at],
+            )?;
+            conn.execute(
+                "UPDATE approvals SET status='expired',resolved_at=?1,resolved_by='daemon'
+                 WHERE status='pending'",
+                [at],
+            )?;
+        }
         WriteOp::UpsertProfile {
             profile_id,
             name,

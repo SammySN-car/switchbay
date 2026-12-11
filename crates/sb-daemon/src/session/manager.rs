@@ -19,7 +19,8 @@ use sb_adapters::{claude, codex, detect, gemini as gemini_adapter};
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
-    AgentId, ApprovalCapability, CodexMode, CodexTransport, ConptyHostKind,
+    AgentId, ApprovalCapability, ApprovalHistoryParams, ApprovalKind, ApprovalListParams,
+    ApprovalListResult, ApprovalRespondResult, CodexMode, CodexTransport, ConptyHostKind,
     HandoffLastMessageSource, HooksCapability, InterruptKind, JsonRpcError, LaunchMode,
     NeedsYouKind, Osc7501Capability, QuotaCapability, RpcErrorKind, SelfCheckStatus, SendTextVia,
     SessionCapabilities, SessionExitInfo, SessionExitReason, SessionGetParams, SessionGetResult,
@@ -47,6 +48,7 @@ use super::launch::{
     redact_prompt, resolve_agent, resolve_command, rpc_err, search_env, spawn_error,
 };
 use super::runtime::{self, HookConfig, LaunchRecord};
+use crate::approvals::{Broker, HookDelivery};
 use crate::paths::SwitchbayPaths;
 use crate::selfcheck::{SelfCheckCache, SelfCheckScope};
 use crate::term::{TerminalService, TerminalSession};
@@ -259,6 +261,7 @@ type Outbox = Vec<(&'static str, Value)>;
 /// The session manager.
 pub struct SessionManager {
     cfg: ManagerConfig,
+    approvals: Broker,
     store: Arc<Store>,
     terminal: Arc<TerminalService>,
     sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
@@ -310,7 +313,7 @@ struct Started {
     host_check: SelfCheckStatus,
     agent_version: Option<String>,
     hooks_active_by_design: bool,
-    hook_events: tokio::sync::mpsc::Receiver<sb_hookd::HookEvent>,
+    hook_events: tokio::sync::mpsc::Receiver<HookDelivery>,
     io: RunIo,
 }
 
@@ -359,6 +362,7 @@ fn run_capabilities(
             capabilities.hooks = HooksCapability::Pending;
             capabilities.status_sources.insert(0, Source::Hook);
             capabilities.handoff_last_message = HandoffLastMessageSource::StopHook;
+            capabilities.approvals = ApprovalCapability::Answer;
         }
     }
     if agent == AgentId::Codex {
@@ -483,6 +487,11 @@ impl SessionManager {
     /// Creates the manager and loads the non-removed sessions persisted by earlier runs.
     pub fn new(cfg: ManagerConfig, store: Arc<Store>, terminal: Arc<TerminalService>) -> Arc<Self> {
         let mgr = Arc::new_cyclic(|weak| Self {
+            approvals: Broker::new(
+                Arc::clone(&store),
+                &cfg.config.privacy.redact_patterns,
+                cfg.config.approvals.hold_without_ui,
+            ),
             cfg,
             store,
             terminal,
@@ -631,6 +640,7 @@ impl SessionManager {
     pub fn on_subscribe(&self, conn: &ConnectionHandle, topics: &[String]) {
         let topics: HashSet<String> = topics.iter().cloned().collect();
         let wants_sessions = topics.contains("sessions");
+        self.approvals.subscribe(conn, topics.contains("approvals"));
         lock(&self.subscribers).insert(
             conn.id(),
             Subscriber {
@@ -648,6 +658,7 @@ impl SessionManager {
 
     /// Forgets a closed connection.
     pub fn on_disconnect(&self, conn: &ConnectionHandle) {
+        self.approvals.subscribe(conn, false);
         lock(&self.subscribers).remove(&conn.id());
     }
 
@@ -814,6 +825,27 @@ impl SessionManager {
             return Vec::new();
         }
         inner.summary.state = next.clone();
+        if let Some(run_id) = inner.summary.current_run_id.as_deref() {
+            if next.state != StateName::NeedsYou {
+                self.approvals.clear_alert(run_id);
+            } else if changed_kind && claim.is_some_and(|claim| claim.lock.is_none()) {
+                let kind = match next.needs_you_kind {
+                    Some(NeedsYouKind::Question) => Some(ApprovalKind::Question),
+                    Some(NeedsYouKind::Permission) => Some(ApprovalKind::Permissions),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.approvals.alert(
+                        &inner.summary.session_id,
+                        run_id,
+                        inner.summary.agent,
+                        next.source,
+                        kind,
+                        next.detail.as_deref(),
+                    );
+                }
+            }
+        }
         self.persist_session(inner);
         let record = claim.map_or_else(
             || StateClaimRecord {
@@ -893,6 +925,9 @@ impl SessionManager {
                                     probe.submitted(Instant::now());
                                 }
                                 if c.state == StateName::Working {
+                                    if let Some(run) = &inner.run {
+                                        self.approvals.working(&run.run_id);
+                                    }
                                     self.codex_newline_result(&mut inner, &mut outbox, at);
                                 }
                                 Some(c)
@@ -1075,7 +1110,8 @@ impl SessionManager {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, event: &sb_hookd::HookEvent) {
+    fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, delivery: HookDelivery) {
+        let HookDelivery { event, held } = delivery;
         let at = now_ms();
         let outbox = {
             let mut inner = lock(&entry.inner);
@@ -1104,7 +1140,8 @@ impl SessionManager {
             }
             let is_gemini = run.gemini.is_some();
             let mut worktree_mismatch = false;
-            let (claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
+            let mut approval = None;
+            let (mut claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
                 let outcome = gemini_adapter::on_hook(&event.name, &event.payload);
                 if event.name == "AfterAgent" {
                     gemini.title.after_agent();
@@ -1125,7 +1162,10 @@ impl SessionManager {
                     outcome.note,
                 )
             } else {
+                self.approvals
+                    .native_hook(run_id, &event.name, &event.payload);
                 let outcome = claude::on_hook(&event.name, &event.payload);
+                approval = outcome.approval;
                 (
                     outcome.claim,
                     outcome.session_id,
@@ -1134,6 +1174,45 @@ impl SessionManager {
                     outcome.note,
                 )
             };
+            let recorded_approval = held.is_some() && approval.is_some();
+            if let (Some((reply, deadline, duration, sequential)), Some(preview)) = (held, approval)
+            {
+                let session_rules = inner.summary.agent_version.as_ref().is_none_or(|version| {
+                    SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                        SelfCheckScope::Claude,
+                        version,
+                        "session_rules_ok",
+                    ) != Some(false)
+                });
+                if let Some(claim) = &mut claim {
+                    let (lock, ineffective) = self.approvals.claude(
+                        &entry.id,
+                        run_id,
+                        &event.payload,
+                        preview,
+                        reply,
+                        deadline,
+                        duration,
+                        sequential,
+                        session_rules,
+                    );
+                    claim.lock = lock;
+                    if ineffective {
+                        self.record_approval_check(
+                            &inner,
+                            run_id,
+                            "SC-C05",
+                            "session_rules_ok",
+                            false,
+                        );
+                    }
+                }
+            }
+            if event.name == "Notification"
+                && event.payload["notification_type"] == "permission_prompt"
+            {
+                self.probe_claude_dialog(&inner, true);
+            }
             let mut changed = false;
             if event.name == "SessionStart" {
                 inner.summary.capabilities.hooks = HooksCapability::Active;
@@ -1170,7 +1249,7 @@ impl SessionManager {
                 "UserPromptSubmit" | "BeforeAgent" => {
                     Some((TimelineEventKind::Prompt, "Prompt submitted"))
                 }
-                "PermissionRequest" => Some((
+                "PermissionRequest" if !recorded_approval => Some((
                     TimelineEventKind::ApprovalRequested,
                     "Claude requests input in its pane",
                 )),
@@ -1199,9 +1278,11 @@ impl SessionManager {
                     },
                 );
             }
-            let mut outbox = claim
-                .as_ref()
-                .map_or_else(Vec::new, |claim| self.claim(&mut inner, claim, at));
+            let mut outbox = self.apply_approval_updates(&mut inner, at);
+            if let Some(claim) = &claim {
+                outbox.extend(self.claim(&mut inner, claim, at));
+            }
+            outbox.extend(self.apply_approval_updates(&mut inner, at));
             if worktree_mismatch {
                 outbox.push((
                     "daemon.notice",
@@ -1220,9 +1301,124 @@ impl SessionManager {
         self.broadcast(outbox);
     }
 
+    fn record_approval_check(
+        &self,
+        inner: &SessionInner,
+        run_id: &str,
+        check: &str,
+        key: &str,
+        result: bool,
+    ) {
+        if let Some(version) = &inner.summary.agent_version {
+            let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                SelfCheckScope::Claude,
+                version,
+                check,
+                key,
+                Some(result),
+                now_ms(),
+                Some(&inner.summary.session_id),
+                Some(run_id),
+                Some(&self.store),
+            );
+        }
+    }
+
+    fn probe_claude_dialog(&self, inner: &SessionInner, notification: bool) {
+        if inner.summary.agent != AgentId::Claude {
+            return;
+        }
+        let (Some(run), Some(version)) = (&inner.run, &inner.summary.agent_version) else {
+            return;
+        };
+        if !self.approvals.has_held(&run.run_id) {
+            return;
+        }
+        let visible = terminal_has(&run.terminal, "do you want to proceed?")
+            || terminal_has(&run.terminal, "esc to cancel");
+        self.approvals.dialog_visibility(&run.run_id, visible);
+        if let Some(result) = self.approvals.native_dialog_sample(
+            &run.run_id,
+            version,
+            visible,
+            notification,
+            inner.last_output_at,
+        ) {
+            self.record_approval_check(
+                inner,
+                &run.run_id,
+                "SC-C04",
+                "permissionDialogConcurrent",
+                result,
+            );
+        }
+    }
+
+    fn apply_approval_updates(&self, inner: &mut SessionInner, at: i64) -> Outbox {
+        let (resolved, count) = self.approvals.updates(&inner.summary.session_id);
+        let mut outbox = Vec::new();
+        for resolution in resolved {
+            outbox.extend(self.apply_state(
+                inner,
+                StateEvent::ApprovalResolved {
+                    at,
+                    lock: resolution.id,
+                    source: resolution.source,
+                    outcome: resolution.outcome,
+                },
+                None,
+                at,
+            ));
+        }
+        if count != inner.summary.pending_approvals {
+            inner.summary.pending_approvals = count;
+            outbox.push(("session.updated", json!({ "session": inner.summary })));
+        }
+        outbox
+    }
+
+    /// Releases a sequential native prompt before pane input can be accepted.
+    pub(crate) fn focus_approval_pane(&self, conn: &ConnectionHandle, session_id: &str) {
+        if conn.is_ui() {
+            self.approvals.focus(session_id);
+        }
+    }
+
+    pub(crate) fn handle_approval(
+        &self,
+        conn: &ConnectionHandle,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, JsonRpcError> {
+        match method {
+            "approval.list" => {
+                let p: ApprovalListParams = parse(params)?;
+                to_value(&ApprovalListResult {
+                    approvals: self.approvals.list(p.session_id.as_deref()),
+                })
+            }
+            "approval.history" => {
+                let p: ApprovalHistoryParams = parse(params)?;
+                to_value(&ApprovalListResult {
+                    approvals: self.approvals.history(&p)?,
+                })
+            }
+            "approval.respond" => {
+                let approval = self.approvals.respond(conn, &parse(params)?)?;
+                if let Ok(entry) = self.entry(&approval.session_id) {
+                    let outbox = self.apply_approval_updates(&mut lock(&entry.inner), now_ms());
+                    self.broadcast(outbox);
+                }
+                to_value(&ApprovalRespondResult { approval })
+            }
+            _ => Err(crate::approvals::error(RpcErrorKind::MethodNotFound)),
+        }
+    }
+
     /// Periodic tick: heuristic tier (`05 §5`) and engine timeouts (`06 §6`).
     #[allow(clippy::too_many_lines)]
     pub fn tick(self: &Arc<Self>) {
+        self.approvals.tick();
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
         let now = Instant::now();
@@ -1232,9 +1428,10 @@ impl SessionManager {
                 if inner.run.is_none() {
                     continue;
                 }
+                self.probe_claude_dialog(&inner, false);
                 self.poll_visible_git(&mut inner, now);
                 self.poll_claude_agents(&inner, now);
-                let mut outbox = Vec::new();
+                let mut outbox = self.apply_approval_updates(&mut inner, at);
                 if let Some(claim) = inner
                     .run
                     .as_mut()
@@ -2193,36 +2390,7 @@ impl SessionManager {
         };
         let dir = runtime::create(&self.cfg.paths.sessions_run_dir(), session_id)
             .map_err(|e| internal("runtime_dir", &e))?;
-        let (hook_tx, hook_events) = tokio::sync::mpsc::channel(64);
-        let known_id = plan
-            .vendor
-            .as_ref()
-            .filter(|v| !v.session_id.is_empty())
-            .map(|v| v.session_id.clone());
-        let hooks = sb_hookd::HookListener::bind(agent_name, known_id, move |event| {
-            let hold = agent == AgentId::Claude
-                && event.name == "PermissionRequest"
-                && !matches!(
-                    event.payload["tool_name"].as_str(),
-                    Some("AskUserQuestion" | "ExitPlanMode")
-                );
-            hook_tx.try_send(event).ok()?;
-            hold.then(|| {
-                let (mut tx, rx) = tokio::sync::oneshot::channel();
-                tokio::spawn(async move {
-                    tokio::select! {
-                        () = tokio::time::sleep(Duration::from_secs(20)) => {
-                            let _ = tx.send(Vec::new());
-                        }
-                        () = tx.closed() => {}
-                    }
-                });
-                rx
-            })
-        })
-        .map_err(|e| internal("hook_listener", &e))?;
         let hook_cfg = dir.join("hook.json");
-
         let base = user_base_environment().map_err(|e| internal("environment", &e))?;
         let mut adapter = AdapterEnv::default();
         let gemini_base = (agent == AgentId::Gemini).then(|| base.clone());
@@ -2283,6 +2451,51 @@ impl SessionManager {
                 _ => None,
             }
         });
+        let (hook_tx, hook_events) = tokio::sync::mpsc::channel(64);
+        let known_id = plan
+            .vendor
+            .as_ref()
+            .filter(|v| !v.session_id.is_empty())
+            .map(|v| v.session_id.clone());
+        let concurrent = agent == AgentId::Claude
+            && agent_version.as_ref().is_some_and(|version| {
+                SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
+                    SelfCheckScope::Claude,
+                    version,
+                    "permissionDialogConcurrent",
+                ) == Some(true)
+            });
+        let seconds = if concurrent {
+            config.approvals.timeout_s
+        } else {
+            config
+                .approvals
+                .timeout_s
+                .min(config.approvals.sequential_hold_s)
+        };
+        let hooks = sb_hookd::HookListener::bind_with_hold(
+            agent_name,
+            known_id,
+            Duration::from_secs(seconds),
+            move |event, deadline| {
+                let held = deadline.filter(|_| {
+                    !matches!(
+                        event.payload["tool_name"].as_str(),
+                        Some("AskUserQuestion" | "ExitPlanMode")
+                    )
+                });
+                let (held, rx) = held.map_or((None, None), |deadline| {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    (
+                        Some((tx, deadline, Duration::from_secs(seconds), !concurrent)),
+                        Some(rx),
+                    )
+                });
+                hook_tx.try_send(HookDelivery { event, held }).ok()?;
+                rx
+            },
+        )
+        .map_err(|e| internal("hook_listener", &e))?;
         let version = agent_version.as_deref().and_then(numeric_version);
         let gemini_policy = gemini_base
             .as_ref()
@@ -2311,6 +2524,8 @@ impl SessionManager {
                     .as_ref()
                     .and_then(super::claude::Policy::statusline_chain),
                 title_chain: None,
+                permission_timeout_s: (agent == AgentId::Claude)
+                    .then(|| config.approvals.timeout_s + 30),
                 strip_keys: Vec::new(),
                 daemon_pid: std::process::id(),
             },
@@ -2525,6 +2740,12 @@ impl SessionManager {
             REPLAY_LINES,
             move |bytes: Bytes| {
                 let manager = weak.upgrade();
+                if manager
+                    .as_ref()
+                    .is_some_and(|mgr| mgr.approvals.focus(&sid))
+                {
+                    return Ok(());
+                }
                 let output = manager
                     .as_ref()
                     .and_then(|mgr| mgr.translate_input(&sid, &bytes))
@@ -2835,7 +3056,7 @@ impl SessionManager {
                 let (Some(manager), Some(entry)) = (manager.upgrade(), entry.upgrade()) else {
                     break;
                 };
-                manager.dispatch_hook(&entry, &hook_run_id, &event);
+                manager.dispatch_hook(&entry, &hook_run_id, event);
             }
         });
         summary
@@ -2929,6 +3150,8 @@ impl SessionManager {
             let Some(run) = inner.run.take_if(|r| r.run_id == run_id) else {
                 return;
             };
+            self.approvals.end_run(run_id);
+            outbox.extend(self.apply_approval_updates(&mut inner, at));
             let cause = *lock(&run.cause);
             let (reason, end_reason) = match cause {
                 EndCause::Exit => (SessionExitReason::Exited, "exit"),

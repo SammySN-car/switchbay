@@ -79,7 +79,11 @@ fn run(args: &[OsString]) -> Option<Vec<u8>> {
     } else if agent == "gemini" {
         Duration::from_secs(1)
     } else if agent == "claude" && event == "PermissionRequest" {
-        Duration::from_secs(150)
+        let seconds = match config.get("permissionTimeoutS") {
+            Some(Json::Atom(value)) => value.parse::<u64>().ok().filter(|s| (45..=630).contains(s)),
+            _ => None,
+        };
+        Duration::from_secs(seconds.unwrap_or(150))
     } else {
         Duration::from_secs(2)
     };
