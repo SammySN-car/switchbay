@@ -25,6 +25,7 @@ Use exact names, IDs, paths, JSON shapes, argv templates, error codes and config
   - `cargo deny --offline check`
   - `cargo test --workspace --offline --no-fail-fast -- --test-threads=1`, run from **both PowerShell and Git Bash**. A suite that passes only in one shell is not passing.
   - `pnpm -C app test`
+- **Minimum gate for every commit, even when told to skip full verification:** `cargo build --workspace --all-targets --offline` succeeds, `cargo clippy --workspace --all-targets --offline -- -D warnings` is clean, and the tests of the crates you touched pass (`cargo test -p <crate> --offline -- --test-threads=1`). Never commit code that does not compile. Wave 8 was committed unbuilt and needed a repair commit (b0b86ae).
 - The authoritative test run is unsandboxed: registry, process-group and ConPTY timing tests don't run reliably inside an agent sandbox.
 - Report after each wave: tasks and commits, test commands with pass/fail/ignored counts for both shells, warnings, new deviations, and what's next.
 
