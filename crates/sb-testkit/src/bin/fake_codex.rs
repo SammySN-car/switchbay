@@ -14,6 +14,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     record_invocation_if_requested("fake-codex", &args)?;
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("SB_TESTKIT_CODEX_ARGV") {
+        std::fs::write(path, serde_json::to_vec(&args)?)?;
+    }
 
     if args.first().map(String::as_str) == Some("app-server")
         && args.get(1).map(String::as_str) == Some("proxy")
@@ -25,6 +29,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
+    #[cfg(debug_assertions)]
+    if script_path.is_none() {
+        script_path = std::env::var_os("SB_TESTKIT_CODEX_SCRIPT").map(PathBuf::from);
+    }
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--script" && i + 1 < args.len() {

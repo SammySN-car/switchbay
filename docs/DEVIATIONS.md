@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### C-15 — Codex TUI mode and follow-up checks
+
+- **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
+- **Current behavior.** All Codex panes use `tui` with alert-only approvals pending X-02. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
+
 ### C-13 — Claude approvals wait for C-18
 
 - **Spec references.** [05 §2.4–2.7](05-agent-adapters.md#24-status-sources-and-mapping), [07 §3](07-approval-inbox.md#3-claude-code-flow).
@@ -22,7 +27,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### U-03 — Terminal settings and Codex fallback
 
 - **Spec references.** [04 §7](04-session-host.md#7-keyboard-ime-and-paste), [09 §11–12](09-monitor-ui.md#12-performance-rules).
-- **Current behavior.** The panes use the specified defaults for the font, scrollback and per-agent newline keys. The Claude rebound-key fallback uses the self-check entry. A failed Codex newline check uses plain Enter pending the Codex adapter and its optional Win32 key-event transport. The settings bridge still needs to supply user-configured terminal overrides.
+- **Current behavior.** The panes use the specified defaults for the font, scrollback and per-agent newline keys. The Claude rebound-key fallback uses the self-check entry. C-15 resolves the Codex newline fallback with the Win32 sequence and a Ctrl+J hint if both probes submit. The settings bridge still needs to supply user-configured terminal overrides.
 
 ### C-20 — Hook-triggered Git refresh pending adapter wiring
 
@@ -163,7 +168,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-09 — Vendor adapters are not implemented yet
 
 - **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
-- **Current behavior:** The generic and Claude adapters launch and resume. `session.launch` for `codex`, `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for those agents returns `-32018 NotResumable` with the same reason.
+- **Current behavior:** The generic, Claude and Codex TUI adapters launch and resume. `session.launch` for `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for those agents returns `-32018 NotResumable` with the same reason.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
 ### C-09 — `hook.json` is written with `endpoint: null` (resolved)

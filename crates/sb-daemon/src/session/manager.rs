@@ -15,19 +15,19 @@ use sb_adapters::generic::{
     HeuristicConfig, HeuristicEvaluator, expand_launch_args, expand_resume_args, is_resumable,
     map_generic_bell, map_generic_osc9, map_generic_osc777, map_generic_osc7501,
 };
-use sb_adapters::{claude, detect};
+use sb_adapters::{claude, codex, detect};
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
-    AgentId, ApprovalCapability, ConptyHostKind, HandoffLastMessageSource, HooksCapability,
-    InterruptKind, JsonRpcError, LaunchMode, NeedsYouKind, Osc7501Capability, QuotaCapability,
-    RpcErrorKind, SelfCheckStatus, SendTextVia, SessionCapabilities, SessionExitInfo,
-    SessionExitReason, SessionGetParams, SessionGetResult, SessionInterruptParams,
-    SessionKillParams, SessionLaunchParams, SessionListParams, SessionListResult,
-    SessionMarkSeenParams, SessionMarkSeenResult, SessionRemoveParams, SessionRenameParams,
-    SessionResumeParams, SessionSendTextParams, SessionSendTextResult, SessionStopParams,
-    SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo, StateName, TermSize,
-    TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
+    AgentId, ApprovalCapability, CodexMode, CodexTransport, ConptyHostKind,
+    HandoffLastMessageSource, HooksCapability, InterruptKind, JsonRpcError, LaunchMode,
+    NeedsYouKind, Osc7501Capability, QuotaCapability, RpcErrorKind, SelfCheckStatus, SendTextVia,
+    SessionCapabilities, SessionExitInfo, SessionExitReason, SessionGetParams, SessionGetResult,
+    SessionInterruptParams, SessionKillParams, SessionLaunchParams, SessionListParams,
+    SessionListResult, SessionMarkSeenParams, SessionMarkSeenResult, SessionRemoveParams,
+    SessionRenameParams, SessionResumeParams, SessionSendTextParams, SessionSendTextResult,
+    SessionStopParams, SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo,
+    StateName, TermSize, TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
 };
 use sb_pty::shim::NpmShimMode;
 use sb_pty::{ConsoleHost, HostSelection, JobDrainOutcome, JobHandle, OwnedHandle, PtySize};
@@ -216,6 +216,7 @@ struct RunHandle {
     http_arrival: Option<super::claude::HttpArrival>,
     sideload_retry: Option<RunPlan>,
     registry: Option<super::claude::RegistryWatch>,
+    codex: Option<super::codex::Run>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -288,6 +289,8 @@ struct VendorPlan {
     name: Option<String>,
     model: Option<String>,
     settings_only: bool,
+    codex_profile: Option<String>,
+    new_worktree: bool,
 }
 
 fn sideload_key(profile: &str) -> String {
@@ -356,6 +359,17 @@ fn run_capabilities(
             capabilities.status_sources.insert(0, Source::Hook);
             capabilities.handoff_last_message = HandoffLastMessageSource::StopHook;
         }
+    }
+    if agent == AgentId::Codex {
+        capabilities.status_sources = vec![
+            Source::Osc7501,
+            Source::Osc9,
+            Source::Heuristic,
+            Source::Process,
+        ];
+        capabilities.resume = true;
+        capabilities.codex_mode = Some(CodexMode::Tui);
+        capabilities.codex_transport = Some(CodexTransport::None);
     }
     capabilities
 }
@@ -498,6 +512,7 @@ impl SessionManager {
                 detail: None,
             });
             let resumable = preset.as_ref().is_some_and(is_resumable)
+                || agent == AgentId::Codex
                 || agent == AgentId::Claude
                     && row
                         .agent_session_id
@@ -598,8 +613,13 @@ impl SessionManager {
             return;
         }
         let subs = lock(&self.subscribers);
-        for sub in subs.values().filter(|s| s.topics.contains("sessions")) {
-            for (method, params) in &outbox {
+        for (method, params) in &outbox {
+            let topic = if *method == "daemon.notice" {
+                "notices"
+            } else {
+                "sessions"
+            };
+            for sub in subs.values().filter(|s| s.topics.contains(topic)) {
                 sub.conn.send_notification(method, params.clone());
             }
         }
@@ -807,8 +827,20 @@ impl SessionManager {
                         titles.push(title.clone());
                         None
                     }
-                    VtEvent::Osc(OscEvent::Osc7501(rec)) if rec.is_root() => {
-                        match map_generic_osc7501(&osc7501_payload(&rec.fields)) {
+                    VtEvent::Osc(OscEvent::Osc7501(rec)) => {
+                        let payload = osc7501_payload(&rec.fields);
+                        let signal = if let Some(codex) =
+                            inner.run.as_mut().and_then(|run| run.codex.as_mut())
+                        {
+                            let signal = codex::osc7501(&payload, codex.root_seen);
+                            codex.root_seen |= rec.is_root();
+                            signal
+                        } else if rec.is_root() {
+                            map_generic_osc7501(&payload)
+                        } else {
+                            ParsedSignal::Ignored
+                        };
+                        match signal {
                             ParsedSignal::Claim(c) => {
                                 if c.state == StateName::Working
                                     && let Some(probe) =
@@ -816,21 +848,33 @@ impl SessionManager {
                                 {
                                     probe.submitted(Instant::now());
                                 }
+                                if c.state == StateName::Working {
+                                    self.codex_newline_result(&mut inner, &mut outbox, at);
+                                }
                                 Some(c)
                             }
                             _ => None,
                         }
                     }
                     VtEvent::Osc(OscEvent::Notification { osc: 9, body, .. }) => {
-                        match map_generic_osc9(body) {
+                        let signal = if inner.summary.agent == AgentId::Codex {
+                            codex::osc9(body)
+                        } else {
+                            map_generic_osc9(body)
+                        };
+                        match signal {
                             ParsedSignal::Claim(c) => Some(c),
                             _ => None,
                         }
                     }
-                    VtEvent::Osc(OscEvent::Notification { osc: 777, body, .. }) => {
+                    VtEvent::Osc(OscEvent::Notification { osc: 777, body, .. })
+                        if inner.summary.agent == AgentId::Generic =>
+                    {
                         Some(map_generic_osc777(body))
                     }
-                    VtEvent::Bell => Some(map_generic_bell()),
+                    VtEvent::Bell if inner.summary.agent != AgentId::Codex => {
+                        Some(map_generic_bell())
+                    }
                     _ => None,
                 };
                 if let Some(c) = claim {
@@ -868,6 +912,58 @@ impl SessionManager {
             self.apply_state(&mut inner, StateEvent::UserInput { at }, None, at)
         };
         self.broadcast(outbox);
+    }
+
+    fn translate_input(&self, session_id: &str, bytes: &Bytes) -> Option<&'static [u8]> {
+        let entry = self.entry(session_id).ok()?;
+        let mut inner = lock(&entry.inner);
+        let working = inner.summary.state.state == StateName::Working;
+        inner.run.as_mut()?.codex.as_mut()?.input(bytes, working)
+    }
+
+    fn codex_newline_result(&self, inner: &mut SessionInner, outbox: &mut Outbox, at: i64) {
+        let Some((flag, newline)) = inner
+            .run
+            .as_mut()
+            .and_then(|run| run.codex.as_mut())
+            .and_then(super::codex::Run::on_working)
+        else {
+            return;
+        };
+        inner
+            .summary
+            .capabilities
+            .self_checks
+            .insert("SC-X12".into(), SelfCheckStatus::Fallback);
+        if let Some(version) = &inner.summary.agent_version {
+            let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                SelfCheckScope::Codex,
+                version,
+                "SC-X12",
+                flag,
+                Some(true),
+                at,
+                Some(&inner.summary.session_id),
+                inner.summary.current_run_id.as_deref(),
+                Some(&self.store),
+            );
+        }
+        if newline == codex::Newline::Disabled {
+            self.timeline(
+                &inner.summary.session_id,
+                inner.summary.current_run_id.as_deref(),
+                TimelineEventKind::Note,
+                "Codex: use Ctrl+J for newline",
+            );
+            outbox.push((
+                "daemon.notice",
+                json!({
+                    "sessionId": inner.summary.session_id, "code": "codex_newline_disabled",
+                    "level": "info", "message": "Codex: use Ctrl+J for newline",
+                }),
+            ));
+        }
+        outbox.push(("session.updated", json!({ "session": inner.summary })));
     }
 
     fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, event: &sb_hookd::HookEvent) {
@@ -1464,8 +1560,9 @@ impl SessionManager {
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
     #[allow(clippy::too_many_lines)]
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
-        if !matches!(p.agent, AgentId::Generic | AgentId::Claude)
+        if !matches!(p.agent, AgentId::Generic | AgentId::Claude | AgentId::Codex)
             || p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
+            || p.agent == AgentId::Codex && !self.cfg.config.agents.codex.enabled
         {
             return Err(Self::vendor_unavailable(p.agent));
         }
@@ -1486,7 +1583,7 @@ impl SessionManager {
             }
             None
         };
-        if p.codex_config_profile.is_some() {
+        if p.agent != AgentId::Codex && p.codex_config_profile.is_some() {
             return Err(invalid_params(
                 "codexConfigProfile",
                 "codexConfigProfile applies to Codex only",
@@ -1501,6 +1598,9 @@ impl SessionManager {
                 None,
                 Some(name.clone().unwrap_or_else(super::ids::new_ulid)),
             ),
+            Some(WorktreeSpec::New { .. }) if p.agent == AgentId::Codex => {
+                (p.cwd.clone(), None, None)
+            }
             Some(WorktreeSpec::New { .. }) => {
                 return Err(rpc_err(
                     RpcErrorKind::Unavailable,
@@ -1515,8 +1615,12 @@ impl SessionManager {
             expand_launch_args(preset, p.initial_prompt.as_deref(), &extra)
                 .map_err(|e| Self::forbidden(&e))?
         } else {
-            claude::validate_extra(&extra)
-                .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
+            match p.agent {
+                AgentId::Claude => claude::validate_extra(&extra),
+                AgentId::Codex => codex::validate_extra(&extra),
+                _ => unreachable!("supported vendor"),
+            }
+            .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
             extra.clone()
         };
 
@@ -1530,30 +1634,45 @@ impl SessionManager {
                 let leaf = cwd
                     .file_name()
                     .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-                let agent = preset.as_ref().map_or("Claude Code", |p| &p.display_name);
+                let agent = preset.as_ref().map_or_else(
+                    || {
+                        if p.agent == AgentId::Codex {
+                            "Codex"
+                        } else {
+                            "Claude Code"
+                        }
+                    },
+                    |p| &p.display_name,
+                );
                 format!("{agent} · {leaf}")
             });
         let profile_id = profile.profile_id.clone();
         let plan = RunPlan {
             kind: "launch",
             preset: preset.clone(),
-            vendor: if p.agent == AgentId::Claude {
+            vendor: if p.agent == AgentId::Generic {
+                None
+            } else {
                 Some(VendorPlan {
                     agent: p.agent,
-                    session_id: super::ids::new_vendor_uuid().map_err(|_| {
-                        rpc_err(
-                            RpcErrorKind::InternalError,
-                            "could not generate session id",
-                            json!({}),
-                        )
-                    })?,
+                    session_id: if p.agent == AgentId::Claude {
+                        super::ids::new_vendor_uuid().map_err(|_| {
+                            rpc_err(
+                                RpcErrorKind::InternalError,
+                                "could not generate session id",
+                                json!({}),
+                            )
+                        })?
+                    } else {
+                        String::new()
+                    },
                     worktree: worktree_new.clone(),
                     name: p.name.clone(),
                     model: p.model.clone(),
                     settings_only: false,
+                    codex_profile: p.codex_config_profile.clone(),
+                    new_worktree: matches!(p.worktree, Some(WorktreeSpec::New { .. })),
                 })
-            } else {
-                None
             },
             args,
             profile,
@@ -1601,7 +1720,11 @@ impl SessionManager {
                 is_main: false,
             }),
             state: starting_state(created_at),
-            agent_session_id: plan.vendor.as_ref().map(|v| v.session_id.clone()),
+            agent_session_id: plan
+                .vendor
+                .as_ref()
+                .filter(|v| !v.session_id.is_empty())
+                .map(|v| v.session_id.clone()),
             current_run_id: Some(started.run.run_id.clone()),
             pid: Some(started.run.pid),
             created_at,
@@ -1641,6 +1764,7 @@ impl SessionManager {
     ///
     /// # Errors
     /// `-32010`, `-32018`, `-32602` (session live), plus the launch errors.
+    #[allow(clippy::too_many_lines)]
     pub fn resume(&self, p: &SessionResumeParams) -> Result<SessionSummary, JsonRpcError> {
         let entry = self.entry(&p.session_id)?;
         let _start = lock(&entry.start_lock);
@@ -1660,7 +1784,7 @@ impl SessionManager {
                 inner.launch_options.clone(),
             )
         };
-        if !matches!(agent, AgentId::Generic | AgentId::Claude) {
+        if !matches!(agent, AgentId::Generic | AgentId::Claude | AgentId::Codex) {
             return Err(rpc_err(
                 RpcErrorKind::NotResumable,
                 format!("the {} adapter is not available yet", enum_str(&agent)),
@@ -1694,6 +1818,22 @@ impl SessionManager {
                     name: None,
                     model: None,
                     settings_only: false,
+                    codex_profile: None,
+                    new_worktree: false,
+                }),
+            )
+        } else if agent == AgentId::Codex {
+            (
+                vec![],
+                Some(VendorPlan {
+                    agent,
+                    session_id: agent_session_id.unwrap_or_default(),
+                    worktree: None,
+                    name: None,
+                    model: None,
+                    settings_only: false,
+                    codex_profile: None,
+                    new_worktree: false,
                 }),
             )
         } else {
@@ -1746,23 +1886,29 @@ impl SessionManager {
         let config = &self.cfg.config;
         let search = search_env(config);
         let agent = plan.vendor.as_ref().map_or(AgentId::Generic, |v| v.agent);
-        let agent_name = if agent == AgentId::Claude {
-            "claude"
-        } else {
-            "generic"
-        };
         let claude_config = &config.agents.claude;
-        let configured = (!claude_config.path.is_empty()).then(|| Path::new(&claude_config.path));
-        let detected = if agent == AgentId::Claude {
-            Some(resolve_agent(
-                agent_name,
-                &["claude.exe"],
-                configured,
-                &search,
-            )?)
-        } else {
-            None
+        let codex_config = &config.agents.codex;
+        let (agent_name, names, config_path, user_env, keep_node_options) = match agent {
+            AgentId::Claude => (
+                "claude",
+                &["claude.exe"][..],
+                claude_config.path.as_str(),
+                &claude_config.env,
+                claude_config.keep_node_options,
+            ),
+            AgentId::Codex => (
+                "codex",
+                &["codex.exe", "codex.cmd"][..],
+                codex_config.path.as_str(),
+                &codex_config.env,
+                codex_config.keep_node_options,
+            ),
+            _ => ("generic", &[][..], "", &claude_config.env, false),
         };
+        let configured = (!config_path.is_empty()).then(|| Path::new(config_path));
+        let detected = (!names.is_empty())
+            .then(|| resolve_agent(agent_name, names, configured, &search))
+            .transpose()?;
         let resolved = if let Some(exe) = &detected {
             Resolved {
                 path: exe.path.clone(),
@@ -1785,7 +1931,11 @@ impl SessionManager {
         let dir = runtime::create(&self.cfg.paths.sessions_run_dir(), session_id)
             .map_err(|e| internal("runtime_dir", &e))?;
         let (hook_tx, hook_events) = tokio::sync::mpsc::channel(64);
-        let known_id = plan.vendor.as_ref().map(|v| v.session_id.clone());
+        let known_id = plan
+            .vendor
+            .as_ref()
+            .filter(|v| !v.session_id.is_empty())
+            .map(|v| v.session_id.clone());
         let hooks = sb_hookd::HookListener::bind(agent_name, known_id, move |event| {
             let hold = agent == AgentId::Claude
                 && event.name == "PermissionRequest"
@@ -1811,7 +1961,14 @@ impl SessionManager {
         let hook_cfg = dir.join("hook.json");
 
         let base = user_base_environment().map_err(|e| internal("environment", &e))?;
-        let adapter = AdapterEnv::default();
+        let mut adapter = AdapterEnv::default();
+        if agent == AgentId::Codex {
+            adapter.remove = codex::ENV_REMOVE
+                .iter()
+                .copied()
+                .map(str::to_owned)
+                .collect();
+        }
         let env = build_session_env(
             base,
             &EnvRequest {
@@ -1821,10 +1978,10 @@ impl SessionManager {
                 run_id: &run_id,
                 hook_cfg: &hook_cfg,
                 theme: theme(config),
-                keep_node_options: agent == AgentId::Claude && claude_config.keep_node_options,
+                keep_node_options,
                 profile: &plan.profile,
                 adapter: &adapter,
-                user_env: plan.preset.as_ref().map_or(&claude_config.env, |p| &p.env),
+                user_env: plan.preset.as_ref().map_or(user_env, |p| &p.env),
             },
         )
         .map_err(|e| {
@@ -1926,6 +2083,18 @@ impl SessionManager {
             }
             .argv()
             .map_err(|e| invalid_params("extraArgs", e))?
+        } else if let Some(vendor) = plan.vendor.as_ref().filter(|v| v.agent == AgentId::Codex) {
+            codex::Plan {
+                resume: plan.kind == "resume",
+                thread: Some(&vendor.session_id),
+                worktree: vendor.new_worktree,
+                model: vendor.model.as_deref(),
+                config_profile: vendor.codex_profile.as_deref(),
+                extra: &plan.args,
+                prompt: plan.initial_prompt.as_deref(),
+            }
+            .argv()
+            .map_err(|e| invalid_params("extraArgs", e))?
         } else {
             plan.args.clone()
         };
@@ -2022,13 +2191,21 @@ impl SessionManager {
             sb_vt::VtPipeline::new(pipeline_cfg),
             REPLAY_LINES,
             move |bytes: Bytes| {
+                let manager = weak.upgrade();
+                let output = manager
+                    .as_ref()
+                    .and_then(|mgr| mgr.translate_input(&sid, &bytes))
+                    .unwrap_or(&bytes);
+                if output.is_empty() {
+                    return Ok(());
+                }
                 {
                     let mut w = lock(&input_writer);
-                    w.write_all(&bytes)
+                    w.write_all(output)
                         .and_then(|()| w.flush())
                         .map_err(|e| e.to_string())?;
                 }
-                if let Some(mgr) = weak.upgrade() {
+                if let Some(mgr) = manager {
                     mgr.on_user_input(&sid);
                 }
                 Ok(())
@@ -2073,6 +2250,9 @@ impl SessionManager {
                 .filter(|p| p.injection == claude::Injection::Plugin)
                 .map(|_| plan.clone()),
             registry,
+            codex: (agent == AgentId::Codex).then(|| {
+                super::codex::Run::new(&env, &self.cfg.paths.cache_dir(), agent_version.as_deref())
+            }),
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
@@ -2169,6 +2349,7 @@ impl SessionManager {
                     let _ = t.join();
                 }
                 if let Some(mgr) = weak.upgrade() {
+                    mgr.capture_codex_id(&sid, &run_id, &console);
                     let rejected = check_sideload
                         && console.with_pipeline(|pipeline| {
                             let screen = pipeline.screen();
@@ -2185,6 +2366,36 @@ impl SessionManager {
                     }
                 }
             });
+    }
+
+    fn capture_codex_id(&self, sid: &str, run_id: &str, terminal: &TerminalSession) {
+        let Ok(entry) = self.entry(sid) else { return };
+        let (home, cwd, launched) = {
+            let inner = lock(&entry.inner);
+            let Some(run) = inner.run.as_ref().filter(|run| run.run_id == run_id) else {
+                return;
+            };
+            let Some(codex) = &run.codex else { return };
+            (
+                codex.home.clone(),
+                inner.summary.cwd.clone(),
+                run.started_at,
+            )
+        };
+        let banner = terminal.with_pipeline(|pipeline| {
+            let ring = pipeline.ring();
+            let start = ring.end_seq().saturating_sub(8192).max(ring.start_seq());
+            ring.read_from(start)
+                .ok()
+                .and_then(|tail| codex::exit_id(&tail))
+        });
+        let id = super::codex::native_id(home.as_deref(), &cwd, launched, banner, now_ms());
+        if let Some(id) = id {
+            let mut inner = lock(&entry.inner);
+            if inner.run.as_ref().is_some_and(|run| run.run_id == run_id) {
+                inner.summary.agent_session_id = Some(id);
+            }
+        }
     }
 
     /// Installs a started run in its entry and announces it.
@@ -2215,13 +2426,18 @@ impl SessionManager {
             inner.last_output_at = None;
             inner.last_heuristic = None;
             inner.ctrl_break_unavailable = false;
-            inner.heuristic = inner.preset.as_ref().and_then(|p| {
+            let prompt_patterns = inner
+                .preset
+                .as_ref()
+                .map(|p| p.prompt_patterns.clone())
+                .or_else(|| run.codex.is_some().then(Vec::new));
+            inner.heuristic = prompt_patterns.and_then(|prompt_patterns| {
                 HeuristicEvaluator::new(HeuristicConfig {
                     working_ttl_ms: i64::try_from(self.cfg.config.state.heuristic_working_ttl_ms)
                         .unwrap_or(1500),
                     quiet_ms: i64::try_from(self.cfg.config.state.heuristic_quiet_ms)
                         .unwrap_or(3000),
-                    prompt_patterns: p.prompt_patterns.clone(),
+                    prompt_patterns,
                 })
                 .ok()
             });

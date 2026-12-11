@@ -129,6 +129,37 @@ pub fn short_path(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_wide(&buf[..got as usize])))
 }
 
+/// Returns the local calendar clock for a Unix epoch millisecond timestamp.
+#[must_use]
+pub fn local_clock(millis: i64) -> Option<[u16; 6]> {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+    let ticks = u64::try_from(millis)
+        .ok()?
+        .checked_mul(10_000)?
+        .checked_add(116_444_736_000_000_000)?;
+    let parts = ticks.to_le_bytes();
+    let filetime = FILETIME {
+        dwLowDateTime: u32::from_le_bytes(parts[..4].try_into().ok()?),
+        dwHighDateTime: u32::from_le_bytes(parts[4..].try_into().ok()?),
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: All structures are valid and live for both calls. None selects the system zone.
+    unsafe {
+        FileTimeToSystemTime(&raw const filetime, &raw mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTimeEx(None, &raw const utc, &raw mut local).ok()?;
+    }
+    Some([
+        local.wYear,
+        local.wMonth,
+        local.wDay,
+        local.wHour,
+        local.wMinute,
+        local.wSecond,
+    ])
+}
+
 fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<OsString> {
     let sub = wide(OsStr::new(subkey));
     let val = wide(OsStr::new(value));

@@ -1,6 +1,7 @@
 //! Session hosting (`04`) and the session manager (`03 §6.6–§6.11`, task C-09).
 
 mod claude;
+mod codex;
 pub mod env;
 pub mod ids;
 pub mod launch;

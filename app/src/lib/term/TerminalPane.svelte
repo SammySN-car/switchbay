@@ -97,10 +97,8 @@
         } else if (key === 'enter' && (event.shiftKey || event.ctrlKey || event.altKey)) {
           const rebound = session.agent === 'claude' &&
             session.capabilities.selfChecks['SC-C11'] === 'fallback';
-          const codexFallback = session.agent === 'codex' &&
-            session.capabilities.selfChecks['SC-X12'] === 'fallback';
           send(encoder.encode(multilineEnter(session.agent,
-            rebound ? 'backslash_cr' : codexFallback ? 'cr' : undefined)));
+            rebound ? 'backslash_cr' : undefined)));
         } else if (event.ctrlKey && key === 'v') {
           return false; // Let the browser dispatch the paste event.
         } else {
