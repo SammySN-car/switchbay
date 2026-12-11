@@ -39,7 +39,7 @@ Use exact names, IDs, paths, JSON shapes, argv templates, error codes and config
 
 ## Environment (Windows 11)
 Installed: Rust 1.100.1 (rustup, MSVC target, rustfmt, clippy), cargo-deny, VS 2022 Build Tools (C++ and Windows 11 SDK), Node 22, pnpm 12.26.0 (via corepack), Python 3.13, .NET, and git.
-Pre-approved downloads: the Microsoft.Windows.Console.ConPTY 1.25.261109001 NuGet package from nuget.org (verify SHA-512 and never commit the binaries), WebdriverIO, and `tauri-driver` 2.2.0 at the versions pinned in doc 13, from official registries only.
+Pre-approved downloads: the Microsoft.Windows.Console.ConPTY 1.25.261109001 NuGet package from nuget.org (verify SHA-512 and never commit the binaries), WebdriverIO, and `tauri-driver` 2.2.0 at the versions pinned in doc 13, from official registries only. `jsdom` 31.0.1 is installed as the vitest DOM environment for component tests (approved by the user).
 
 ## Known gotchas (learned the hard way)
 - The Windows "ignore Ctrl+C" flag is inherited by child processes. The daemon and the sb-pty spawn path call `SetConsoleCtrlHandler(NULL, FALSE)` before any ConPTY spawn, and the UI never spawns the daemon with `CREATE_NEW_PROCESS_GROUP`. Regression test: `vt05_recovers_from_inherited_ctrl_c_ignore`.
