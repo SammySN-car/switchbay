@@ -294,4 +294,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - E2E-03 is deferred until the E2E harness task.
 - E2E-04 is deferred until the E2E harness task.
+
+### U-09 — Command routing
+
+- E2E-05 is deferred until the E2E harness task. The palette exposes navigation and terminal commands. Approval decision gestures stay in the inbox.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.

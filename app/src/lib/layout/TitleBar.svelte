@@ -4,10 +4,11 @@
   import type { Approval } from '../protocol/generated';
   import type { LayoutStore, Screen } from './layout';
 
-  let { layout, pendingApprovals, onnew }: {
+  let { layout, pendingApprovals, onnew, onpalette }: {
     layout: LayoutStore;
     pendingApprovals: Readable<Approval[]>;
     onnew?: () => void;
+    onpalette?: () => void;
   } = $props();
 
   const tabs: { screen: Screen; label: string }[] = [
@@ -38,4 +39,5 @@
   {#if onnew}
     <button type="button" aria-keyshortcuts="Control+Shift+N" onclick={onnew}>New session</button>
   {/if}
+  {#if onpalette}<button type="button" aria-keyshortcuts="Control+K" onclick={onpalette}>Commands</button>{/if}
 </header>

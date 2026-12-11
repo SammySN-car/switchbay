@@ -7,6 +7,8 @@
   import { attachTerminal } from './transport';
   import { suppressReplies } from './suppressReplies';
   import '@xterm/xterm/css/xterm.css';
+  import { get } from 'svelte/store';
+  import { chordOf, keyboard } from '../commands/preferences';
 
   let { session, focused }: { session: SessionSummary; focused: boolean } = $props();
   let host: HTMLDivElement;
@@ -81,26 +83,50 @@
 
       terminal.onData((text) => send(encoder.encode(text)));
       terminal.onBinary((text) => send(Uint8Array.from(text, (c) => c.charCodeAt(0))));
+      function copy(interrupt: boolean) {
+        const selection = terminal.getSelection();
+        if (copyOrInterrupt(selection, !interrupt) === 'copy') {
+          if (selection) void navigator.clipboard.writeText(selection).catch(() => {});
+        } else send(encoder.encode('\x03'));
+      }
+      function find() {
+        searching = true;
+        requestAnimationFrame(() => searchInput?.focus());
+      }
+      function pasteText(text: string) {
+        if (!stopped && text && (!needsPasteConfirmation(text) || window.confirm('Paste this large block into the terminal?'))) {
+          terminal.paste(text);
+        }
+      }
+      function command(event: Event) {
+        const action: unknown = (event as CustomEvent).detail;
+        if (action === 'copy' || action === 'copy-or-interrupt') copy(action !== 'copy');
+        else if (action === 'find') find();
+        else if (action === 'paste') void navigator.clipboard.readText().then(pasteText).catch(() => {});
+        else if (action === 'font-increase' || action === 'font-decrease' || action === 'font-reset') {
+          terminal.options.fontSize = action === 'font-reset' ? 13
+            : Math.max(8, Math.min(40, (terminal.options.fontSize ?? 13) + (action === 'font-increase' ? 1 : -1)));
+          refit();
+        }
+      }
+      const pane = host.parentElement;
+      pane?.addEventListener('switchbay:terminal-command', command);
       terminal.attachCustomKeyEventHandler((event) => {
         if (event.type !== 'keydown' || event.isComposing) return true;
+        if (get(keyboard).passthrough.some((chord) => chord.toLowerCase() === chordOf(event).toLowerCase())) return true;
         const key = event.key.toLowerCase();
         if (event.ctrlKey && !event.altKey && key === 'c') {
-          const selection = terminal.getSelection();
-          if (copyOrInterrupt(selection, event.shiftKey) === 'copy') {
-            if (selection) void navigator.clipboard.writeText(selection).catch(() => {});
-          } else {
-            send(encoder.encode('\x03'));
-          }
+          copy(!event.shiftKey);
         } else if (event.ctrlKey && key === 'f') {
-          searching = true;
-          requestAnimationFrame(() => searchInput?.focus());
+          find();
         } else if (key === 'enter' && (event.shiftKey || event.ctrlKey || event.altKey)) {
           const rebound = session.agent === 'claude' &&
             session.capabilities.selfChecks['SC-C11'] === 'fallback';
           send(encoder.encode(multilineEnter(session.agent,
             rebound ? 'backslash_cr' : undefined)));
         } else if (event.ctrlKey && key === 'v') {
-          return false; // Let the browser dispatch the paste event.
+          if (!event.shiftKey) return false; // Let the browser dispatch the paste event.
+          void navigator.clipboard.readText().then(pasteText).catch(() => {});
         } else {
           return true;
         }
@@ -145,6 +171,7 @@
         delivery.dispose();
         resizes.disconnect();
         host.removeEventListener('paste', paste, true);
+        pane?.removeEventListener('switchbay:terminal-command', command);
         querySuppression.dispose();
         terminal.dispose();
         void stream?.close().catch(() => {});
@@ -204,7 +231,7 @@
   });
 </script>
 
-<div class="terminal-shell" data-session-id={session.sessionId}>
+<div class="terminal-shell" data-terminal-pane data-session-id={session.sessionId}>
   {#if searching}
     <label class="terminal-search">
       Find in scrollback

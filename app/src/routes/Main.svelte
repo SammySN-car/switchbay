@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   // Main window (09 §2): title bar, quota strip, sidebar + workspace, status bar (U-04).
   import { stores as appStores, type Stores } from '../lib/stores';
   import { layout as appLayout, type LayoutStore } from '../lib/layout/layout';
@@ -13,6 +16,10 @@
   import Inbox from '../lib/inbox/Inbox.svelte';
   import type { SessionSummary } from '../lib/protocol/generated';
   import { rpc } from '../lib/rpc';
+  import Palette from '../lib/commands/Palette.svelte';
+  import { nextWaiting, shortcut, type Command } from '../lib/commands/commands';
+  import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
+  import { keyboard } from '../lib/commands/preferences';
   import pkg from '../../package.json';
 
   let {
@@ -30,6 +37,18 @@
   let notices = $derived(stores.notices);
   let sessions = $derived(stores.sessions);
   let showLaunch = $state(false);
+  let showPalette = $state(false);
+  let timelineId = $state<string>();
+  let handoffId = $state<string>();
+  let mru = $state<string[]>([]);
+  let cycling = false;
+  const terminals: Record<string, string> = {
+    'copy-or-interrupt': 'Copy selection or interrupt', copy: 'Copy selection', paste: 'Paste into terminal',
+    find: 'Find in scrollback', 'font-increase': 'Increase terminal font',
+    'font-decrease': 'Decrease terminal font', 'font-reset': 'Reset terminal font',
+  };
+  const fleet = $derived(Object.values($sessions));
+  const sidebar = $derived(sidebarOrder(groupSessions(fleet), new Set($layout.collapsed)));
   const recentFolders = $derived([...new Set(Object.values($sessions)
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     .map((session) => session.repoRoot ?? session.cwd))].slice(0, 12));
@@ -39,17 +58,104 @@
     notices.update((current) => current.filter((notice) => notice.code !== 'gemini_consumer_login'));
   }
 
+  onMount(() => {
+    const unsubscribe = layout.subscribe(({ focused }) => {
+      if (focused && !cycling) mru = [focused, ...mru.filter((id) => id !== focused)];
+    });
+    const cleanup = isTauri() ? listen<{ action: string }>('sb://tray', ({ payload }) => {
+      if (payload.action === 'tray.jump_next') jumpWaiting();
+    }) : undefined;
+    return () => { unsubscribe(); void cleanup?.then((unlisten) => unlisten()).catch(() => {}); };
+  });
+
+  function jumpWaiting() {
+    const id = nextWaiting(fleet, $layout.focused);
+    if (id) layout.focusSession(id);
+  }
+
+  $effect(() => {
+    if (!isTauri() || !$keyboard.globalJump) return;
+    const chord = ($keyboard.bindings.waiting || 'Ctrl+Shift+J').replace('Ctrl+', 'CommandOrControl+');
+    let disposed = false;
+    const registered = import('@tauri-apps/plugin-global-shortcut').then(async ({ register, unregister }) => {
+      if (disposed) return;
+      await register(chord, (event) => {
+        if (!disposed && event.state === 'Pressed' &&
+          !(document.hasFocus() && document.activeElement?.closest('[data-terminal-pane], dialog'))) jumpWaiting();
+      });
+      return () => unregister(chord);
+    }).catch(() => undefined);
+    return () => { disposed = true; void registered.then((remove) => remove?.()).catch(() => {}); };
+  });
+
+  function cycle(delta: number) {
+    const ids = [...new Set([...mru, ...sidebar])].filter((id) => $sessions[id]);
+    if (!ids.length) return;
+    cycling = true;
+    const current = ids.indexOf($layout.focused ?? '');
+    layout.focusSession(ids[(current + delta + ids.length) % ids.length]);
+  }
+
+  function finishCycle(event: KeyboardEvent) {
+    if (event.key !== 'Control' || !cycling) return;
+    cycling = false;
+    const focused = $layout.focused;
+    if (focused) mru = [focused, ...mru.filter((id) => id !== focused)];
+  }
+
+  function terminal(action: string) {
+    const panes = [...document.querySelectorAll<HTMLElement>('[data-terminal-pane]')];
+    panes.find((pane) => pane.dataset.sessionId === $layout.focused)
+      ?.dispatchEvent(new CustomEvent('switchbay:terminal-command', { detail: action }));
+  }
+
   function shortcuts(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey || event.altKey) return;
-    const key = event.key.toLowerCase();
-    if (key === 'n') {
+    if (showLaunch || showPalette || handoffId) return;
+    const action = shortcut(event, event.target, $keyboard.passthrough, $keyboard.bindings);
+    const command = actions.find((item) => item.id === action);
+    // xterm handles the native copy, paste and find chords before events reach this listener.
+    if (action && command && (!Object.hasOwn(terminals, action) || action.startsWith('font-'))) {
       event.preventDefault();
-      showLaunch = true;
-    } else if (key === 'i' && !showLaunch) {
-      event.preventDefault();
-      layout.setScreen('inbox');
+      command.run();
     }
   }
+
+  const actions = $derived.by((): Command[] => {
+    const focused = $layout.focused;
+    const active: Command[] = [
+      { id: 'waiting', label: 'Jump to next waiting', run: jumpWaiting },
+      { id: 'new', label: 'New session', run: () => showLaunch = true },
+      { id: 'inbox', label: 'Open inbox', run: () => layout.setScreen('inbox') },
+      { id: 'palette', label: 'Open command palette', run: () => showPalette = true },
+      { id: 'fleet', label: 'Fleet grid', run: () => layout.setMode('grid') },
+      { id: 'next', label: 'Next session', run: () => cycle(1) },
+      { id: 'previous', label: 'Previous session', run: () => cycle(-1) },
+      { id: 'fullscreen', label: 'Toggle full screen', run: () => {
+        if (isTauri()) void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+          const window = getCurrentWindow();
+          await window.setFullscreen(!await window.isFullscreen());
+        }).catch(() => {});
+      } },
+    ];
+    if (focused && $sessions[focused]) active.push(
+      { id: 'timeline', label: 'Toggle timeline drawer', run: () => timelineId = timelineId === focused ? undefined : focused },
+      { id: 'handoff', label: 'Hand off focused session', run: () => handoffId = focused },
+      { id: 'seen', label: 'Mark seen', run: () => void rpc('session.markSeen', { sessionId: focused }).catch(() => {}) },
+      ...Object.entries(terminals).map(([id, label]) => ({ id, label, run: () => terminal(id) })),
+    );
+    if (focused && $sessions[focused]?.live) active.push({
+      id: 'stop', label: 'Stop focused session', run: () => {
+        if (window.confirm(`Stop ${$sessions[focused]?.name}?`)) {
+          void rpc('session.stop', { sessionId: focused }).catch(() => {});
+        }
+      },
+    });
+    return [...active, ...sidebar.map((id, index) => ({
+      id: `session-${index + 1}`, label: $sessions[id].name, run: () => layout.focusSession(id),
+    })), ...fleet.filter((item) => !sidebar.includes(item.sessionId)).map((item) => ({
+      id: item.sessionId, label: item.name, run: () => layout.focusSession(item.sessionId),
+    }))];
+  });
 
   function sessionLaunched(session: SessionSummary) {
     stores.sessions.update((current) => ({ ...current, [session.sessionId]: current[session.sessionId] ?? session }));
@@ -69,10 +175,10 @@
   };
 </script>
 
-<svelte:window onkeydown={shortcuts} />
+<svelte:window onkeydown={shortcuts} onkeyup={finishCycle} />
 
 <div class="app-shell">
-  <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} />
+  <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} />
   {#if consumerNotice}
     <aside class="consumer-notice" aria-label="Gemini CLI account notice">
@@ -98,6 +204,15 @@
 
 {#if showLaunch}
   <LaunchDialog agents={stores.agents} {recentFolders} onlaunch={sessionLaunched} onclose={() => showLaunch = false} />
+{/if}
+{#if showPalette}
+  <Palette items={actions.filter((item) => item.id !== 'palette')} onclose={() => showPalette = false} />
+{/if}
+{#if timelineId}
+  <aside aria-label="Timeline"><button type="button" onclick={() => timelineId = undefined}>Close timeline</button></aside>
+{/if}
+{#if handoffId}
+  <dialog open aria-label="Handoff"><p>Handoff editor is unavailable.</p><button type="button" onclick={() => handoffId = undefined}>Close handoff</button></dialog>
 {/if}
 
 <style>
