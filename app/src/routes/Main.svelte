@@ -10,7 +10,9 @@
   import Workspace from '../lib/layout/Workspace.svelte';
   import StatusBar from '../lib/layout/StatusBar.svelte';
   import LaunchDialog from '../lib/launch/Dialog.svelte';
+  import Inbox from '../lib/inbox/Inbox.svelte';
   import type { SessionSummary } from '../lib/protocol/generated';
+  import { rpc } from '../lib/rpc';
   import pkg from '../../package.json';
 
   let {
@@ -39,9 +41,13 @@
 
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey || event.altKey) return;
-    if (event.key.toLowerCase() === 'n') {
+    const key = event.key.toLowerCase();
+    if (key === 'n') {
       event.preventDefault();
       showLaunch = true;
+    } else if (key === 'i' && !showLaunch) {
+      event.preventDefault();
+      layout.setScreen('inbox');
     }
   }
 
@@ -51,8 +57,12 @@
     showLaunch = false;
   }
 
+  function answerInPane(sessionId: string) {
+    layout.focusSession(sessionId);
+    void rpc('session.markSeen', { sessionId }).catch(() => {});
+  }
+
   const screenTitle: Record<string, string> = {
-    inbox: 'Approval inbox',
     handoffs: 'Handoffs',
     inventory: 'Inventory',
     profiles: 'Profiles',
@@ -75,6 +85,8 @@
     {#if $layout.screen === 'fleet'}
       <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
         quotas={stores.quota} timelines={stores.timelines} {layout} />
+    {:else if $layout.screen === 'inbox'}
+      <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
     {:else}
       <main class="workspace">
         <h1>{screenTitle[$layout.screen]}</h1>

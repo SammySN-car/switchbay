@@ -26,6 +26,7 @@
       <button
         type="button"
         aria-current={$layout.screen === tab.screen ? 'page' : undefined}
+        aria-keyshortcuts={tab.screen === 'inbox' ? 'Control+Shift+I' : undefined}
         onclick={() => layout.setScreen(tab.screen)}
       >
         {tab.label}{#if tab.screen === 'inbox' && $pendingApprovals.length > 0}

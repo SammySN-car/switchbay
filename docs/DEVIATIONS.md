@@ -289,3 +289,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - The dialog reads detected agents, saved profiles, and Git worktrees from the daemon. The agent list shows configured generic presets. Generic version and preset health labels are deferred to the preset inventory work.
 - The launch form and daemon reject a prompt beginning with an option prefix, and reject Codex `trust_level` overrides. The restriction prevents positional prompt text from being interpreted as a CLI flag and keeps workspace trust in the agent's own UI.
 - E2E-01 remains deferred until the E2E harness task.
+
+### U-08 — Approval inbox
+
+- E2E-03 is deferred until the E2E harness task.
+- E2E-04 is deferred until the E2E harness task.
+- History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.
