@@ -7,3 +7,14 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+base64.workspace = true
+getrandom = "=0.4.4"
+hyper = { version = "=1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+serde_json.workspace = true
+subtle = "=2.6.1"
+tokio.workspace = true
+tower = { version = "=0.5.3", features = ["util"] }

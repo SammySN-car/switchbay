@@ -19,6 +19,7 @@ sb-config = { path = "../sb-config" }
 sb-ipc = { path = "../sb-ipc" }
 sb-protocol = { path = "../sb-protocol" }
 sb-pty = { path = "../sb-pty" }
+sb-hookd = { path = "../sb-hookd" }
 sb-state = { path = "../sb-state" }
 sb-store = { path = "../sb-store" }
 sb-vt = { path = "../sb-vt" }

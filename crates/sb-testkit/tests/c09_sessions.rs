@@ -149,6 +149,17 @@ async fn lifecycle_cycle(host: Host) {
             .expect("hook.json json");
     assert_eq!(hook["sessionId"], id);
     assert_eq!(hook["runId"], run_id);
+    let endpoint = hook["endpoint"].as_str().expect("hook endpoint");
+    let (addr, nonce) = endpoint
+        .strip_prefix("http://")
+        .and_then(|url| url.split_once("/v1/"))
+        .expect("loopback hook URL");
+    let addr: std::net::SocketAddrV4 = addr.parse().expect("IPv4 hook address");
+    assert_eq!(*addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+    assert_eq!(nonce.len(), 22);
+    tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("live hook listener");
     assert_not_in_real_data_dir(&id);
 
     // Output reaches the VT mirror.
@@ -180,6 +191,13 @@ async fn lifecycle_cycle(host: Host) {
         .notification("term.closed", DEADLINE, |p| p["streamId"] == stream)
         .await;
     assert_eq!(closed["reason"], "exited");
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while tokio::net::TcpStream::connect(addr).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("hook listener closes when its run exits");
     let exited = ui
         .notification("session.exited", DEADLINE, |p| p["sessionId"] == id)
         .await;

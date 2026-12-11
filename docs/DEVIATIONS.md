@@ -135,11 +135,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **What we did:** `session.launch` for `claude`, `codex`, `gemini` and `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`; `session.resume` of such a session returns `-32018 NotResumable` with the same reason. Only the generic adapter (05 §5) launches. No vendor behaviour is stubbed.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
-### C-09 — `hook.json` is written with `endpoint: null`
+### C-09 — `hook.json` is written with `endpoint: null` (resolved)
 
 - **Spec reference:** [04 §9](04-session-host.md#9-per-session-runtime-directory), [05 §2.3](05-agent-adapters.md).
 - **What we did:** every run gets `run\sessions\<id>\hook.json` (user-only ACL) with `sessionId`, `runId`, `agent`, `daemonPid` and `endpoint: null`; `SWITCHBAY_HOOK_CFG` points at it.
 - **Why:** the hook receiver (C-10) does not exist yet; generic agents do not use hooks (`capabilities.hooks = "n/a"`).
+- **Status:** resolved by C-10. Each run writes its loopback endpoint and closes the listener when the run ends.
 
 ### C-09 — `launch.json` is written right after spawn
 

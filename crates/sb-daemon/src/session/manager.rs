@@ -210,6 +210,7 @@ struct RunHandle {
     process: Arc<OwnedHandle>,
     job: Arc<JobHandle>,
     terminal: Arc<TerminalSession>,
+    _hooks: sb_hookd::HookListener,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -1155,13 +1156,15 @@ impl SessionManager {
         };
         let dir = runtime::create(&self.cfg.paths.sessions_run_dir(), session_id)
             .map_err(|e| internal("runtime_dir", &e))?;
+        let hooks = sb_hookd::HookListener::bind("generic", None, |_| None)
+            .map_err(|e| internal("hook_listener", &e))?;
         let hook_cfg = runtime::write_hook_json(
             &dir,
             &HookConfig {
                 session_id: session_id.to_string(),
                 run_id: run_id.clone(),
                 agent: "generic".to_string(),
-                endpoint: None,
+                endpoint: Some(hooks.endpoint().to_owned()),
                 statusline_chain: None,
                 title_chain: None,
                 strip_keys: Vec::new(),
@@ -1315,6 +1318,7 @@ impl SessionManager {
             process: Arc::new(pty.process),
             job: Arc::new(pty.job),
             terminal,
+            _hooks: hooks,
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
