@@ -2,7 +2,8 @@
   // 09 §3 layouts: Focus (one pane), Split (2 to 4 panes, 2×2), Grid (cards only).
   // Terminal panes are U-03 and fleet cards U-06; this renders their frames and selection.
   import type { Writable } from 'svelte/store';
-  import type { SessionSummary } from '../protocol/generated';
+  import type { SessionSummary, StateClaimRecord } from '../protocol/generated';
+  import Chip from '../fleet/Chip.svelte';
   import { MAX_SPLIT, type LayoutMode, type LayoutStore } from './layout';
   import { NEEDS_YOU_LABEL, STATE_GLYPH, STATE_LABEL, sortSessions } from './states';
   import { AGENT_LABEL } from './quota';
@@ -10,7 +11,18 @@
   let {
     sessions,
     layout,
-  }: { sessions: Writable<Record<string, SessionSummary>>; layout: LayoutStore } = $props();
+    lastClaims,
+  }: {
+    sessions: Writable<Record<string, SessionSummary>>;
+    layout: LayoutStore;
+    /** Latest claim per session (provenance tooltip until session.get history is loaded). */
+    lastClaims?: Writable<Record<string, StateClaimRecord>>;
+  } = $props();
+
+  function historyOf(id: string): StateClaimRecord[] {
+    const claim = lastClaims ? $lastClaims?.[id] : undefined;
+    return claim ? [claim] : [];
+  }
 
   const modes: { mode: LayoutMode; label: string }[] = [
     { mode: 'focus', label: 'Focus' },
@@ -63,10 +75,7 @@
     <section class="pane" aria-label={header(s)}>
       <div class="pane-head">
         <span class="title">{header(s)}</span>
-        <span class="state state-{s.state.state}">
-          <span aria-hidden="true">{STATE_GLYPH[s.state.state]}</span>
-          {stateText(s)}
-        </span>
+        <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
       </div>
       <div class="terminal" data-session-id={s.sessionId}></div>
     </section>

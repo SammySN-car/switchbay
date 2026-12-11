@@ -131,9 +131,10 @@ describe('layouts (09 §3)', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Sessions' });
     await fireEvent.click(within(sidebar).getByRole('button', { name: /checkout-fix/ }));
     expect(get(layout).focused).toBe('checkout');
+    // The pane header carries the U-05 state chip with its source.
     expect(
       screen.getByRole('region', { name: 'checkout-fix · Claude 2.1.340' }).textContent,
-    ).toContain('Needs you: permission');
+    ).toContain('Needs you · permission · hook');
     expect(
       within(sidebar).getByRole('button', { name: /checkout-fix/ }).getAttribute('aria-current'),
     ).toBe('true');
