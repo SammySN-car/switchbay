@@ -211,6 +211,7 @@ struct RunHandle {
     job: Arc<JobHandle>,
     terminal: Arc<TerminalSession>,
     _hooks: sb_hookd::HookListener,
+    next_git_poll: Option<Instant>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -788,15 +789,17 @@ impl SessionManager {
     }
 
     /// Periodic tick: heuristic tier (`05 §5`) and engine timeouts (`06 §6`).
-    pub fn tick(&self) {
+    pub fn tick(self: &Arc<Self>) {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
+        let now = Instant::now();
         for entry in entries {
             let outbox = {
                 let mut inner = lock(&entry.inner);
                 if inner.run.is_none() {
                     continue;
                 }
+                self.poll_visible_git(&mut inner, now);
                 let mut outbox = Vec::new();
                 let heuristic_claim = match (&inner.heuristic, &inner.run) {
                     (Some(eval), Some(run)) => {
@@ -826,6 +829,69 @@ impl SessionManager {
             };
             self.broadcast(outbox);
         }
+    }
+
+    fn poll_visible_git(self: &Arc<Self>, inner: &mut SessionInner, now: Instant) {
+        let Some(run) = inner.run.as_mut() else {
+            return;
+        };
+        if run.next_git_poll.is_none_or(|due| due > now)
+            || !self.terminal.has_attachment(&run.terminal)
+        {
+            return;
+        }
+        run.next_git_poll = None;
+        let manager = Arc::clone(self);
+        let session = inner.summary.session_id.clone();
+        let run_id = run.run_id.clone();
+        let cwd = PathBuf::from(&inner.summary.cwd);
+        tokio::spawn(async move {
+            let result = crate::git::collect(&cwd).await;
+            manager.update_git(&session, &run_id, result, now);
+        });
+    }
+
+    fn update_git(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        result: Option<crate::git::GitInfo>,
+        polled_at: Instant,
+    ) {
+        let Ok(entry) = self.entry(session_id) else {
+            return;
+        };
+        let summary = {
+            let mut inner = lock(&entry.inner);
+            let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
+                return;
+            };
+            run.next_git_poll = Some(polled_at + crate::git::POLL_PERIOD);
+            let (root, branch, head, dirty) = result.map_or((None, None, None, None), |info| {
+                (
+                    Some(info.repo_root),
+                    info.branch,
+                    info.head,
+                    Some(info.dirty_count),
+                )
+            });
+            let summary = &mut inner.summary;
+            if summary.repo_root == root
+                && summary.branch == branch
+                && summary.head_commit == head
+                && summary.dirty_count == dirty
+            {
+                return;
+            }
+            summary.repo_root = root;
+            summary.branch = branch;
+            summary.head_commit = head;
+            summary.dirty_count = dirty;
+            let summary = summary.clone();
+            self.persist_session(&inner);
+            summary
+        };
+        self.broadcast(vec![("session.updated", json!({ "session": summary }))]);
     }
 
     /// Deletes expired runtime directories (`04 §9`, `10 §5`).
@@ -1319,6 +1385,7 @@ impl SessionManager {
             job: Arc::new(pty.job),
             terminal,
             _hooks: hooks,
+            next_git_poll: Some(Instant::now()),
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };

@@ -1,0 +1,96 @@
+//! Read-only Git metadata for visible sessions (FR-208).
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::process::Command;
+
+pub(crate) const POLL_PERIOD: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GitInfo {
+    pub repo_root: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub dirty_count: u32,
+}
+
+pub(crate) async fn collect(cwd: &Path) -> Option<GitInfo> {
+    collect_with(OsStr::new("git"), cwd).await
+}
+
+async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
+    tokio::time::timeout(POLL_PERIOD, async {
+        let root = query(executable, cwd, &["rev-parse", "--show-toplevel"]).await?;
+        let root = String::from_utf8(root).ok()?;
+        let repo_root = root.trim_end_matches(['\n', '\r']).replace('/', "\\");
+        let status = query(
+            executable,
+            cwd,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                "--untracked-files=all",
+            ],
+        )
+        .await?;
+        let mut result = GitInfo {
+            repo_root,
+            branch: None,
+            head: None,
+            dirty_count: 0,
+        };
+        let mut records = status.split(|byte| *byte == 0);
+        while let Some(record) = records.next() {
+            if let Some(branch) = record.strip_prefix(b"# branch.head ") {
+                if branch != b"(detached)" {
+                    result.branch = Some(String::from_utf8_lossy(branch).into_owned());
+                }
+            } else if let Some(head) = record.strip_prefix(b"# branch.oid ") {
+                if head != b"(initial)" {
+                    result.head = Some(String::from_utf8_lossy(head).into_owned());
+                }
+            } else if matches!(record.first(), Some(b'1' | b'2' | b'u' | b'?')) {
+                result.dirty_count = result.dirty_count.saturating_add(1);
+                if record.first() == Some(&b'2') {
+                    // A type-2 rename/copy record puts the original path after its first NUL.
+                    records.next();
+                }
+            }
+        }
+        Some(result)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn query(executable: &OsStr, cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let output = command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+#[cfg(test)]
+#[path = "git_tests.rs"]
+mod tests;

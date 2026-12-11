@@ -95,6 +95,19 @@ async fn lifecycle_cycle(host: Host) {
             initial_prompt_args: &[],
         }],
     );
+    let git = std::process::Command::new("git")
+        .args(["init", "-b", "c20-test"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", scratch.path().join("no-global-config"))
+        .current_dir(&daemon.work)
+        .output()
+        .expect("initialize isolated git repo");
+    assert!(
+        git.status.success(),
+        "{}",
+        String::from_utf8_lossy(&git.stderr)
+    );
+    std::fs::write(daemon.work.join("untracked.txt"), "one untracked file").expect("git test file");
     let mut ui = daemon.client().await;
     ui.rpc("daemon.subscribe", json!({ "topics": ["sessions"] }))
         .await;
@@ -115,6 +128,7 @@ async fn lifecycle_cycle(host: Host) {
     assert_eq!(session["capabilities"]["conptyHost"], host.kind_str());
     assert_eq!(session["capabilities"]["launchMode"], "direct");
     assert_eq!(session["capabilities"]["approvals"], "alert");
+    assert!(session.get("branch").is_none());
     let run_id = session["currentRunId"].as_str().expect("run").to_string();
     assert!(run_id.starts_with("run_"));
     let created = ui
@@ -175,6 +189,12 @@ async fn lifecycle_cycle(host: Host) {
     )
     .expect("attach result");
     assert_eq!(attach.title.as_deref(), Some("c09 title"));
+    let git = ui
+        .notification("session.updated", DEADLINE, |params| {
+            params["session"]["sessionId"] == id && params["session"]["branch"] == "c20-test"
+        })
+        .await;
+    assert_eq!(git["session"]["dirtyCount"], 1);
     let stream = attach.stream_id;
     read_until(&mut ui, stream, b"C09_HELLO").await;
     ui.ipc

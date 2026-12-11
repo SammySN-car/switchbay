@@ -262,6 +262,15 @@ pub struct TerminalService {
 }
 
 impl TerminalService {
+    pub(crate) fn has_attachment(&self, terminal: &Arc<TerminalSession>) -> bool {
+        lock(&self.registry).clients.values().any(|client| {
+            client
+                .streams
+                .values()
+                .any(|attachment| Arc::ptr_eq(&attachment.stream.session, terminal))
+        })
+    }
+
     /// Makes one session available to any authenticated connection.
     pub fn insert_session(&self, session_id: String, session: Arc<TerminalSession>) {
         let mut registry = lock(&self.registry);

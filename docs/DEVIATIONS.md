@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### C-20 — Hook-triggered Git refresh pending adapter wiring
+
+- **Spec reference.** [FR-208](01-product-spec.md#42-monitor-dashboard-m2).
+- **Current behavior.** The daemon polls Git every five seconds while a session has a live pane or thumbnail attachment. A `Stop` or `PostToolUse` refresh awaits vendor adapter dispatch. The generic adapter has no such hooks.
+
 ### C-11 — Relay exit status and Windows CRT
 
 - **Spec references.** [05 §2.6](05-agent-adapters.md#26-hook-relay-contract-switchbay-hookexe) and [11 §2.3](11-quota-inventory-profiles.md#23-relay-behaviour-for-statusline).
