@@ -12,9 +12,16 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if args.iter().any(|arg| arg == "--help") {
+        println!("--settings --conversation --prompt-interactive --continue");
+        return Ok(());
+    }
+
     record_invocation_if_requested("fake-agy", &args)?;
 
-    let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
+    let mut script_path = std::env::var_os("SB_TESTKIT_AGY_SCRIPT")
+        .or_else(|| std::env::var_os("SWITCHBAY_FAKE_SCRIPT"))
+        .map(PathBuf::from);
     let mut settings_path: Option<PathBuf> = None;
 
     let mut i = 0;

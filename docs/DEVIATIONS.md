@@ -173,7 +173,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-09 — Antigravity CLI adapter is pending
 
 - **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
-- **Current behavior:** The generic, Claude, Codex TUI and Gemini adapters launch and resume. `session.launch` for `agy` returns `-32099 Unavailable {reason:"adapter_not_implemented", agent}`. `session.resume` for `agy` returns `-32018 NotResumable` with the same reason. Antigravity CLI support is C-26.
+- **Current behavior:** Resolved by C-26. Antigravity CLI launches and resumes using its per-run settings overlay. The on-demand `agy usage --json` path remains Q-03.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
 ### C-09 — `hook.json` is written with `endpoint: null` (resolved)

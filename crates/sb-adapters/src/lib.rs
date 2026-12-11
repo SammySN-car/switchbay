@@ -2,6 +2,7 @@
 
 //! Agent adapters (`claude`, `codex`, `gemini`, `agy`, `generic`) and executable detection.
 
+pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod detect;

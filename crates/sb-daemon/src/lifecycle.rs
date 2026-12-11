@@ -261,6 +261,7 @@ impl RpcHandler for DaemonRpcHandler {
                 serde_json::to_value(res)
                     .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
             }
+            "quota.get" => Ok(json!({ "entries": self.sessions.quota_entries() })),
             "approval.list" | "approval.history" | "approval.respond" => {
                 self.sessions.handle_approval(conn, method, params)
             }

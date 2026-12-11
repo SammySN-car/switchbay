@@ -71,15 +71,13 @@ async fn ipc_contract_session_methods() {
     let size = json!({ "cols": 100, "rows": 30 });
 
     // ---- session.launch errors (03 §6.6)
-    let vendor = ui
-        .expect_code(
-            "session.launch",
-            json!({ "agent": "agy", "cwd": work, "size": size }),
-            -32099,
-            "Unavailable",
-        )
-        .await;
-    assert_eq!(vendor["reason"], "adapter_not_implemented");
+    ui.expect_code(
+        "session.launch",
+        json!({ "agent": "agy", "cwd": work, "size": size, "extraArgs": ["--hub"] }),
+        -32016,
+        "ForbiddenArgument",
+    )
+    .await;
     ui.expect_code(
         "session.launch",
         json!({ "agent": "generic", "cwd": work, "size": size }),

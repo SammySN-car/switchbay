@@ -330,10 +330,58 @@ pub fn build_agent_capabilities(
             caps.insert("worktree".to_string(), CapabilityStatus::No);
             caps.insert("profile".to_string(), CapabilityStatus::No);
             caps.insert("quota".to_string(), CapabilityStatus::Yes);
+            let settings = cache.flag(SelfCheckScope::Agy, ver, "settingsFlag");
+            let footprint = cache.flag(SelfCheckScope::Agy, ver, "injection");
+            let missing = [
+                ("settingsFlag", "--settings"),
+                ("conversationFlag", "--conversation"),
+                ("interactivePromptFlag", "--prompt-interactive"),
+            ]
+            .into_iter()
+            .find(|(key, _)| cache.flag(SelfCheckScope::Agy, ver, key) == Some(false));
+            if let Some((_, flag)) = missing {
+                text.insert("flags".into(), format!("agy flags: missing {flag}"));
+            } else if settings.is_some() {
+                text.insert("flags".into(), "agy flags: complete".into());
+            }
+            let status_text = if footprint == Some(false) {
+                "agy status: OSC 7501 (title relay inactive: footprint failure)"
+            } else if settings == Some(false) {
+                "agy status: OSC 7501 (title relay inactive: --settings unavailable)"
+            } else {
+                "agy status: title relay"
+            };
+            if footprint == Some(false) || settings == Some(false) {
+                caps.insert("statusCmd".into(), CapabilityStatus::Degraded);
+            }
+            text.insert("statusCmd".into(), status_text.into());
+            text.insert("approvals".into(), "alert-only (ACP later)".into());
             text.insert(
-                "statusCmd".to_string(),
-                "agy status: title relay".to_string(),
+                "injection".into(),
+                if footprint == Some(false) {
+                    "agy injection: off (footprint failure)".into()
+                } else {
+                    "agy injection: --settings".into()
+                },
             );
+            text.insert(
+                "osc7501".into(),
+                if cache.flag(SelfCheckScope::Agy, ver, "forceOsc7501") == Some(true) {
+                    "agy OSC 7501: forced on".into()
+                } else {
+                    "agy OSC 7501: auto".into()
+                },
+            );
+            if let Some(valid) = tui_hooks {
+                text.insert(
+                    "hooks".into(),
+                    if valid {
+                        "agy hooks: active".into()
+                    } else {
+                        "agy hooks: inactive (falling back to title relay)".into()
+                    },
+                );
+            }
         }
         AgentId::Gemini => {
             let title_ok = cache.flag(SelfCheckScope::Gemini, ver, "titleSignal");

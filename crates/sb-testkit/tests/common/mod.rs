@@ -131,6 +131,16 @@ impl Daemon {
         presets: &[Preset<'_>],
         extra_config: &str,
     ) -> Self {
+        Self::start_configured_with_env(data, host, presets, extra_config, &[])
+    }
+
+    pub fn start_configured_with_env(
+        data: TempDir,
+        host: Host,
+        presets: &[Preset<'_>],
+        extra_config: &str,
+        env: &[(&str, &Path)],
+    ) -> Self {
         let guard = DAEMON_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -179,6 +189,7 @@ impl Daemon {
         let _ = std::fs::remove_file(paths.daemon_json_path());
         let child = Command::new(bin.join("switchbayd.exe"))
             .env("SWITCHBAY_DATA_DIR", data.path())
+            .envs(env.iter().copied())
             .args(["--started-by", "manual"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

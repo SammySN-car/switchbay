@@ -15,7 +15,7 @@ use sb_adapters::generic::{
     HeuristicConfig, HeuristicEvaluator, expand_launch_args, expand_resume_args, is_resumable,
     map_generic_bell, map_generic_osc9, map_generic_osc777, map_generic_osc7501,
 };
-use sb_adapters::{claude, codex, detect, gemini as gemini_adapter};
+use sb_adapters::{agy as agy_adapter, claude, codex, detect, gemini as gemini_adapter};
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_ipc::pipe::ConnectionHandle;
 use sb_protocol::{
@@ -30,6 +30,7 @@ use sb_protocol::{
     SessionStopParams, SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo,
     StateName, TermSize, TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
 };
+use sb_protocol::{QuotaEntry, QuotaSource, QuotaStatus, SessionCostUsd};
 use sb_pty::shim::NpmShimMode;
 use sb_pty::{ConsoleHost, HostSelection, JobDrainOutcome, JobHandle, OwnedHandle, PtySize};
 use sb_state::{ClaimInput, ParsedSignal, StateConfig, StateEngine, StateEvent};
@@ -220,6 +221,7 @@ struct RunHandle {
     registry: Option<super::claude::RegistryWatch>,
     codex: Option<super::codex::Run>,
     gemini: Option<super::gemini::Run>,
+    agy: Option<super::agy::Run>,
     cause: Arc<Mutex<EndCause>>,
     finished: Arc<Finished>,
 }
@@ -270,6 +272,7 @@ pub struct SessionManager {
     version_cache: detect::VersionCache,
     shutting_down: AtomicBool,
     agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
+    agy_quota: Mutex<Option<QuotaEntry>>,
 }
 
 /// What a run starts with.
@@ -375,6 +378,23 @@ fn run_capabilities(
         capabilities.resume = true;
         capabilities.codex_mode = Some(CodexMode::Tui);
         capabilities.codex_transport = Some(CodexTransport::None);
+    }
+    if let Some(agy) = &started.run.agy {
+        capabilities.resume = true;
+        capabilities.quota = QuotaCapability::Vendor;
+        capabilities.hooks = if agy.hooks_dir.is_some() {
+            HooksCapability::Pending
+        } else {
+            HooksCapability::Disabled
+        };
+        capabilities.self_checks.insert(
+            "SC-A08".into(),
+            if agy.settings.is_some() {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            },
+        );
     }
     if agent == AgentId::Gemini {
         capabilities.status_sources = vec![
@@ -501,6 +521,7 @@ impl SessionManager {
             version_cache: detect::VersionCache::default(),
             shutting_down: AtomicBool::new(false),
             agents_poll: Mutex::new(BTreeMap::new()),
+            agy_quota: Mutex::new(None),
         });
         mgr.load_persisted();
         mgr
@@ -565,7 +586,7 @@ impl SessionManager {
                 detail: None,
             });
             let resumable = preset.as_ref().is_some_and(is_resumable)
-                || agent == AgentId::Codex
+                || matches!(agent, AgentId::Codex | AgentId::Agy)
                 || matches!(agent, AgentId::Claude | AgentId::Gemini)
                     && row
                         .agent_session_id
@@ -639,6 +660,11 @@ impl SessionManager {
     /// Records the topics a connection subscribed to and sends the `sessions` initial sync.
     pub fn on_subscribe(&self, conn: &ConnectionHandle, topics: &[String]) {
         let topics: HashSet<String> = topics.iter().cloned().collect();
+        if topics.contains("quota")
+            && let Some(entry) = lock(&self.agy_quota).as_ref()
+        {
+            conn.send_notification("quota.updated", json!({ "entry": entry }));
+        }
         let wants_sessions = topics.contains("sessions");
         self.approvals.subscribe(conn, topics.contains("approvals"));
         lock(&self.subscribers).insert(
@@ -669,10 +695,10 @@ impl SessionManager {
         }
         let subs = lock(&self.subscribers);
         for (method, params) in &outbox {
-            let topic = if *method == "daemon.notice" {
-                "notices"
-            } else {
-                "sessions"
+            let topic = match *method {
+                "daemon.notice" => "notices",
+                "quota.updated" => "quota",
+                _ => "sessions",
             };
             for sub in subs.values().filter(|s| s.topics.contains(topic)) {
                 sub.conn.send_notification(method, params.clone());
@@ -904,6 +930,15 @@ impl SessionManager {
                         self.gemini_title(&mut inner, &mut outbox, title)
                     }
                     VtEvent::Osc(OscEvent::Osc7501(rec)) => {
+                        if let Some(agy) = inner.run.as_mut().and_then(|run| run.agy.as_mut()) {
+                            agy.osc_seen = true;
+                            if rec.is_root()
+                                && let Some((_, text)) =
+                                    rec.fields.iter().find(|(key, _)| key == "msg")
+                            {
+                                agy.osc_message = Some((Instant::now(), text.clone()));
+                            }
+                        }
                         let payload = osc7501_payload(&rec.fields);
                         let signal = if let Some(codex) =
                             inner.run.as_mut().and_then(|run| run.codex.as_mut())
@@ -1139,6 +1174,7 @@ impl SessionManager {
                 run.next_git_poll = Some(Instant::now());
             }
             let is_gemini = run.gemini.is_some();
+            let is_agy = run.agy.is_some();
             let mut worktree_mismatch = false;
             let mut approval = None;
             let (mut claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
@@ -1215,7 +1251,9 @@ impl SessionManager {
             }
             let mut changed = false;
             if event.name == "SessionStart" {
-                inner.summary.capabilities.hooks = HooksCapability::Active;
+                if !is_agy {
+                    inner.summary.capabilities.hooks = HooksCapability::Active;
+                }
                 if is_gemini {
                     inner
                         .summary
@@ -1281,6 +1319,13 @@ impl SessionManager {
             let mut outbox = self.apply_approval_updates(&mut inner, at);
             if let Some(claim) = &claim {
                 outbox.extend(self.claim(&mut inner, claim, at));
+            }
+            if is_agy
+                && event.name == "title"
+                && let Some(quota) = lock(&self.agy_quota).as_ref()
+                && quota.observed_at == Some(at)
+            {
+                outbox.push(("quota.updated", json!({"entry": quota})));
             }
             outbox.extend(self.apply_approval_updates(&mut inner, at));
             if worktree_mismatch {
@@ -1384,6 +1429,10 @@ impl SessionManager {
         }
     }
 
+    pub(crate) fn quota_entries(&self) -> Vec<QuotaEntry> {
+        lock(&self.agy_quota).iter().cloned().collect()
+    }
+
     pub(crate) fn handle_approval(
         &self,
         conn: &ConnectionHandle,
@@ -1432,6 +1481,7 @@ impl SessionManager {
                 self.poll_visible_git(&mut inner, now);
                 self.poll_claude_agents(&inner, now);
                 let mut outbox = self.apply_approval_updates(&mut inner, at);
+                self.tick_agy(&mut inner, &mut outbox, at, now);
                 if let Some(claim) = inner
                     .run
                     .as_mut()
@@ -1535,6 +1585,130 @@ impl SessionManager {
                 outbox
             };
             self.broadcast(outbox);
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn tick_agy(&self, inner: &mut SessionInner, outbox: &mut Outbox, at: i64, now: Instant) {
+        let Some(run) = &mut inner.run else { return };
+        let Some(agy) = &mut run.agy else { return };
+        let version = inner.summary.agent_version.as_deref().unwrap_or("unknown");
+        let mut cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+        let caps = &mut inner.summary.capabilities;
+        let mut changed = false;
+        if agy.settings.is_some()
+            && (agy.first_title.is_some() || now - agy.started >= super::agy::TITLE_WAIT)
+        {
+            let result = if agy.first_title.is_some() {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            };
+            changed |= caps.self_checks.insert("SC-A02".into(), result) != Some(result);
+        }
+        let osc_query_seen = run
+            .terminal
+            .with_pipeline(|pipeline| pipeline.osc7501_query_seen());
+        if !agy.osc_checked && (agy.osc_seen || now - agy.started >= super::agy::OSC_WAIT) {
+            agy.osc_checked = true;
+            let usable =
+                agy.osc_seen || (osc_query_seen && caps.conpty_host == ConptyHostKind::Openconsole);
+            let result = if usable {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            };
+            caps.self_checks.insert("SC-A03".into(), result);
+            if !usable {
+                let _ = cache.record_flag(
+                    SelfCheckScope::Agy,
+                    version,
+                    "SC-A03",
+                    "forceOsc7501",
+                    Some(true),
+                    at,
+                    Some(&inner.summary.session_id),
+                    Some(&run.run_id),
+                    Some(&self.store),
+                );
+            }
+            changed = true;
+        }
+        if agy.hooks_dir.is_some()
+            && caps.hooks == HooksCapability::Pending
+            && (agy.hooks_seen
+                || agy
+                    .first_title
+                    .is_some_and(|first| now - first >= super::agy::TITLE_WAIT))
+        {
+            caps.hooks = if agy.hooks_seen {
+                HooksCapability::Active
+            } else {
+                HooksCapability::Degraded
+            };
+            caps.self_checks.insert(
+                "SC-A09".into(),
+                if agy.hooks_seen {
+                    SelfCheckStatus::Pass
+                } else {
+                    SelfCheckStatus::Fallback
+                },
+            );
+            let _ = cache.record_flag(
+                SelfCheckScope::Agy,
+                version,
+                "SC-A09",
+                super::agy::HOOKS_CHECK,
+                Some(agy.hooks_seen),
+                at,
+                Some(&inner.summary.session_id),
+                Some(&run.run_id),
+                Some(&self.store),
+            );
+            if !agy.hooks_seen {
+                agy.hooks_dir = None;
+            }
+            changed = true;
+        }
+        if agy.prompt_probe {
+            if agy.prompt_working
+                || agy.last_working
+                || inner.summary.state.state == StateName::Working
+            {
+                agy.prompt_working = true;
+                agy.prompt_probe = false;
+                let _ = cache.record_flag(
+                    SelfCheckScope::Agy,
+                    version,
+                    "SC-A06",
+                    super::agy::PROMPT_CHECK,
+                    Some(true),
+                    at,
+                    Some(&inner.summary.session_id),
+                    Some(&run.run_id),
+                    Some(&self.store),
+                );
+            } else if now - agy.started >= Duration::from_secs(30) {
+                agy.prompt_probe = false;
+                let _ = run.job.terminate();
+            }
+        }
+        if inner.summary.state.state == StateName::Idle
+            && let Some(prompt) = agy.pending_prompt.take()
+            && let Some(manager) = self.weak_self.upgrade()
+        {
+            let session_id = inner.summary.session_id.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = manager.send_text(&SessionSendTextParams {
+                    session_id,
+                    text: prompt,
+                    submit: true,
+                    via: None,
+                });
+            });
+        }
+        if changed {
+            outbox.push(("session.updated", json!({ "session": inner.summary })));
         }
     }
 
@@ -1959,12 +2133,10 @@ impl SessionManager {
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
     #[allow(clippy::too_many_lines)]
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
-        if !matches!(
-            p.agent,
-            AgentId::Generic | AgentId::Claude | AgentId::Codex | AgentId::Gemini
-        ) || p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
+        if p.agent == AgentId::Claude && !self.cfg.config.agents.claude.enabled
             || p.agent == AgentId::Codex && !self.cfg.config.agents.codex.enabled
             || p.agent == AgentId::Gemini && !self.cfg.config.agents.gemini.enabled
+            || p.agent == AgentId::Agy && !self.cfg.config.agents.agy.enabled
         {
             return Err(Self::vendor_unavailable(p.agent));
         }
@@ -1991,7 +2163,24 @@ impl SessionManager {
                 "codexConfigProfile applies to Codex only",
             ));
         }
-        let profile = self.load_profile(p.profile_id.as_deref())?;
+        let requested_profile = self.load_profile(p.profile_id.as_deref())?;
+        let agy_default_account =
+            p.agent == AgentId::Agy && requested_profile.profile_id != DEFAULT_PROFILE_ID;
+        let profile = if agy_default_account {
+            self.load_profile(None)?
+        } else {
+            requested_profile
+        };
+        if p.agent == AgentId::Agy
+            && p.model
+                .as_deref()
+                .is_some_and(|model| model.starts_with('-'))
+        {
+            return Err(invalid_params(
+                "model",
+                "Antigravity models cannot start with a dash",
+            ));
+        }
         let (cwd_param, worktree, worktree_new) = match &p.worktree {
             None | Some(WorktreeSpec::None) => (p.cwd.clone(), None, None),
             Some(WorktreeSpec::Existing { path }) => (path.clone(), Some(path.clone()), None),
@@ -2013,7 +2202,11 @@ impl SessionManager {
             Some(WorktreeSpec::New { .. }) => {
                 return Err(rpc_err(
                     RpcErrorKind::Unavailable,
-                    "new worktrees for generic agents are not available yet",
+                    if p.agent == AgentId::Agy {
+                        "Antigravity CLI has no worktree flag; pick an existing worktree"
+                    } else {
+                        "new worktrees for generic agents are not available yet"
+                    },
                     json!({ "reason": "worktree_new_unsupported" }),
                 ));
             }
@@ -2028,6 +2221,7 @@ impl SessionManager {
                 AgentId::Claude => claude::validate_extra(&extra),
                 AgentId::Codex => codex::validate_extra(&extra),
                 AgentId::Gemini => gemini_adapter::validate_extra(&extra),
+                AgentId::Agy => agy_adapter::validate_extra(&extra),
                 _ => unreachable!("supported vendor"),
             }
             .map_err(|arg| Self::forbidden(&GenericAdapterError::ForbiddenArgument(arg)))?;
@@ -2047,6 +2241,7 @@ impl SessionManager {
                 let agent = preset.as_ref().map_or_else(
                     || match p.agent {
                         AgentId::Codex => "Codex",
+                        AgentId::Agy => "Antigravity CLI",
                         AgentId::Gemini => {
                             "Gemini CLI (API key / Code Assist Standard & Enterprise)"
                         }
@@ -2189,6 +2384,15 @@ impl SessionManager {
         });
         lock(&self.sessions).insert(session_id.clone(), Arc::clone(&entry));
         let summary = self.attach_run(&entry, started, true);
+        if agy_default_account {
+            self.broadcast(vec![(
+                "daemon.notice",
+                json!({
+                    "level":"info", "code":"agy_default_account",
+                    "message":"Antigravity: default account", "sessionId":summary.session_id,
+                }),
+            )]);
+        }
         Ok(summary)
     }
 
@@ -2216,16 +2420,6 @@ impl SessionManager {
                 inner.launch_options.clone(),
             )
         };
-        if !matches!(
-            agent,
-            AgentId::Generic | AgentId::Claude | AgentId::Codex | AgentId::Gemini
-        ) {
-            return Err(rpc_err(
-                RpcErrorKind::NotResumable,
-                format!("the {} adapter is not available yet", enum_str(&agent)),
-                json!({ "reason": "adapter_not_implemented", "agent": agent }),
-            ));
-        }
         let missing = || {
             rpc_err(
                 RpcErrorKind::NotResumable,
@@ -2257,7 +2451,7 @@ impl SessionManager {
                     new_worktree: false,
                 }),
             )
-        } else if matches!(agent, AgentId::Codex | AgentId::Gemini) {
+        } else if matches!(agent, AgentId::Codex | AgentId::Gemini | AgentId::Agy) {
             if agent == AgentId::Gemini
                 && p.profile_id
                     .as_deref()
@@ -2297,7 +2491,11 @@ impl SessionManager {
             .map_err(|e| Self::forbidden(&e))?;
             (args, None)
         };
-        let profile = self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?;
+        let profile = if agent == AgentId::Agy {
+            self.load_profile(None)?
+        } else {
+            self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?
+        };
         let cwd = Self::canonical_cwd(&cwd)?;
         let plan = RunPlan {
             kind: "resume",
@@ -2363,6 +2561,13 @@ impl SessionManager {
                 &gemini_config.env,
                 gemini_config.keep_node_options,
             ),
+            AgentId::Agy => (
+                "agy",
+                &["agy.exe"][..],
+                config.agents.agy.path.as_str(),
+                &config.agents.agy.env,
+                false,
+            ),
             _ => ("generic", &[][..], "", &claude_config.env, false),
         };
         let configured = (!config_path.is_empty()).then(|| Path::new(config_path));
@@ -2401,6 +2606,12 @@ impl SessionManager {
                 .map(str::to_owned)
                 .collect();
         }
+        if agent == AgentId::Agy && user_env.keys().any(|key| super::agy::forbidden_home(key)) {
+            return Err(invalid_params(
+                "agents.agy.env",
+                "Antigravity account directories cannot be overridden",
+            ));
+        }
         if agent == AgentId::Gemini {
             adapter.remove = super::gemini::ENV_REMOVE
                 .iter()
@@ -2414,8 +2625,8 @@ impl SessionManager {
                     .into_owned(),
             ));
         }
-        let env = build_session_env(
-            base,
+        let mut env = build_session_env(
+            base.clone(),
             &EnvRequest {
                 agent,
                 version: &self.cfg.version,
@@ -2437,20 +2648,51 @@ impl SessionManager {
                 json!({ "key": key, "reason": reason }),
             )
         })?;
+        let mut vars = env.clone().into_block();
+        let agent_version = detected.as_ref().and_then(|exe| {
+            let probe =
+                || detect::probe_version(agent_name, exe, Some(&vars), Duration::from_secs(3));
+            let detected_version = if agent == AgentId::Agy {
+                probe()
+            } else {
+                self.version_cache.get_or_probe(&exe.path, probe)
+            };
+            match detected_version {
+                detect::VersionProbe::Version(version) => Some(version),
+                _ => None,
+            }
+        });
+        let early_cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+        let agy_force = agent == AgentId::Agy
+            && (config.agents.agy.osc7501 == "force"
+                || agent_version.as_ref().is_some_and(|version| {
+                    early_cache.flag(SelfCheckScope::Agy, version, "forceOsc7501") == Some(true)
+                }));
+        if agy_force {
+            adapter.set.push(("AGY_CLI_OSC7501".into(), "on".into()));
+            env = build_session_env(
+                base,
+                &EnvRequest {
+                    agent,
+                    version: &self.cfg.version,
+                    session_id,
+                    run_id: &run_id,
+                    hook_cfg: &hook_cfg,
+                    theme: theme(config),
+                    keep_node_options,
+                    profile: &plan.profile,
+                    adapter: &adapter,
+                    user_env,
+                },
+            )
+            .map_err(|e| internal("agy_environment", &e))?;
+            vars = env.clone().into_block();
+        }
         let env_record = env.launch_record();
         let path_env = env
             .get("PATH")
             .map_or_else(String::new, |v| v.to_string_lossy().into_owned());
         let comspec = env.get("COMSPEC").map(|v| v.to_string_lossy().into_owned());
-        let vars = env.clone().into_block();
-        let agent_version = detected.as_ref().and_then(|exe| {
-            match self.version_cache.get_or_probe(&exe.path, || {
-                detect::probe_version(agent_name, exe, Some(&vars), Duration::from_secs(3))
-            }) {
-                detect::VersionProbe::Version(version) => Some(version),
-                _ => None,
-            }
-        });
         let (hook_tx, hook_events) = tokio::sync::mpsc::channel(64);
         let known_id = plan
             .vendor
@@ -2500,6 +2742,15 @@ impl SessionManager {
         let gemini_policy = gemini_base
             .as_ref()
             .map(|base| super::gemini::Policy::read(&env, base, &plan.cwd));
+        let mut agy_cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+        let agy_version = agent_version.as_deref().unwrap_or("unknown");
+        let agy_flags = detected
+            .as_ref()
+            .filter(|_| agent == AgentId::Agy)
+            .map(|exe| super::agy::flags(exe, &vars, &mut agy_cache, agy_version, now_ms()));
+        let agy_settings = (agent == AgentId::Agy)
+            .then(super::agy::settings_path)
+            .flatten();
         let mut policy = (agent == AgentId::Claude)
             .then(|| super::claude::Policy::read(&env, &plan.cwd, version));
         if let (Some(policy), Some(version)) = (&mut policy, &agent_version)
@@ -2523,10 +2774,14 @@ impl SessionManager {
                 statusline_chain: policy
                     .as_ref()
                     .and_then(super::claude::Policy::statusline_chain),
-                title_chain: None,
+                title_chain: agy_settings.as_deref().and_then(super::agy::read_title),
                 permission_timeout_s: (agent == AgentId::Claude)
                     .then(|| config.approvals.timeout_s + 30),
-                strip_keys: Vec::new(),
+                strip_keys: if agent == AgentId::Agy {
+                    vec!["email".into()]
+                } else {
+                    Vec::new()
+                },
                 daemon_pid: std::process::id(),
             },
         )
@@ -2535,6 +2790,7 @@ impl SessionManager {
         let mut hooks_active_by_design = false;
         let mut http_arrival = None;
         let mut gemini_runtime = None;
+        let mut agy_runtime = None;
         let mut launch_cwd = plan.cwd.clone();
         let args = if let (Some(vendor), Some(policy)) = (&plan.vendor, &policy) {
             let relay = self
@@ -2589,6 +2845,53 @@ impl SessionManager {
             }
             .argv()
             .map_err(|e| invalid_params("extraArgs", e))?
+        } else if let (Some(vendor), Some(flags)) = (&plan.vendor, agy_flags) {
+            let relay = self
+                .cfg
+                .paths
+                .bin_version_dir(&self.cfg.version)
+                .join("switchbay-hook.exe");
+            let inject = version.is_some_and(|v| v >= (1, 5, 9))
+                && flags.settings
+                && agy_cache.flag(
+                    SelfCheckScope::Agy,
+                    agy_version,
+                    super::agy::FOOTPRINT_CHECK,
+                ) != Some(false);
+            let hooks = config.agents.agy.integration == "tui+hooks"
+                && agy_cache.flag(SelfCheckScope::Agy, agy_version, super::agy::HOOKS_CHECK)
+                    != Some(false);
+            let mut run =
+                super::agy::Run::prepare(&dir, &relay, &hook_cfg, agy_settings, inject, hooks)
+                    .map_err(|e| internal("agy_settings", &e))?;
+            let resume = (plan.kind == "resume")
+                .then(|| (!vendor.session_id.is_empty()).then_some(vendor.session_id.as_str()));
+            let prompt_result =
+                agy_cache.flag(SelfCheckScope::Agy, agy_version, super::agy::PROMPT_CHECK);
+            let fallback =
+                resume.is_some() && (vendor.retry_with_fallback || prompt_result == Some(false));
+            run.prompt_probe = resume.flatten().is_some()
+                && plan.initial_prompt.is_some()
+                && flags.prompt
+                && !fallback
+                && prompt_result.is_none();
+            if fallback || !flags.prompt {
+                run.pending_prompt.clone_from(&plan.initial_prompt);
+            }
+            let args = agy_adapter::Plan {
+                flags,
+                settings: run.settings.as_deref(),
+                hooks_dir: run.hooks_dir.as_deref(),
+                resume,
+                model: vendor.model.as_deref(),
+                prompt: (!fallback)
+                    .then_some(plan.initial_prompt.as_deref())
+                    .flatten(),
+                extra: &plan.args,
+            }
+            .argv();
+            agy_runtime = Some(run);
+            args
         } else if let (Some(vendor), Some(policy)) = (&plan.vendor, gemini_policy.as_ref()) {
             let relay = self
                 .cfg
@@ -2809,12 +3112,19 @@ impl SessionManager {
                         .and_then(|r| r.tree.as_ref())
                         .filter(|tree| tree.mode == gemini_adapter::WorktreeMode::A)
                         .map(|_| plan.clone())
+                })
+                .or_else(|| {
+                    agy_runtime
+                        .as_ref()
+                        .filter(|agy| agy.prompt_probe)
+                        .map(|_| plan.clone())
                 }),
             registry,
             codex: (agent == AgentId::Codex).then(|| {
                 super::codex::Run::new(&env, &self.cfg.paths.cache_dir(), agent_version.as_deref())
             }),
             gemini: gemini_runtime,
+            agy: agy_runtime,
             cause: Arc::new(Mutex::new(EndCause::Exit)),
             finished: Arc::new(Finished::default()),
         };
@@ -2894,6 +3204,7 @@ impl SessionManager {
                 )
             }
         });
+        let agy_prompt_probe = run.agy.as_ref().is_some_and(|agy| agy.prompt_probe);
         let console = Arc::clone(&run.terminal);
         let executor = tokio::runtime::Handle::current();
         let _ = std::thread::Builder::new()
@@ -2924,8 +3235,19 @@ impl SessionManager {
                 }
                 if let Some(mgr) = weak.upgrade() {
                     mgr.capture_codex_id(&sid, &run_id, &console);
-                    let rejected =
-                        rejected_marker.is_some_and(|marker| terminal_has(&console, marker));
+                    let agy_retry = agy_prompt_probe
+                        && mgr.entry(&sid).ok().is_some_and(|entry| {
+                            let inner = lock(&entry.inner);
+                            inner
+                                .run
+                                .as_ref()
+                                .filter(|run| run.run_id == run_id)
+                                .and_then(|run| run.agy.as_ref())
+                                .is_some_and(|agy| !agy.prompt_working)
+                        });
+                    let rejected = rejected_marker
+                        .is_some_and(|marker| terminal_has(&console, marker))
+                        || agy_retry;
                     mgr.finish_run(&sid, &run_id, code, lingering, rejected);
                     if rejected {
                         let _runtime = executor.enter();
@@ -2997,7 +3319,17 @@ impl SessionManager {
                 .preset
                 .as_ref()
                 .map(|p| p.prompt_patterns.clone())
-                .or_else(|| (run.codex.is_some() || run.gemini.is_some()).then(Vec::new));
+                .or_else(|| {
+                    (run.codex.is_some() || run.gemini.is_some() || run.agy.is_some())
+                        .then(Vec::new)
+                });
+            if run.agy.is_some() && inner.summary.agent_session_id.is_none() && run.kind == "resume"
+            {
+                outbox.push(("daemon.notice", json!({
+                    "level":"warn", "code":"agy_resume_latest",
+                    "message":"may resume a different conversation in this folder", "sessionId":entry.id,
+                })));
+            }
             if let Some(gemini) = &run.gemini {
                 for &(code, message) in &gemini.notices {
                     outbox.push((
@@ -3086,17 +3418,26 @@ impl SessionManager {
         };
         vendor.retry_with_fallback = true;
         let agent = vendor.agent;
-        let (scope, check, flag) = if agent == AgentId::Gemini {
+        let (scope, check, flag, flag_value) = if agent == AgentId::Agy {
+            (
+                SelfCheckScope::Agy,
+                "SC-A06",
+                super::agy::PROMPT_CHECK.to_owned(),
+                false,
+            )
+        } else if agent == AgentId::Gemini {
             (
                 SelfCheckScope::Gemini,
                 "SC-G05",
                 "worktreeFlagRejected".to_owned(),
+                true,
             )
         } else {
             (
                 SelfCheckScope::Claude,
                 "SC-C03",
                 sideload_key(&plan.profile.profile_id),
+                true,
             )
         };
         if let Some(version) = &version {
@@ -3105,7 +3446,7 @@ impl SessionManager {
                 version,
                 check,
                 &flag,
-                Some(true),
+                Some(flag_value),
                 now_ms(),
                 Some(session_id),
                 Some(finished_run),
@@ -3175,6 +3516,36 @@ impl SessionManager {
             };
             if retryable_exit && matches!(cause, EndCause::Exit) {
                 inner.startup_retry = run.startup_retry.take();
+            }
+            if let Some(agy) = &run.agy {
+                if inner.summary.agent_session_id.is_none() {
+                    let captured = run.terminal.with_pipeline(|pipeline| {
+                        let screen = pipeline.screen();
+                        let cols = screen.size().1.get();
+                        let rows: Vec<_> = screen.rows(0, cols).collect();
+                        super::agy::conversation_from_screen(&rows[rows.len().saturating_sub(10)..])
+                    });
+                    inner.summary.agent_session_id = captured;
+                }
+                if agy.settings.is_some() && !agy.footprint_ok() {
+                    if let Some(version) = &inner.summary.agent_version {
+                        let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+                            SelfCheckScope::Agy,
+                            version,
+                            "SC-A04",
+                            super::agy::FOOTPRINT_CHECK,
+                            Some(false),
+                            at,
+                            Some(session_id),
+                            Some(run_id),
+                            Some(&self.store),
+                        );
+                    }
+                    outbox.push(("daemon.notice", json!({
+                        "level":"error", "code":"agy_footprint_failure",
+                        "message":"agy injection: off (footprint failure)", "sessionId":session_id,
+                    })));
+                }
             }
             let exit = SessionExitInfo {
                 code,
