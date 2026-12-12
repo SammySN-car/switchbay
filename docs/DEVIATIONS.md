@@ -31,7 +31,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-15 — Codex TUI mode and follow-up checks
 
 - **Spec references.** [05 §3.2–3.4](05-agent-adapters.md#32-integration-modes), [04 §13](04-session-host.md#13-resuming-via-the-agents-native-resume), [SC-X10–X13](16-runtime-self-checks.md#4-codex).
-- **Current behavior.** X-02 adds app-server startup for eligible Codex panes and retains TUI fallback. X-03 wires the two answerable app-server methods to the approval broker. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files and the Codex worktree owner-file fallback remain open. SC-X11 absence caching and SC-X13 worktree discovery also remain open.
+- **Current behavior.** X-02 adds app-server startup for eligible Codex panes and retains TUI fallback. X-03 wires the two answerable app-server methods to the approval broker. OpenConsole can place an OSC record on the same line as the exit banner, so banner parsing strips OSC and CSI controls from the bounded tail. SC-X10 scans rollout files at process exit. Waiting up to two seconds for late files, SC-X11 absence caching, and the Codex worktree owner-file fallback remain open. W-01 implements SC-X13 discovery from the worktree list and its single-new-entry fallback.
 
 ### C-13 — Claude approvals wait for C-18 (resolved)
 

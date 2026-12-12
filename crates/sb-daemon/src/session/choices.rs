@@ -1,6 +1,5 @@
 //! Read-only choices for the new-session dialog (03 §6.5, §6.22–23).
 
-use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,7 +7,7 @@ use sb_adapters::detect::{
     DetectOutcome, DetectedExe, VersionCache, VersionProbe, detect, probe_version,
 };
 use sb_config::SwitchbayConfig;
-use sb_protocol::{AgentId, AgentInfo, AgentSupport, LaunchMode, WorktreeEntry};
+use sb_protocol::{AgentId, AgentInfo, AgentSupport, LaunchMode};
 
 use crate::selfcheck::{SelfCheckCache, build_agent_capabilities};
 
@@ -205,68 +204,4 @@ pub(super) fn agents(
         });
     }
     rows
-}
-
-pub(super) async fn worktrees(cwd: &Path) -> Vec<WorktreeEntry> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(3),
-        crate::git::query(
-            OsStr::new("git"),
-            cwd,
-            &["worktree", "list", "--porcelain", "-z"],
-        ),
-    )
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_default();
-    parse_worktrees(&output)
-}
-
-fn parse_worktrees(bytes: &[u8]) -> Vec<WorktreeEntry> {
-    let mut worktrees: Vec<WorktreeEntry> = Vec::new();
-    for record in bytes
-        .split(|byte| *byte == 0)
-        .filter_map(|line| std::str::from_utf8(line).ok())
-    {
-        if let Some(path) = record.strip_prefix("worktree ") {
-            worktrees.push(WorktreeEntry {
-                path: path.replace('/', "\\"),
-                branch: None,
-                head: String::new(),
-                is_main: worktrees.is_empty(),
-                locked: false,
-                prunable: false,
-                dirty_count: None,
-            });
-        } else if let Some(tree) = worktrees.last_mut() {
-            if let Some(head) = record.strip_prefix("HEAD ") {
-                head.clone_into(&mut tree.head);
-            } else if let Some(branch) = record.strip_prefix("branch refs/heads/") {
-                tree.branch = Some(branch.to_owned());
-            } else if record == "locked" || record.starts_with("locked ") {
-                tree.locked = true;
-            } else if record == "prunable" || record.starts_with("prunable ") {
-                tree.prunable = true;
-            }
-        }
-    }
-    worktrees.retain(|tree| !tree.head.is_empty());
-    worktrees
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_worktrees;
-
-    #[test]
-    fn parses_linked_and_detached_worktrees_without_shell_quoting() {
-        let output = b"worktree C:/src/shop\0HEAD 012\0branch refs/heads/main\0\0worktree C:/src/shop fix\0HEAD 123\0detached\0locked locked by user\0\0";
-        let trees = parse_worktrees(output);
-        assert_eq!(trees[0].branch.as_deref(), Some("main"));
-        assert!(trees[0].is_main);
-        assert_eq!(trees[1].path, "C:\\src\\shop fix");
-        assert_eq!(trees[1].branch, None);
-        assert!(trees[1].locked);
-    }
 }

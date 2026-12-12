@@ -368,11 +368,11 @@ impl Worktree {
         name: &str,
         mode: WorktreeMode,
     ) -> Result<Self, JsonRpcError> {
-        Self::prepare_at(git, cwd, name, mode, ".gemini/worktrees")
+        Self::prepare_at(git, cwd, name, mode, r".gemini\worktrees")
     }
 
     pub fn prepare_codex(git: &Path, cwd: &Path, name: &str) -> Result<Self, JsonRpcError> {
-        Self::prepare_at(git, cwd, name, WorktreeMode::B, ".switchbay/worktrees")
+        Self::prepare_at(git, cwd, name, WorktreeMode::B, r".switchbay\worktrees")
     }
 
     fn prepare_at(
@@ -392,7 +392,8 @@ impl Worktree {
             cwd,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
-        let root = Path::new(common.trim())
+        let common = common.trim().replace('/', "\\");
+        let root = Path::new(&common)
             .parent()
             .filter(|p| p.is_absolute())
             .ok_or_else(|| {

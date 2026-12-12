@@ -216,6 +216,7 @@ struct RunHandle {
     terminal: Arc<TerminalSession>,
     _hooks: sb_hookd::HookListener,
     next_git_poll: Option<Instant>,
+    worktree_discovery: Option<crate::worktree::Discovery>,
     trust_deadline: Option<Instant>,
     http_arrival: Option<super::claude::HttpArrival>,
     startup_retry: Option<RunPlan>,
@@ -630,7 +631,11 @@ impl SessionManager {
                 worktree: row.worktree_path.map(|path| WorktreeInfo {
                     path,
                     name: row.worktree_name,
-                    created_by: WorktreeCreatedBy::Existing,
+                    created_by: if row.worktree_created_by_agent {
+                        WorktreeCreatedBy::AgentFlag
+                    } else {
+                        WorktreeCreatedBy::Existing
+                    },
                     is_main: false,
                 }),
                 state,
@@ -878,7 +883,10 @@ impl SessionManager {
             repo_root: s.repo_root.clone(),
             worktree_path: s.worktree.as_ref().map(|w| w.path.clone()),
             worktree_name: s.worktree.as_ref().and_then(|w| w.name.clone()),
-            worktree_created_by_agent: false,
+            worktree_created_by_agent: s
+                .worktree
+                .as_ref()
+                .is_some_and(|tree| tree.created_by == WorktreeCreatedBy::AgentFlag),
             agent_session_id: s.agent_session_id.clone(),
             launch_options_json: inner.launch_options.to_string(),
             state: enum_str(&s.state.state),
@@ -1872,6 +1880,7 @@ impl SessionManager {
                     continue;
                 }
                 self.probe_claude_dialog(&inner, false);
+                self.poll_worktree(&mut inner, now);
                 self.poll_visible_git(&mut inner, now);
                 self.poll_claude_agents(&inner, now);
                 let mut outbox = self.apply_approval_updates(&mut inner, at);
@@ -2120,6 +2129,55 @@ impl SessionManager {
         }
     }
 
+    fn poll_worktree(self: &Arc<Self>, inner: &mut SessionInner, now: Instant) {
+        if inner.summary.state.state == StateName::Starting {
+            return;
+        }
+        let Some(run) = &mut inner.run else {
+            return;
+        };
+        let Some(discovery) = &mut run.worktree_discovery else {
+            return;
+        };
+        if now >= discovery.deadline {
+            run.worktree_discovery = None;
+            return;
+        }
+        if discovery.next.is_none_or(|at| at > now) {
+            return;
+        }
+        discovery.next = None;
+        let root = discovery.root.clone();
+        let manager = Arc::clone(self);
+        let session_id = inner.summary.session_id.clone();
+        let run_id = run.run_id.clone();
+        tokio::spawn(async move {
+            let trees = crate::worktree::list(&root).await;
+            let Ok(entry) = manager.entry(&session_id) else {
+                return;
+            };
+            let summary = {
+                let mut inner = lock(&entry.inner);
+                let Some(run) = inner.run.as_mut().filter(|run| run.run_id == run_id) else {
+                    return;
+                };
+                let Some(discovery) = &mut run.worktree_discovery else {
+                    return;
+                };
+                let Some(tree) = discovery.finish_poll(trees, Instant::now()) else {
+                    return;
+                };
+                run.worktree_discovery = None;
+                run.next_git_poll = Some(Instant::now());
+                inner.summary.cwd.clone_from(&tree.path);
+                inner.summary.worktree = Some(tree);
+                manager.persist_session(&inner);
+                inner.summary.clone()
+            };
+            manager.broadcast(vec![("session.updated", json!({"session":summary}))]);
+        });
+    }
+
     fn poll_visible_git(self: &Arc<Self>, inner: &mut SessionInner, now: Instant) {
         let Some(run) = inner.run.as_mut() else {
             return;
@@ -2136,7 +2194,7 @@ impl SessionManager {
         let cwd = PathBuf::from(&inner.summary.cwd);
         tokio::spawn(async move {
             let result = crate::git::collect(&cwd).await;
-            manager.update_git(&session, &run_id, result, now);
+            manager.update_git(&session, &run_id, &cwd, result, now);
         });
     }
 
@@ -2392,6 +2450,7 @@ impl SessionManager {
         &self,
         session_id: &str,
         run_id: &str,
+        cwd: &Path,
         result: Option<crate::git::GitInfo>,
         polled_at: Instant,
     ) {
@@ -2404,19 +2463,26 @@ impl SessionManager {
                 return;
             };
             run.next_git_poll = Some(polled_at + crate::git::POLL_PERIOD);
-            let (root, branch, head, dirty) = result.map_or((None, None, None, None), |info| {
-                (
-                    Some(info.repo_root),
-                    info.branch,
-                    info.head,
-                    Some(info.dirty_count),
-                )
-            });
+            if Path::new(&inner.summary.cwd) != cwd {
+                return;
+            }
+            let (root, branch, head, dirty, worktree) =
+                result.map_or((None, None, None, None, None), |info| {
+                    (
+                        Some(info.repo_root),
+                        info.branch,
+                        info.head,
+                        Some(info.dirty_count),
+                        info.linked_worktree,
+                    )
+                });
             let summary = &mut inner.summary;
+            let discovered = summary.worktree.is_none() && worktree.is_some();
             if summary.repo_root == root
                 && summary.branch == branch
                 && summary.head_commit == head
                 && summary.dirty_count == dirty
+                && !discovered
             {
                 return;
             }
@@ -2424,6 +2490,9 @@ impl SessionManager {
             summary.branch = branch;
             summary.head_commit = head;
             summary.dirty_count = dirty;
+            if discovered {
+                summary.worktree = worktree;
+            }
             let summary = summary.clone();
             self.persist_session(&inner);
             summary
@@ -2655,6 +2724,36 @@ impl SessionManager {
             }
         };
         let cwd = Self::canonical_cwd(&cwd_param)?;
+        let existing_tree = if worktree.is_some() {
+            let repo = Self::canonical_cwd(&p.cwd)?;
+            let trees = blocking(|| {
+                tokio::runtime::Handle::current().block_on(crate::worktree::list(&repo))
+            });
+            let selected = trees.into_iter().find(|tree| {
+                !tree.prunable && crate::worktree::same_path(&tree.path, &cwd.to_string_lossy())
+            });
+            // Handoffs also use a validated plain folder as their shared working directory.
+            if selected.is_none() && handoff_id.is_none() {
+                return Err(rpc_err(
+                    RpcErrorKind::WorktreeMissing,
+                    "Selected worktree does not belong to this repository",
+                    json!({}),
+                ));
+            }
+            selected
+        } else {
+            None
+        };
+        if let Some(name) = &worktree_new
+            && (!gemini_adapter::valid_worktree_name(name)
+                || !blocking(|| {
+                    tokio::runtime::Handle::current()
+                        .block_on(crate::worktree::valid_branch(&cwd, name))
+                }))
+        {
+            return Err(invalid_params("worktree.name", "Invalid Git worktree name"));
+        }
+
         let extra = p.extra_args.clone().unwrap_or_default();
         let args = if let Some(preset) = &preset {
             expand_launch_args(preset, p.initial_prompt.as_deref(), &extra)
@@ -2785,11 +2884,11 @@ impl SessionManager {
                 .or_else(|| started.run.gemini.as_ref().and_then(|g| g.tree.as_ref()))
                 .map(super::gemini::Worktree::info)
                 .or_else(|| {
-                    worktree.map(|path| WorktreeInfo {
-                        path,
-                        name: None,
+                    existing_tree.map(|tree| WorktreeInfo {
+                        path: tree.path,
+                        name: tree.branch,
                         created_by: WorktreeCreatedBy::Existing,
-                        is_main: false,
+                        is_main: tree.is_main,
                     })
                 }),
             state: starting_state(created_at),
@@ -3596,6 +3695,53 @@ impl SessionManager {
             None
         };
 
+        let worktree_discovery = plan
+            .vendor
+            .as_ref()
+            .filter(|vendor| {
+                vendor.new_worktree
+                    && (agent == AgentId::Claude
+                        || (agent == AgentId::Codex
+                            && remote.is_none()
+                            && codex_worktree.is_none()))
+            })
+            .and_then(|vendor| vendor.worktree.as_ref())
+            .and_then(|name| {
+                let trees = blocking(|| {
+                    tokio::runtime::Handle::current().block_on(crate::worktree::list(&plan.cwd))
+                });
+                let root = PathBuf::from(&trees.first()?.path);
+                let expected = if agent == AgentId::Claude {
+                    crate::worktree::Expected::Claude(
+                        root.join(".claude").join("worktrees").join(name),
+                    )
+                } else {
+                    crate::worktree::Expected::Codex(
+                        env.get("CODEX_HOME")
+                            .map(PathBuf::from)
+                            .or_else(|| {
+                                env.get("USERPROFILE")
+                                    .map(|home| Path::new(home).join(".codex"))
+                            })
+                            .map(|home| home.join("worktrees")),
+                    )
+                };
+                Some(crate::worktree::Discovery::new(
+                    root,
+                    name.clone(),
+                    trees,
+                    expected,
+                ))
+            });
+        if worktree_discovery
+            .as_ref()
+            .is_some_and(crate::worktree::Discovery::target_exists)
+        {
+            return Err(invalid_params(
+                "worktree.name",
+                "The worktree path already exists",
+            ));
+        }
         let pty = sb_pty::spawn_with_host(
             sb_pty::SpawnRequest {
                 program: built.program.clone(),
@@ -3722,6 +3868,7 @@ impl SessionManager {
             terminal,
             _hooks: hooks,
             next_git_poll: Some(Instant::now()),
+            worktree_discovery,
             trust_deadline: policy
                 .as_ref()
                 .filter(|p| !p.trusted)
@@ -5088,7 +5235,7 @@ impl SessionManager {
                 let p: sb_protocol::WorktreeListParams = parse(params)?;
                 let cwd = Self::canonical_cwd(&p.repo_path)?;
                 let worktrees = blocking(|| {
-                    tokio::runtime::Handle::current().block_on(super::choices::worktrees(&cwd))
+                    tokio::runtime::Handle::current().block_on(crate::worktree::list(&cwd))
                 });
                 to_value(&sb_protocol::WorktreeListResult { worktrees })
             }

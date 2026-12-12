@@ -2,21 +2,31 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { foregroundApp, killApp, startDaemon, stopDaemon, workDir, dataDir } from './fixture.mjs';
+import { foregroundApp, killApp, startDaemon, stopDaemon, workDir, dataDir, root } from './fixture.mjs';
 
 const button = (label) => $(`button=${label}`);
 const sidebarSession = (name) => $(`.sidebar button[title="${name}"]`);
 const dialog = () => $('dialog[open]');
 const field = (label, tag) => dialog().$(`.//label[normalize-space(text()[1])="${label}"]/${tag}`);
+let fixtureProfileId;
 
-async function launch(name, agent = 'generic:terminal') {
+async function launch(name, agent = 'generic:terminal', worktreeName) {
   await $('.titlebar').$('button=New session').click();
   await dialog().waitForDisplayed();
   const picker = await field('Agent', 'select');
   await picker.$(`option[value="${agent}"]`).waitForExist();
   await picker.selectByAttribute('value', agent);
+  if (agent === 'claude' || agent === 'gemini') {
+    const profile = await field('Profile', 'select');
+    await profile.$(`option[value="${fixtureProfileId}"]`).waitForExist();
+    await profile.selectByAttribute('value', fixtureProfileId);
+  }
   await dialog().$('input[required]').setValue(workDir);
   await field('Session name', 'input').setValue(name);
+  if (worktreeName) {
+    await field('Worktree', 'select').selectByAttribute('value', 'new');
+    await field('Worktree name', 'input').setValue(worktreeName);
+  }
   await button('Launch session').click();
   await dialog().waitForDisplayed({ reverse: true });
   await sidebarSession(name).waitForDisplayed();
@@ -133,6 +143,13 @@ describe('Switchbay desktop journeys', () => {
   before(async () => {
     await startDaemon();
     await $('.titlebar').waitForDisplayed();
+    const { profile } = await browser.execute((params) => window.__TAURI_INTERNALS__.invoke('rpc', {
+      method: 'profile.create', params,
+    }), {
+      name: 'Desktop fixtures', createDirs: false,
+      claudeConfigDir: join(root, 'claude-home'), geminiCliHome: join(root, 'gemini-home'),
+    });
+    fixtureProfileId = profile.profileId;
   });
   after(stopDaemon);
   afterEach(async function () {
@@ -148,6 +165,17 @@ describe('Switchbay desktop journeys', () => {
     await focus('Build');
     await browser.waitUntil(async () => (await sidebarSession('Build').getAttribute('aria-label')).includes('Working'));
     await browser.waitUntil(async () => (await sidebarSession('Build').getAttribute('aria-label')).includes('Done'));
+  });
+
+  it('E2E-01 creates a real worktree for fake Gemini', async () => {
+    const name = 'Worktree fixture';
+    await launch(name, 'gemini', 'desktop-fixture');
+    const session = await sessionInfo(name);
+    const path = join(workDir, '.gemini', 'worktrees', 'desktop-fixture');
+    assert.equal(session.worktree.path.toLowerCase(), path.toLowerCase());
+    assert.equal(session.cwd.toLowerCase(), path.toLowerCase());
+    assert.match(await readFile(join(path, '.git'), 'utf8'), /^gitdir:/);
+    await endSession(name);
   });
 
   it('E2E-02 reattaches to the terminal after the UI restarts', async () => {
@@ -332,8 +360,9 @@ describe('Switchbay desktop journeys', () => {
     await browser.execute((element) => element.click(), signIn);
     assert.deepEqual(await sessions(), before);
     await signIn.click();
-    await browser.waitUntil(async () => (await sessions()).some(({ profileId, agent }) => agent === 'claude' && profileId !== 'prf_default'));
-    const launched = (await sessions()).find(({ profileId, agent }) => agent === 'claude' && profileId !== 'prf_default');
+    const fromStudio = ({ profileId, agent }) => agent === 'claude' && profileId !== 'prf_default' && profileId !== fixtureProfileId;
+    await browser.waitUntil(async () => (await sessions()).some(fromStudio));
+    const launched = (await sessions()).find(fromStudio);
     const config = join(dataDir, 'profiles', 'E2E Account', 'claude');
     const profiles = await browser.execute(async () => (await window.__TAURI_INTERNALS__.invoke('rpc', {
       method: 'profile.list', params: {},

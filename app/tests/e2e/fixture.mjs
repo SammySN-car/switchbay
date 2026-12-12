@@ -42,7 +42,7 @@ export async function prepareFixture() {
   )) await mkdir(dir, { recursive: true });
 
   await copyFile(join(target, 'Switchbay.exe'), appExe);
-  for (const file of ['switchbayd.exe', 'switchbay-ctrl.exe', 'switchbay-hook.exe', 'fake-agent.exe', 'fake-claude.exe']) {
+  for (const file of ['switchbayd.exe', 'switchbay-ctrl.exe', 'switchbay-hook.exe', 'fake-agent.exe', 'fake-claude.exe', 'fake-gemini.exe']) {
     await copyFile(join(target, file), join(bin, file));
   }
   const payload = join(repoDir, '.cache', 'conpty', '1.25.261109001', 'x64');
@@ -66,6 +66,10 @@ export async function prepareFixture() {
     { sleep: 2_000 }, { osc7501: { state: 'blocked', kind: 'permission' } }, tail,
   ]);
   const claude = await script('claude', [{ print: 'Fake Claude ready' }, tail]);
+  const gemini = await script('gemini', [{ print: 'Fake Gemini ready' }, tail]);
+  const geminiSettings = join(root, 'gemini-home', '.gemini');
+  await mkdir(geminiSettings, { recursive: true });
+  await writeFile(join(geminiSettings, 'settings.json'), JSON.stringify({ experimental: { worktrees: false } }));
   const command = JSON.stringify(join(bin, 'fake-agent.exe'));
   const presets = [
     { id: 'terminal', args: ['--script', terminal], resume: ['--script', resumed] },
@@ -88,7 +92,11 @@ path = ${JSON.stringify(join(bin, 'fake-claude.exe'))}
 [agents.claude.env]
 SB_TESTKIT_CLAUDE_SCRIPT = ${JSON.stringify(claude)}
 SB_TESTKIT_CLAUDE_AGENTS_JSON = ${JSON.stringify(join(root, 'no-agents.json'))}
-${['agy', 'gemini', 'codex'].map((agent) =>
+[agents.gemini]
+path = ${JSON.stringify(join(bin, 'fake-gemini.exe'))}
+[agents.gemini.env]
+SB_TESTKIT_GEMINI_SCRIPT = ${JSON.stringify(gemini)}
+${['agy', 'codex'].map((agent) =>
   `[agents.${agent}]\npath = ${JSON.stringify(join(root, `no-${agent}.exe`))}\n`).join('')}
 `);
 }
@@ -160,7 +168,7 @@ export function foregroundApp() {
 
 export function cleanupStaged() {
   return stopStaged(String.raw`$prefix = $env:SB_WDIO_BIN + '\'
-    Get-Process Switchbay,switchbayd,tauri-driver,msedgedriver,fake-agent,fake-claude -ErrorAction SilentlyContinue |
+    Get-Process Switchbay,switchbayd,tauri-driver,msedgedriver,fake-agent,fake-claude,fake-gemini -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
     ForEach-Object { if (!$_.HasExited) { Stop-Process -InputObject $_ -Force; $_.WaitForExit() } }`);
 }

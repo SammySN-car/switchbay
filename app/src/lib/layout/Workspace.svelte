@@ -73,6 +73,10 @@
         {#if account && s.profileId !== 'prf_default'}
           <span style:border-inline-start={`3px solid ${account.color}`} style:padding-inline-start="0.35rem">{account.name}</span>
         {/if}
+        {#if s.worktree && !s.worktree.isMain}
+          <span title={s.worktree.path}>{s.agent === 'codex' && !s.branch && s.worktree.createdBy === 'agent_flag'
+            ? 'Codex worktree (detached)' : 'Worktree'}{s.dirtyCount ? ` · ${s.dirtyCount} changed` : ''}</span>
+        {/if}
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
         {#if ontimeline}<button type="button" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
         {#if onhandoff}<button type="button" onclick={() => onhandoff?.(s.sessionId)}>Hand off</button>{/if}

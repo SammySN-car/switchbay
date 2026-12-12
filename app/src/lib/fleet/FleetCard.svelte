@@ -74,7 +74,10 @@
     <p class="branch">
       {(session.branch ?? session.headCommit?.slice(0, 7) ?? '') +
         (session.dirtyCount ? ' · ' + session.dirtyCount + ' changed' : '')}
-      {#if session.worktree && !session.worktree.isMain}<span class="worktree">Worktree</span>{/if}
+      {#if session.worktree && !session.worktree.isMain}
+        <span class="worktree" title={session.worktree.path}>{session.agent === 'codex' && !session.branch && session.worktree.createdBy === 'agent_flag'
+          ? 'Codex worktree (detached)' : 'Worktree'}</span>
+      {/if}
     </p>
   {/if}
   <div class="usage">

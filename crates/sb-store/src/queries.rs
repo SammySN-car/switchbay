@@ -310,6 +310,7 @@ pub struct StoredSession {
     pub repo_root: Option<String>,
     pub worktree_path: Option<String>,
     pub worktree_name: Option<String>,
+    pub worktree_created_by_agent: bool,
     pub agent_session_id: Option<String>,
     pub launch_options_json: String,
     pub state_json: String,
@@ -342,7 +343,7 @@ pub fn query_sessions(conn: &Connection) -> Result<Vec<StoredSession>, StoreErro
                 s.worktree_path, s.worktree_name, s.agent_session_id, s.launch_options,
                 s.state_json, s.live, s.created_at, s.updated_at, s.last_activity_at,
                 r.run_id, r.agent_version, r.pid, r.ended_at, r.exit_code, r.end_reason,
-                r.capabilities_json
+                r.capabilities_json, s.worktree_created_by_agent
          FROM sessions s
          LEFT JOIN runs r ON r.run_id = (
              SELECT run_id FROM runs WHERE session_id = s.session_id
@@ -376,6 +377,7 @@ pub fn query_sessions(conn: &Connection) -> Result<Vec<StoredSession>, StoreErro
             repo_root: row.get(6)?,
             worktree_path: row.get(7)?,
             worktree_name: row.get(8)?,
+            worktree_created_by_agent: row.get(23)?,
             agent_session_id: row.get(9)?,
             launch_options_json: row.get(10)?,
             state_json: row.get(11)?,

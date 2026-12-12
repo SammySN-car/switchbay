@@ -51,13 +51,17 @@
   const selected = $derived(ordered.find((agent) => idOf(agent) === selectedId));
   const agy = $derived(selected?.agent === 'agy');
   const newAllowed = $derived(Boolean(selected && !agy && selected.agent !== 'generic'));
+  const validWorktreeName = $derived(!worktreeName.trim() || (
+    /^[a-z0-9][a-z0-9._-]{0,62}$/.test(worktreeName.trim())
+    && !worktreeName.includes('..') && !/\.(?:lock)?$/.test(worktreeName.trim())
+  ));
   const args = $derived(rawArgs.split(/\r?\n/u).map((arg) => arg.trim()).filter(Boolean));
   const invalidArg = $derived(selected ? validateExtra(selected.agent, args) : null);
   const invalidPrompt = $derived(promptError(selected, prompt));
   const invalidModel = $derived(model.trim().startsWith('-') || model.includes('\0'));
   const canLaunch = $derived(
     available(selected) && folder.trim() !== '' && !launching
-    && (mode !== 'new' || newAllowed) && (mode !== 'existing' || trees.some((tree) => tree.path === existingPath))
+    && (mode !== 'new' || (newAllowed && validWorktreeName)) && (mode !== 'existing' || trees.some((tree) => tree.path === existingPath))
     && invalidArg === null && !invalidPrompt && !invalidModel,
   );
 
@@ -183,13 +187,15 @@
     {#if agy}<p class="hint">Antigravity CLI has no worktree flag. Pick an existing worktree. It uses the default account.</p>{/if}
     {#if profileLoadError && !agy}<p role="status">Could not load saved profiles.</p>{/if}
     {#if mode === 'new'}
-      <label>Worktree name<input bind:value={worktreeName} placeholder="Auto-generated" /></label>
+      <label>Worktree name<input bind:value={worktreeName} placeholder="Auto-generated"
+        aria-invalid={!validWorktreeName} aria-describedby={!validWorktreeName ? 'worktree-name-error' : undefined} /></label>
+      {#if !validWorktreeName}<p id="worktree-name-error" class="validation">Enter a Git branch name with up to 63 lowercase letters, digits, dots, underscores or hyphens.</p>{/if}
     {:else if mode === 'existing'}
       <label>Existing worktree
         <select bind:value={existingPath}>
           <option value="" disabled>Select a worktree</option>
           {#each trees as tree (tree.path)}
-            <option value={tree.path}>{tree.branch || 'Detached'} · {tree.path}</option>
+            <option value={tree.path}>{tree.branch || 'Detached'}{tree.isMain ? ' (main)' : ''}{tree.locked ? ' (locked)' : ''} · {tree.path}</option>
           {/each}
         </select>
       </label>

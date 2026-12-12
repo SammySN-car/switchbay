@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use sb_protocol::{WorktreeCreatedBy, WorktreeInfo};
 use tokio::process::Command;
 
 pub(crate) const POLL_PERIOD: Duration = Duration::from_secs(5);
@@ -15,6 +16,7 @@ pub(crate) struct GitInfo {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub dirty_count: u32,
+    pub linked_worktree: Option<WorktreeInfo>,
 }
 
 pub(crate) async fn collect(cwd: &Path) -> Option<GitInfo> {
@@ -26,6 +28,24 @@ async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
         let root = query(executable, cwd, &["rev-parse", "--show-toplevel"]).await?;
         let root = String::from_utf8(root).ok()?;
         let repo_root = root.trim_end_matches(['\n', '\r']).replace('/', "\\");
+        let linked_worktree = if Path::new(&repo_root).join(".git").is_file() {
+            crate::worktree::list(Path::new(&repo_root))
+                .await
+                .into_iter()
+                .find(|item| {
+                    !item.is_main
+                        && !item.prunable
+                        && crate::worktree::same_path(&item.path, &repo_root)
+                })
+                .map(|item| WorktreeInfo {
+                    path: item.path,
+                    name: item.branch,
+                    created_by: WorktreeCreatedBy::Existing,
+                    is_main: false,
+                })
+        } else {
+            None
+        };
         let status = query(
             executable,
             cwd,
@@ -43,6 +63,7 @@ async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
             branch: None,
             head: None,
             dirty_count: 0,
+            linked_worktree,
         };
         let mut records = status.split(|byte| *byte == 0);
         while let Some(record) = records.next() {

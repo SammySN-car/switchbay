@@ -16,3 +16,4 @@ pub mod session;
 mod settings;
 pub mod term;
 pub mod timeline;
+mod worktree;
