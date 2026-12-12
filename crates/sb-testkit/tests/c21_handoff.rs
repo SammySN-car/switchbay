@@ -109,6 +109,11 @@ async fn it_hof_03_every_adapter_receives_the_prompt_without_storing_it() {
                 json!({"handoffId":id,"launchPrompt":PROMPT}),
             )
             .await;
+        if agent == "generic" {
+            // Launch recollects Git state. Cross a timestamp boundary so the
+            // preview comparison also checks that unchanged facts keep their provenance.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let launched = ui
             .rpc(
                 "handoff.launch",

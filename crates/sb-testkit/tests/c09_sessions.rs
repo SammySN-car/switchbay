@@ -415,24 +415,21 @@ async fn launch_tree(daemon: &Daemon, ui: &mut common::Client) -> (String, Vec<u
         .expect("id")
         .to_string();
     let pid = u32::try_from(launched["session"]["pid"].as_u64().expect("pid")).expect("pid");
-    ui.wait_screen(&id, "C09_CHILDREN", DEADLINE).await;
+    let screen = ui.wait_screen(&id, "C09_CHILDREN", DEADLINE).await;
+    let children = screen
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("FAKE_CHILD_PIDS "))
+        .expect("fake agent reported the child PIDs");
     let mut pids = vec![pid];
-    let deadline = std::time::Instant::now() + DEADLINE;
-    loop {
-        let tree: Vec<u32> = sb_pty::probe::list_descendant_pids(pid)
-            .into_iter()
-            .map(|(p, _)| p)
-            .collect();
-        if tree.len() >= 3 {
-            pids.extend(tree);
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "children never appeared"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    pids.extend(
+        children
+            .split_whitespace()
+            .map(|pid| pid.parse::<u32>().expect("numeric child PID")),
+    );
+    pids.sort_unstable();
+    pids.dedup();
+    assert_eq!(pids.len(), 4, "one agent and three distinct children");
+    assert!(pids.iter().copied().all(common::pid_alive));
     (id, pids)
 }
 

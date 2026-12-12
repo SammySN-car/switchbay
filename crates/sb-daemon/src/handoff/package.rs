@@ -53,7 +53,7 @@ pub(crate) fn display(agent: AgentId) -> &'static str {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct GitContext {
     pub root: Option<String>,
     pub branch: Option<String>,
@@ -64,6 +64,15 @@ pub(super) struct GitContext {
     pub diff: String,
     pub log: String,
     pub at: i64,
+}
+
+impl GitContext {
+    pub(super) fn keep_timestamp_if_unchanged(&mut self, previous: &Self) {
+        let collected_at = std::mem::replace(&mut self.at, previous.at);
+        if self != previous {
+            self.at = collected_at;
+        }
+    }
 }
 
 pub(super) async fn git_context(cwd: &Path) -> GitContext {

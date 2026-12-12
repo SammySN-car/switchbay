@@ -561,7 +561,7 @@ impl Service {
             }
             require_worktree(&draft.handoff.worktree_path)?
         };
-        let git = collect_git(&worktree);
+        let mut git = collect_git(&worktree);
         let target_id = ids::new_session_id();
         let (launch, dir, package, meta) = {
             let mut drafts = self.drafts();
@@ -601,6 +601,7 @@ impl Service {
             handoff.head_commit.clone_from(&git.head);
             handoff.dirty_count = git.dirty_count;
             handoff.launched_at = Some(now_ms());
+            git.keep_timestamp_if_unchanged(&draft.git);
             draft.git = git;
             let mut meta_handoff = handoff.clone();
             meta_handoff.target_session_id = Some(target_id.clone());

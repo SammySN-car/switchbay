@@ -669,7 +669,13 @@ pub fn execute_script_with_io<R: Read, W: Write>(
                 std::thread::sleep(Duration::from_millis(*ms));
             }
             ScriptStep::SpawnChildren { count, hold_ms } => {
-                spawn_sleeper_children(*count, hold_ms.unwrap_or(30_000))?;
+                let children = spawn_sleeper_children(*count, hold_ms.unwrap_or(30_000))?;
+                write!(writer, "FAKE_CHILD_PIDS")?;
+                for pid in children {
+                    write!(writer, " {pid}")?;
+                }
+                writeln!(writer)?;
+                writer.flush()?;
             }
             ScriptStep::RawMode { on } => {
                 let _ = sb_pty::console_mode::set_stdin_raw_mode(*on);
@@ -732,8 +738,9 @@ fn expect_input_match<R: BufRead>(
     }
 }
 
-fn spawn_sleeper_children(count: u32, hold_ms: u64) -> Result<(), TestkitError> {
+fn spawn_sleeper_children(count: u32, hold_ms: u64) -> Result<Vec<u32>, TestkitError> {
     let secs = hold_ms.div_ceil(1000).max(1);
+    let mut pids = Vec::new();
     for _ in 0..count {
         let mut child = Command::new("powershell.exe")
             .args([
@@ -746,12 +753,13 @@ fn spawn_sleeper_children(count: u32, hold_ms: u64) -> Result<(), TestkitError> 
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        pids.push(child.id());
         // Detach handle cleanly so child continues running in its job until killed.
         std::thread::spawn(move || {
             let _ = child.wait();
         });
     }
-    Ok(())
+    Ok(pids)
 }
 
 fn run_http_hook(ctx: &ScriptContext, event: &str, json_file: &Path) -> Result<(), TestkitError> {
