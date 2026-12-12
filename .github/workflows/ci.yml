@@ -29,6 +29,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Cargo deny
         uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Vendor-terms policy lint (VT-15)
+        shell: pwsh
+        run: ./scripts/policy-lint.ps1
       - name: Fetch pinned OpenConsole payload (VT-02 tests need it)
         shell: pwsh
         run: ./scripts/fetch-conpty.ps1
@@ -52,6 +55,8 @@ jobs:
           exit $testExit
       - name: Install UI dependencies
         run: pnpm -C app install --frozen-lockfile
+      - name: UI dependency audit (12 §6)
+        run: pnpm -C app audit --prod
       - name: UI lint and typecheck
         run: |
           pnpm -C app lint

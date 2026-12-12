@@ -11,6 +11,8 @@ mod inventory;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;
+#[cfg(test)]
+mod policy_tests;
 mod profiles;
 mod quota;
 pub mod selfcheck;
