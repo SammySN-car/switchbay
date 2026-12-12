@@ -329,3 +329,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - E2E-07 covers the UI crash path in 13 §6.3. It verifies the same daemon and fake agent processes survive a UI kill and that the restarted UI reattaches. Signed update installation requires release keys and remains a release-runner check.
 - The packaged webview exposed an unbound `requestAnimationFrame` call in U-03. The terminal now schedules with the browser window as the receiver. Tauri also needs an updater configuration at startup, so the harness build supplies the release public-key placeholder with no endpoints until P-02.
 - E2E-12 remains deferred. Doc 13 §6.3 requires axe on every screen, and the pinned dependencies do not include axe.
+
+### P-01 — NSIS verification and tool downloads
+
+- The x64 release installer was 9,238,707 bytes. The generated MakeNSIS input confirms current-user installation, a Start-menu shortcut with `dev.switchbay.app`, and the daemon, both helpers, both Microsoft console binaries and their manifest. Install and uninstall were left to a clean runner. Start-at-login remains opt-in from Settings.
+- Tauri downloaded NSIS 3.13 from the Tauri binary releases repository. SHA-256 of `makensis.exe` is `4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0`. SHA-256 of `Bin/makensis.exe` is `65343c225ec88393cc4453b0963caf63f763f42f48cb55736d51893ff2e29d4a`.
+- Tauri downloaded `nsis_tauri_utils` 0.6.1 from the Tauri project. SHA-256s are `fc918620b9b0cf5166bf2d341e961c60a10b27161f668225e6bff41e5371a8b9` for x86 Unicode, `f4987cf181a1b52dcdce0fc0ce5e1674bee9b6d10bda9bfd69e136b36d517014` for x86 ANSI and `5dc24f5ceb783d7e90bfbe62548cfbb059b1cb9ad7618cbdbfa28fa5d3b992d6` for amd64 Unicode.
+- Microsoft WebView2 bootstrapper 1.3.327.23 was approved separately. Its Microsoft signature is valid and its SHA-256 is `73a3c800e8f46029116bebd78e617a8036510fadb4d09f0285535b6b009ebcac`.
+- `fetch-conpty.ps1` rechecked the pinned 1.25.261109001 NuGet SHA-512, both Microsoft signatures and both extracted SHA-256s before staging.

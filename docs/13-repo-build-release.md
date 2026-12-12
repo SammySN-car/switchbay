@@ -226,6 +226,8 @@ Run `cargo build --workspace --all-targets --offline` to build the daemon and fa
 - Payload includes `conpty.dll` and `OpenConsole.exe` from the pinned package, unmodified.
 - Size budget ≤ 25 MB NSIS (NFR-015): release profile `lto = "thin"`, `codegen-units = 1`, `strip = true`, `opt-level = "s"` for `switchbay-hook`.
 
+`scripts/build-nsis.ps1` builds the helpers, stages the versioned payload with SHA-256s, embeds its manifest in `Switchbay.exe` and bundles the installer. Run `scripts/fetch-conpty.ps1` first if the verified ConPTY cache is missing. The bundle check reads the generated MakeNSIS file list and measures the installer without executing it.
+
 ## 8. Distribution channels
 
 | Channel | How | When |

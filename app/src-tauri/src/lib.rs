@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tauri::menu::{Menu, MenuItem};
+use tauri::path::BaseDirectory;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, ipc::Channel};
 use tauri_plugin_notification::NotificationExt;
@@ -20,6 +21,7 @@ use crate::notify::{Notifier, NotifySettings, ToastRequest, tray_ids, tray_toolt
 
 /// Tray icon ID.
 const TRAY_ID: &str = "main";
+const EMBEDDED_PAYLOAD: &str = include_str!(concat!(env!("OUT_DIR"), "/switchbay-payload.json"));
 
 fn isolated_desktop_test() -> bool {
     #[cfg(debug_assertions)]
@@ -305,6 +307,15 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
         .manage(bridge)
         .manage(notifier)
         .setup(move |app| {
+            if !EMBEDDED_PAYLOAD.is_empty() {
+                let manifest = sb_ipc::payload::PayloadManifest::from_json_str(EMBEDDED_PAYLOAD)?;
+                let source = app.path().resolve("payload", BaseDirectory::Resource)?;
+                payload::ensure_versioned_payload(
+                    &source,
+                    &daemon_client::resolve_default_data_dir().join("bin"),
+                    &manifest,
+                )?;
+            }
             let handle = app.handle().clone();
             let b = Arc::clone(&setup_bridge);
             tauri::async_runtime::spawn(async move {
@@ -378,4 +389,49 @@ pub fn run() {
     if let Err(err) = create_builder().run(tauri::generate_context!()) {
         eprintln!("Switchbay Tauri host error: {err}");
     }
+}
+
+/// Stops the verified daemon for the NSIS uninstaller, without starting a UI or a daemon.
+/// Returns 15 when sessions are live and a forced shutdown was not requested.
+#[must_use]
+pub fn shutdown_for_uninstall(force: bool) -> i32 {
+    let config = DaemonUiConfig {
+        auto_spawn: false,
+        ..DaemonUiConfig::default()
+    };
+    let metadata = config.data_dir.join("run").join("daemon.json");
+    if !metadata.is_file() {
+        return 0;
+    }
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return 1;
+    };
+    runtime.block_on(async {
+        let bridge = DaemonBridge::new(config);
+        match bridge
+            .rpc(
+                "daemon.shutdown",
+                json!({ "force": force, "reason": "uninstall" }),
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(daemon_client::UiClientError::Rpc(err))
+                if err.code == sb_protocol::RpcErrorKind::SessionsLive.code() =>
+            {
+                return 15;
+            }
+            Err(_) => return 1,
+        }
+        let stopped = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            while metadata.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        i32::from(stopped.is_err())
+    })
 }

@@ -115,3 +115,6 @@ codegen-units = 1
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[profile.release.package.sb-hook]
+opt-level = "s"
