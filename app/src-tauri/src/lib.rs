@@ -5,6 +5,7 @@
 pub mod daemon_client;
 pub mod notify;
 pub mod payload;
+mod update;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -306,6 +307,7 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::default()
         .manage(bridge)
         .manage(notifier)
+        .manage(update::PendingUpdate::default())
         .setup(move |app| {
             if !EMBEDDED_PAYLOAD.is_empty() {
                 let manifest = sb_ipc::payload::PayloadManifest::from_json_str(EMBEDDED_PAYLOAD)?;
@@ -361,6 +363,9 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             term_send_ack,
             term_control,
             notify_set_focus,
+            update::update_check,
+            update::update_install,
+            update::daemon_upgrade,
             #[cfg(debug_assertions)]
             e2e_click_toast,
             #[cfg(debug_assertions)]

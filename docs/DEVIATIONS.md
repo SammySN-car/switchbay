@@ -341,3 +341,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### P-05 — Silent uninstaller verification
 
 - `scripts/test-nsis-uninstall.ps1` checks the silent shutdown, opt-in purge, preserved daemon on update and success exit code in the active NSIS hooks. VT-14 silent execution stays deferred to a clean runner because running an install or uninstall here would modify the real user profile and registry.
+
+### P-02 — Update feed and verification
+
+- Placeholder builds skip GitHub requests until the maintainer installs the release public key in `tauri.conf.json`. The stable feed is the GitHub Releases `latest.json` asset. The beta feed reads the same asset from the `beta` tag when a beta feed is published.
+- A loopback integration test exercises the Tauri metadata check with a synthetic `latest.json`. E2E-07 covers survival across a UI kill. Installing an actual signed update remains a release-runner check and requires the release key.

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
@@ -274,6 +274,7 @@ pub struct SessionManager {
     weak_self: Weak<SessionManager>,
     version_cache: detect::VersionCache,
     shutting_down: AtomicBool,
+    session_start_gate: RwLock<()>,
     agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
     agy_quota: Mutex<Option<QuotaEntry>>,
     handoff_offers: Mutex<HashSet<(String, Option<i64>)>>,
@@ -542,6 +543,7 @@ impl SessionManager {
             weak_self: weak.clone(),
             version_cache: detect::VersionCache::default(),
             shutting_down: AtomicBool::new(false),
+            session_start_gate: RwLock::new(()),
             agents_poll: Mutex::new(BTreeMap::new()),
             agy_quota: Mutex::new(None),
             handoff_offers: Mutex::new(HashSet::new()),
@@ -2412,6 +2414,10 @@ impl SessionManager {
     /// # Errors
     /// `-32012`, `-32013`, `-32014`, `-32016`, `-32017`, `-32040`, `-32060`, `-32099`, `-32602`.
     pub fn launch(&self, p: &SessionLaunchParams) -> Result<SessionSummary, JsonRpcError> {
+        let _start = self
+            .session_start_gate
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         self.launch_new(p, super::ids::new_session_id(), None)
     }
 
@@ -2726,6 +2732,10 @@ impl SessionManager {
     /// `-32010`, `-32018`, `-32602` (session live), plus the launch errors.
     #[allow(clippy::too_many_lines)]
     pub fn resume(&self, p: &SessionResumeParams) -> Result<SessionSummary, JsonRpcError> {
+        let _launch = self
+            .session_start_gate
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         let entry = self.entry(&p.session_id)?;
         let _start = lock(&entry.start_lock);
         Self::check_size(p.size)?;
@@ -4119,6 +4129,10 @@ impl SessionManager {
     }
 
     fn retry_startup(&self, session_id: &str, finished_run: &str) {
+        let _launch = self
+            .session_start_gate
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         let Ok(entry) = self.entry(session_id) else {
             return;
         };
@@ -4569,6 +4583,24 @@ impl SessionManager {
         });
         detached.extend(waits.into_iter().map(|(id, _)| id));
         detached
+    }
+
+    /// Refuses an ordinary shutdown while sessions are live, including launches in progress.
+    pub(crate) fn begin_shutdown(&self, force: bool) -> Result<(), JsonRpcError> {
+        let _starts = self
+            .session_start_gate
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let count = self.cfg.live_counter.load(Ordering::SeqCst);
+        if !force && count > 0 {
+            return Err(rpc_err(
+                RpcErrorKind::SessionsLive,
+                format!("{count} sessions are live"),
+                json!({ "kind": RpcErrorKind::SessionsLive, "sessionIds": self.live_session_ids() }),
+            ));
+        }
+        self.shutting_down.store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Session IDs with a live run.

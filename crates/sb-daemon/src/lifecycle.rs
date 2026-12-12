@@ -247,17 +247,7 @@ impl RpcHandler for DaemonRpcHandler {
                     .get("force")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let live = self.live_sessions.load(Ordering::SeqCst);
-                if live > 0 && !force {
-                    return Err(JsonRpcError {
-                        code: RpcErrorKind::SessionsLive.code(),
-                        message: format!("{live} sessions are live"),
-                        data: Some(json!({
-                            "kind": RpcErrorKind::SessionsLive,
-                            "sessionIds": self.sessions.live_session_ids(),
-                        })),
-                    });
-                }
+                self.sessions.begin_shutdown(force)?;
                 // `03 §6.4`: a forced shutdown stops every live session first.
                 let stopped = self.sessions.kill_all(false);
                 let _ = self.shutdown_tx.send(true);

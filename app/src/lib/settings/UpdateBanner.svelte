@@ -1,0 +1,137 @@
+<script lang="ts">
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import type { Readable } from 'svelte/store';
+  import type { SessionLaunchResult, SessionSummary } from '../protocol/generated';
+  import { rpc } from '../rpc';
+  import { configState } from './config';
+
+  type CheckResult = { status: 'disabled' | 'unconfigured' | 'current' }
+    | { status: 'available'; version: string; notes?: string };
+  let { sessions, version, daemonVersion, onresume }: {
+    sessions: Readable<Record<string, SessionSummary>>;
+    version: string;
+    daemonVersion?: string;
+    onresume: (session: SessionSummary) => void;
+  } = $props();
+
+  const checkEnabled = $derived(($configState.updates as { check?: boolean } | undefined)?.check === true);
+  const liveSessions = $derived(Object.values($sessions).filter((session) => session.live));
+  const oldDaemon = $derived(daemonVersion !== undefined && daemonVersion !== version);
+  let checked = $state(false);
+  let attemptedDaemon = $state<string>();
+  let available = $state<Extract<CheckResult, { status: 'available' }>>();
+  let updateError = $state('');
+  let daemonError = $state('');
+  let installing = $state(false);
+  let restarting = $state(false);
+  let confirming = $state(false);
+  let resume = $state<SessionSummary[]>([]);
+
+  $effect(() => {
+    if (isTauri() && !checked && checkEnabled) {
+      checked = true;
+      void invoke<CheckResult>('update_check').then((result) => {
+        if (result.status === 'available') available = result;
+      }).catch(() => { updateError = 'Switchbay could not check GitHub Releases for an update.'; });
+    }
+  });
+
+  $effect(() => {
+    if (isTauri() && oldDaemon && daemonVersion !== attemptedDaemon
+      && !restarting && liveSessions.length === 0) {
+      attemptedDaemon = daemonVersion;
+      void restart();
+    } else if (liveSessions.length) {
+      attemptedDaemon = undefined;
+    }
+  });
+
+  async function install(event: MouseEvent) {
+    if (!event.isTrusted || !available || !checkEnabled || installing) return;
+    installing = true;
+    updateError = '';
+    try {
+      await invoke('update_install', { version: available.version });
+    } catch {
+      updateError = 'Switchbay could not install the signed update. Existing sessions are still running.';
+      available = undefined;
+    } finally {
+      installing = false;
+    }
+  }
+
+  async function restart(stop: SessionSummary[] = []) {
+    if (restarting) return;
+    restarting = true;
+    confirming = false;
+    daemonError = '';
+    try {
+      for (const session of stop) {
+        await rpc('session.stop', { sessionId: session.sessionId });
+        if (session.capabilities.resume) resume = [...resume, session];
+      }
+      await invoke('daemon_upgrade');
+    } catch {
+      daemonError = 'Switchbay could not restart the daemon.';
+    } finally {
+      restarting = false;
+    }
+  }
+
+  async function resumeStopped(event: MouseEvent) {
+    if (!event.isTrusted || oldDaemon || restarting) return;
+    restarting = true;
+    daemonError = '';
+    try {
+      for (const session of resume) {
+        const result = await rpc<SessionLaunchResult>('session.resume', {
+          sessionId: session.sessionId, size: { cols: 120, rows: 30 },
+        });
+        resume = resume.filter((item) => item.sessionId !== session.sessionId);
+        onresume(result.session);
+      }
+    } catch {
+      daemonError = 'Switchbay could not resume every session. You can retry the remaining sessions.';
+    } finally {
+      restarting = false;
+    }
+  }
+</script>
+
+{#if checkEnabled && (available || updateError)}
+  <section aria-label="Switchbay update">
+    {#if available}
+      <span>Switchbay {available.version} is available.</span>
+      <button type="button" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install update'}</button>
+      {#if available.notes}<details><summary>Release notes</summary><p>{available.notes}</p></details>{/if}
+    {/if}
+    {#if updateError}<p role="status">{updateError}</p>{/if}
+  </section>
+{/if}
+{#if oldDaemon || resume.length || daemonError}
+  <section aria-label="Daemon update">
+    {#if oldDaemon}
+      <span>Daemon update pending ({liveSessions.length} live sessions)</span>
+      {#if confirming}
+        <p>Stop these sessions before restarting the daemon?</p>
+        <ul>{#each liveSessions as session (session.sessionId)}<li>{session.name}</li>{/each}</ul>
+        <button type="button" onclick={(event) => { if (event.isTrusted) void restart([...liveSessions]); }}>Stop sessions and restart</button>
+        <button type="button" onclick={() => confirming = false}>Cancel</button>
+      {:else}
+        <button type="button" disabled={restarting} onclick={(event) => {
+          if (!event.isTrusted) return;
+          if (liveSessions.length) confirming = true;
+          else void restart();
+        }}>Restart daemon now</button>
+      {/if}
+    {:else if daemonVersion && resume.length}
+      <button type="button" disabled={restarting} onclick={resumeStopped}>Resume all</button>
+    {/if}
+    {#if daemonError}<p role="status">{daemonError}</p>{/if}
+  </section>
+{/if}
+
+<style>
+  section { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--sb-border); }
+  button, details { margin-inline-start: 0.5rem; }
+</style>

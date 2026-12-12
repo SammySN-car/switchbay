@@ -17,6 +17,7 @@
   const layout = createLayoutStore((key, value) =>
     rpc('ui.state.set', { key, value }).catch(() => {}),
   );
+  let daemonVersion = $state<string>();
 
   function connectFleet() {
     let disposed = false;
@@ -29,8 +30,9 @@
       if (disposed || syncing) return;
       syncing = true;
       try {
-        const connection = await rpc<{ pid: number }>('daemon.ping');
+        const connection = await rpc<{ pid: number; version: string }>('daemon.ping');
         if (disposed) return;
+        daemonVersion = connection.version;
         if (connection.pid !== pid) {
           const changed = new Set<string>();
           changes = changed;
@@ -51,6 +53,7 @@
       } catch {
         if (!disposed) {
           pid = undefined;
+          daemonVersion = undefined;
           daemonStatus.set('lost');
         }
       } finally {
@@ -102,4 +105,4 @@
   });
 </script>
 
-<Main {layout} />
+<Main {layout} {daemonVersion} />

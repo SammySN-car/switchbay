@@ -24,7 +24,11 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER"
+      "pubkey": "SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {

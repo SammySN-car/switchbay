@@ -27,6 +27,7 @@
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
   import { STATE_LABEL } from '../lib/layout/states';
   import RestoreBanner from '../lib/restore/Banner.svelte';
+  import UpdateBanner from '../lib/settings/UpdateBanner.svelte';
   import pkg from '../../package.json';
 
   let {
@@ -34,11 +35,13 @@
     layout = appLayout,
     daemon = daemonStatus,
     version = pkg.version,
+    daemonVersion,
   }: {
     stores?: Stores;
     layout?: LayoutStore;
     daemon?: Readable<DaemonStatus>;
     version?: string;
+    daemonVersion?: string;
   } = $props();
 
   let notices = $derived(stores.notices);
@@ -217,6 +220,7 @@
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} />
   <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
+  <UpdateBanner {sessions} {version} {daemonVersion} onresume={(session) => layout.focusSession(session.sessionId)} />
   {#if consumerNotice}
     <aside class="consumer-notice" aria-label="Gemini CLI account notice">
       <span aria-live="polite">{consumerNotice.message}</span>
