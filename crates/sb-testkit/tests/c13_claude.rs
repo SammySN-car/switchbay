@@ -13,11 +13,124 @@ use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn statusline_chains_user_output_and_collects_only_matching_session_quota() {
+    use std::process::{Command, Stdio};
+
+    let (daemon, config_dir, profile) = daemon(false).await;
+    let settings = config_dir.join("settings.json");
+    let original = br#"{"statusLine":{"type":"command","command":"cmd.exe /d /c type statusline.bin","padding":2,"refreshInterval":5}}"#;
+    std::fs::write(&settings, original).expect("write fake Claude settings");
+    let expected = b"custom status: 42%\r\nsecond line\n";
+    std::fs::write(daemon.work.join("statusline.bin"), expected).expect("chain output fixture");
+    let relay = daemon
+        .data_dir()
+        .join("bin")
+        .join(env!("CARGO_PKG_VERSION"))
+        .join("switchbay-hook.exe");
+    std::fs::copy(common::workspace_bin("sb-hook", "switchbay-hook"), &relay)
+        .expect("stage the real statusline relay");
+    let mut ui = daemon.client().await;
+    let launched = ui.rpc("session.launch", json!({"agent":"claude", "cwd":daemon.work,"profileId":profile,"size":{"cols":100,"rows":30}})).await;
+    let sid = launched["session"]["sessionId"]
+        .as_str()
+        .expect("session id");
+    let native = launched["session"]["agentSessionId"]
+        .as_str()
+        .expect("Claude session id");
+    let runtime = daemon.data_dir().join("run/sessions").join(sid);
+    let injected: Value = serde_json::from_slice(
+        &std::fs::read(runtime.join("claude-settings.json")).expect("injected settings"),
+    )
+    .expect("JSON settings");
+    let cfg: Value = serde_json::from_slice(
+        &std::fs::read(runtime.join("hook.json")).expect("relay configuration"),
+    )
+    .expect("JSON config");
+    assert_eq!(injected["statusLine"]["padding"], 2);
+    assert_eq!(injected["statusLine"]["refreshInterval"], 5);
+    assert!(
+        injected["statusLine"]["command"]
+            .as_str()
+            .expect("generated command")
+            .contains(" claude statusline --cfg ")
+    );
+    let endpoint = cfg["endpoint"].as_str().expect("hook endpoint");
+    post(
+        endpoint,
+        "SessionStart",
+        &json!({"session_id":native,"source":"startup","cwd":daemon.work}),
+    );
+    ui.wait_session(sid, WAIT, |v| v["session"]["state"]["state"] == "idle")
+        .await;
+    let rejected = post_raw(
+        endpoint,
+        "statusline",
+        &json!({"session_id":"e922a821-f1b4-4986-9f4a-404e3bf296d8", "rate_limits":{"five_hour":{"used_percentage":99}}}),
+    );
+    assert!(rejected.starts_with("HTTP/1.1 403"));
+    assert_eq!(ui.rpc("quota.get", json!({})).await["entries"], json!([]));
+    ui.rpc("daemon.subscribe", json!({"topics":["quota"]}))
+        .await;
+
+    let mut child = Command::new(relay)
+        .args(["claude", "statusline", "--cfg"])
+        .arg(runtime.join("hook.json"))
+        .env("SWITCHBAY_SESSION_ID", sid)
+        .env("MSYS2_ARG_CONV_EXCL", "*")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start fake statusline invocation");
+    serde_json::to_writer(
+        child.stdin.take().expect("relay stdin"),
+        &json!({
+            "session_id": native, "workspace": {"current_dir": daemon.work},
+            "rate_limits": {"five_hour": {"used_percentage":82.5,"resets_at":1_800_000_000_i64}},
+            "context_window": {"used_percentage":24.5}, "cost":{"total_cost_usd":0.42},
+        }),
+    )
+    .expect("write payload");
+    let output = child.wait_with_output().expect("relay output");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, expected);
+    assert_eq!(
+        std::fs::read(settings).expect("original settings"),
+        original
+    );
+    let push = ui.notification("quota.updated", WAIT, |_| true).await;
+    let entry = &push["entry"];
+    assert_eq!(entry["source"], "claude_statusline");
+    assert_eq!(entry["profileId"], profile);
+    assert_eq!(
+        entry["windows"],
+        json!([{"id":"five_hour","usedPercent":82.5,"resetsAt":1_800_000_000_000_i64}])
+    );
+    assert_eq!(
+        entry["sessionCostUsd"],
+        json!([{"sessionId":sid,"usd":0.42}])
+    );
+    assert_eq!(
+        ui.rpc("quota.get", json!({})).await["entries"],
+        json!([entry])
+    );
+}
+
 fn post(endpoint: &str, event: &str, payload: &Value) {
     assert_eq!(post_body(endpoint, event, payload).len(), 0);
 }
 
 fn post_body(endpoint: &str, event: &str, payload: &Value) -> String {
+    let result = post_raw(endpoint, event, payload);
+    assert!(result.starts_with("HTTP/1.1 200"));
+    result
+        .split_once("\r\n\r\n")
+        .expect("HTTP headers")
+        .1
+        .to_owned()
+}
+
+fn post_raw(endpoint: &str, event: &str, payload: &Value) -> String {
     let (addr, path) = endpoint
         .strip_prefix("http://")
         .expect("test fixture")
@@ -33,12 +146,7 @@ fn post_body(endpoint: &str, event: &str, payload: &Value) -> String {
     socket
         .read_to_string(&mut result)
         .expect("loopback hook request");
-    assert!(result.starts_with("HTTP/1.1 200"));
     result
-        .split_once("\r\n\r\n")
-        .expect("HTTP headers")
-        .1
-        .to_owned()
 }
 
 async fn daemon(sideload_disabled: bool) -> (Daemon, std::path::PathBuf, &'static str) {

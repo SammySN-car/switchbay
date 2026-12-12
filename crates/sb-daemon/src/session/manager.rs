@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::quota::ClaudeQuota;
 use bytes::Bytes;
 use sb_adapters::generic::GenericAdapterError;
 use sb_adapters::generic::{
@@ -277,6 +278,7 @@ pub struct SessionManager {
     session_start_gate: RwLock<()>,
     agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
     agy_quota: Mutex<Option<QuotaEntry>>,
+    claude_quota: Mutex<ClaudeQuota>,
     handoff_offers: Mutex<HashSet<(String, Option<i64>)>>,
 }
 
@@ -546,6 +548,7 @@ impl SessionManager {
             session_start_gate: RwLock::new(()),
             agents_poll: Mutex::new(BTreeMap::new()),
             agy_quota: Mutex::new(None),
+            claude_quota: Mutex::default(),
             handoff_offers: Mutex::new(HashSet::new()),
         });
         mgr.load_persisted();
@@ -682,11 +685,7 @@ impl SessionManager {
     /// Records the topics a connection subscribed to and sends the `sessions` initial sync.
     pub fn on_subscribe(&self, conn: &ConnectionHandle, topics: &[String]) {
         let topics: HashSet<String> = topics.iter().cloned().collect();
-        if topics.contains("quota")
-            && let Some(entry) = lock(&self.agy_quota).as_ref()
-        {
-            conn.send_notification("quota.updated", json!({ "entry": entry }));
-        }
+        let wants_quota = topics.contains("quota");
         let wants_sessions = topics.contains("sessions");
         self.approvals.subscribe(conn, topics.contains("approvals"));
         lock(&self.subscribers).insert(
@@ -696,6 +695,11 @@ impl SessionManager {
                 topics,
             },
         );
+        if wants_quota {
+            for entry in self.quota_entries() {
+                conn.send_notification("quota.updated", json!({ "entry": entry }));
+            }
+        }
         if wants_sessions {
             for summary in self.summaries() {
                 conn.send_notification("session.updated", json!({ "session": summary }));
@@ -1331,6 +1335,27 @@ impl SessionManager {
     fn dispatch_hook(&self, entry: &SessionEntry, run_id: &str, delivery: HookDelivery) {
         let HookDelivery { event, held } = delivery;
         let at = now_ms();
+        if event.name == "statusline" {
+            let inner = lock(&entry.inner);
+            let session = &inner.summary;
+            if session.agent == AgentId::Claude
+                && inner.run.as_ref().is_some_and(|run| run.run_id == run_id)
+                && session
+                    .agent_session_id
+                    .as_deref()
+                    .is_some_and(|expected| event.payload["session_id"].as_str() == Some(expected))
+            {
+                lock(&self.claude_quota).observe(
+                    &self.store,
+                    &self.cfg.config.quota,
+                    &entry.id,
+                    &session.profile_id,
+                    at,
+                    &event.payload,
+                );
+            }
+            return;
+        }
         let outbox = {
             let mut inner = lock(&entry.inner);
             let profile_id = inner.summary.profile_id.clone();
@@ -1338,9 +1363,7 @@ impl SessionManager {
                 return;
             };
             run.trust_deadline = None;
-            if event.name != "statusline"
-                && let Some(registry) = &mut run.registry
-            {
+            if let Some(registry) = &mut run.registry {
                 registry.last_hook = Some(Instant::now());
             }
             if let Some(probe) = &mut run.http_arrival {
@@ -1688,7 +1711,9 @@ impl SessionManager {
     }
 
     pub(crate) fn quota_entries(&self) -> Vec<QuotaEntry> {
-        lock(&self.agy_quota).iter().cloned().collect()
+        let mut entries: Vec<_> = lock(&self.claude_quota).entries().cloned().collect();
+        entries.extend(lock(&self.agy_quota).iter().cloned());
+        entries
     }
 
     pub(crate) fn handle_approval(
@@ -1730,6 +1755,13 @@ impl SessionManager {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
         let now = Instant::now();
+        let quota = lock(&self.claude_quota).pending_notifications(at);
+        self.broadcast(
+            quota
+                .into_iter()
+                .map(|entry| ("quota.updated", json!({"entry": entry})))
+                .collect(),
+        );
         for entry in entries {
             let outbox = {
                 let mut inner = lock(&entry.inner);

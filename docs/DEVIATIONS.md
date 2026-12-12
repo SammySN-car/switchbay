@@ -28,7 +28,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-13 — Claude approvals wait for C-18 (resolved)
 
 - **Spec references.** [05 §2.4–2.7](05-agent-adapters.md#24-status-sources-and-mapping), [07 §3](07-approval-inbox.md#3-claude-code-flow).
-- **Current behavior.** C-18 wires the Claude hook to the approval broker. The broker records native fallback when the hold ends and accepts decisions through gesture-checked UI RPCs. Question tools remain alert-only. Last messages are captured in memory for C-21. Daemon quota parsing remains Q-01.
+- **Current behavior.** C-18 wires the Claude hook to the approval broker. The broker records native fallback when the hold ends and accepts decisions through gesture-checked UI RPCs. Question tools remain alert-only. Last messages are captured in memory for C-21. Q-01 resolves daemon quota parsing and tests the relay with a fake Claude session.
 
 ### U-06 — Fleet E2E and profile names
 

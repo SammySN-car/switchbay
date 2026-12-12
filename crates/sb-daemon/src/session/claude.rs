@@ -221,11 +221,14 @@ impl Policy {
                 })
                 .find(|p| p.is_file())
             });
-        let shell = bash.clone().unwrap_or_else(|| {
-            env.get("SystemRoot")
-                .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
-                .join("System32/WindowsPowerShell/v1.0/powershell.exe")
-        });
+        let shell = bash
+            .clone()
+            .or_else(|| sb_pty::shim::find_exe_on_path("pwsh.exe", env.get("PATH")?.to_str()?))
+            .unwrap_or_else(|| {
+                env.get("SystemRoot")
+                    .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+                    .join("System32/WindowsPowerShell/v1.0/powershell.exe")
+            });
         Self {
             sources,
             effective,
@@ -237,22 +240,23 @@ impl Policy {
     }
 
     pub fn statusline_chain(&self) -> Option<Value> {
-        let statusline = &self.effective["statusLine"];
-        if self.effective["disableStatuslineInjection"] == true
-            || self.effective["disableAllHooks"] == true
-        {
+        if !self.statusline_enabled() {
             return None;
         }
-        if statusline["type"] == "command" {
-            Some(json!({
-                "command": statusline.get("command")?.as_str()?,
-                "padding": statusline["padding"].as_u64().unwrap_or(0),
-                "refreshInterval": statusline["refreshInterval"],
-                "fallbackShell": self.shell,
-            }))
-        } else {
-            None
-        }
+        sb_adapters::claude::statusline::chain(self.statusline(), &self.shell)
+    }
+
+    fn statusline(&self) -> &Value {
+        self.sources
+            .iter()
+            .rev()
+            .find_map(|settings| settings.get("statusLine").filter(|value| value.is_object()))
+            .unwrap_or(&Value::Null)
+    }
+
+    fn statusline_enabled(&self) -> bool {
+        self.effective["disableStatuslineInjection"] != true
+            && self.effective["disableAllHooks"] != true
     }
 
     pub fn write(
@@ -297,10 +301,10 @@ impl Policy {
             write_file_user_only(&manifest.join("plugin.json"), files::MANIFEST.as_bytes())?;
             write_file_user_only(&hooks_dir.join("hooks.json"), hooks.as_bytes())?;
         }
-        let statusline = &self.effective["statusLine"];
-        let command = (self.effective["disableStatuslineInjection"] != true
-            && self.effective["disableAllHooks"] != true)
-            .then(|| statusline_command(relay, &cfg, self.bash));
+        let statusline = self.statusline();
+        let command = self
+            .statusline_enabled()
+            .then(|| sb_adapters::claude::statusline::relay_command(relay, &cfg, self.bash));
         let bell = self.effective["preferredNotifChannel"]
             .as_str()
             .is_none_or(|s| s == "auto");
@@ -324,34 +328,4 @@ fn same_path(left: &Path, right: &Path) -> bool {
             .to_ascii_lowercase()
     };
     normalize(left) == normalize(right)
-}
-
-fn statusline_command(relay: &Path, cfg: &Path, bash: bool) -> String {
-    let safe = |path: &str| {
-        !path.contains(|c: char| c.is_whitespace() || "'\"`$&;|()<>{}[]%!^".contains(c))
-    };
-    let forward = |p: &Path| p.to_string_lossy().replace('\\', "/");
-    let unquoted = |p: &Path| {
-        let full = forward(p);
-        if safe(&full) {
-            Some(full)
-        } else {
-            sb_pty::winenv::short_path(p)
-                .map(|p| forward(&p))
-                .filter(|s| safe(s))
-        }
-    };
-    if let (Some(relay), Some(cfg)) = (unquoted(relay), unquoted(cfg)) {
-        return format!("{relay} claude statusline --cfg {cfg}");
-    }
-    if bash {
-        let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
-        return format!(
-            "{} claude statusline --cfg {}",
-            quote(&forward(relay)),
-            quote(&forward(cfg))
-        );
-    }
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "''"));
-    format!("& {} claude statusline --cfg {}", quote(relay), quote(cfg))
 }

@@ -6,6 +6,7 @@ mod job;
 mod json;
 #[cfg(windows)]
 mod parent;
+mod statusline;
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -66,7 +67,11 @@ fn run(args: &[OsString]) -> Option<Vec<u8>> {
         report(&root, "stdin_unreadable");
         return fallback();
     };
-    let parsed = (statusline || title).then(|| Json::parse(&input)).flatten();
+    if statusline {
+        statusline::relay(&config, &input, &root, truncated);
+        return None;
+    }
+    let parsed = title.then(|| Json::parse(&input)).flatten();
     let formatted_title;
     let body = if title {
         formatted_title = clean_title(&config, parsed.as_ref(), input.len());
@@ -74,7 +79,7 @@ fn run(args: &[OsString]) -> Option<Vec<u8>> {
     } else {
         &input
     };
-    let budget = if statusline || title {
+    let budget = if title {
         Duration::from_millis(300)
     } else if agent == "gemini" {
         Duration::from_secs(1)
@@ -98,7 +103,6 @@ fn run(args: &[OsString]) -> Option<Vec<u8>> {
         report(&root, "post_failed");
     }
     match (agent, event) {
-        ("claude", "statusline") => statusline_output(&config, parsed.as_ref(), &input, &root),
         ("agy", "title") => title_output(&config, parsed.as_ref(), &input),
         ("claude", _) => reply,
         _ => fallback(),
@@ -194,41 +198,6 @@ fn title_output(config: &Json<'_>, parsed: Option<&Json<'_>>, input: &[u8]) -> O
         .filter(|word| !word.contains('@'))
         .collect();
     Some(format!("{}\n", words.concat().trim_end()).into_bytes())
-}
-
-fn statusline_output(
-    config: &Json<'_>,
-    parsed: Option<&Json<'_>>,
-    input: &[u8],
-    root: &Path,
-) -> Option<Vec<u8>> {
-    if let Some(chain) = config.get("statuslineChain")
-        && let Some(command) = field(chain, "command")
-    {
-        let cwd = parsed.and_then(|payload| field(payload.get("workspace")?, "current_dir"));
-        return job::statusline(
-            command,
-            field(chain, "fallbackShell"),
-            cwd,
-            root,
-            parsed.and_then(|payload| field(payload, "version")),
-            input,
-        );
-    }
-    let payload = parsed?;
-    let model = field(payload.get("model")?, "display_name")?;
-    let usage = payload
-        .get("context_window")
-        .and_then(|context| context.get("used_percentage"))
-        .and_then(Json::number);
-    Some(
-        usage
-            .map_or_else(
-                || format!("{model}\n"),
-                |usage| format!("{model} · {usage}% ctx\n"),
-            )
-            .into_bytes(),
-    )
 }
 
 #[cfg(not(windows))]
