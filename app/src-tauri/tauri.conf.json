@@ -22,6 +22,11 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER"
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

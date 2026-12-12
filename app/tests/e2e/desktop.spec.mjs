@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { foregroundApp, killApp, startDaemon, stopDaemon, workDir, dataDir } from './fixture.mjs';
+
+const button = (label) => $(`button=${label}`);
+const sidebarSession = (name) => $(`.sidebar button[title="${name}"]`);
+const dialog = () => $('dialog[open]');
+const field = (label, tag) => dialog().$(`.//label[normalize-space(text()[1])="${label}"]/${tag}`);
+
+async function launch(name, agent = 'generic:terminal') {
+  await $('.titlebar').$('button=New session').click();
+  await dialog().waitForDisplayed();
+  const picker = await field('Agent', 'select');
+  await picker.$(`option[value="${agent}"]`).waitForExist();
+  await picker.selectByAttribute('value', agent);
+  await dialog().$('input[required]').setValue(workDir);
+  await field('Session name', 'input').setValue(name);
+  await button('Launch session').click();
+  await dialog().waitForDisplayed({ reverse: true });
+  await sidebarSession(name).waitForDisplayed();
+}
+
+async function focus(name) {
+  await $('.titlebar').waitForDisplayed();
+  await $('.titlebar nav').$('button=Fleet').click();
+  await sidebarSession(name).waitForDisplayed();
+  await sidebarSession(name).click();
+  await browser.waitUntil(async () => (await sidebarSession(name).getAttribute('aria-current')) === 'true');
+}
+
+async function screenContains(text) {
+  await $('.titlebar').$('button=Settings').click();
+  const screenReader = await $('//label[contains(.,"Screen reader mode in terminals")]/input');
+  if (!(await screenReader.isSelected())) await screenReader.click();
+  await $('.titlebar nav').$('button=Fleet').click();
+  const rows = await $('.xterm-accessibility-tree');
+  await rows.waitForExist();
+  try {
+    await browser.waitUntil(async () => (await rows.getProperty('textContent')).includes(text), {
+      timeoutMsg: `Terminal never rendered ${text}`,
+    });
+  } catch (error) {
+    const state = await browser.execute(() => ({
+      bufferLength: document.querySelector('.xterm-accessibility-tree')?.textContent?.trim().length,
+      connectionError: Boolean(document.querySelector('.terminal-error')),
+    }));
+    throw new Error(`${error.message} (${JSON.stringify(state)})`, { cause: error });
+  }
+}
+
+async function inbox() {
+  await $('.titlebar nav').$('button*=Inbox').click();
+  await $('#inbox-title').waitForDisplayed();
+}
+
+async function sessionInfo(name) {
+  return browser.execute(async (sessionName) => {
+    const { sessions } = await window.__TAURI_INTERNALS__.invoke('rpc', { method: 'session.list' });
+    return sessions.find((session) => session.name === sessionName);
+  }, name);
+}
+
+async function endSession(name) {
+  const session = await sessionInfo(name);
+  if (!session?.live) return;
+  await browser.execute((id) => window.__TAURI_INTERNALS__.invoke('rpc', {
+    method: 'session.kill', params: { sessionId: id },
+  }), session.sessionId);
+}
+
+async function clickApproval(buttonElement) {
+  await browser.execute((element) => {
+    window.e2eTrustedApprovalClick = undefined;
+    element.addEventListener('click', (event) => {
+      window.e2eTrustedApprovalClick = event.isTrusted;
+    }, { once: true });
+  }, buttonElement);
+  await foregroundApp();
+  await browser.execute(() => window.__TAURI_INTERNALS__.invoke('e2e_focus_window'));
+  await browser.waitUntil(() => browser.execute(() => window.__TAURI_INTERNALS__
+    .invoke('plugin:window|is_focused', { label: 'main' })), {
+    timeout: 3_000, timeoutMsg: 'Switchbay did not acquire native window focus',
+  });
+  await buttonElement.click();
+  assert.equal(await browser.execute(() => window.e2eTrustedApprovalClick), true);
+}
+
+async function requestPermission(name) {
+  await launch(name, 'claude');
+  // Leaving the pane before POST avoids the documented release-to-pane path for
+  // sequential Claude hooks when the terminal receives native focus.
+  await inbox();
+  await foregroundApp();
+  await browser.waitUntil(() => browser.execute(() => document.hasFocus()));
+  const session = await sessionInfo(name);
+  assert.ok(session?.agentSessionId, 'The fake Claude conversation was created');
+  const hook = JSON.parse(await readFile(
+    join(dataDir, 'run', 'sessions', session.sessionId, 'hook.json'), 'utf8',
+  ));
+  const endpoint = new URL(hook.endpoint);
+  assert.equal(endpoint.hostname, '127.0.0.1');
+  const response = fetch(`${endpoint.href}/claude/PermissionRequest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      session_id: session.agentSessionId,
+      tool_name: 'Bash',
+      tool_input: { command: 'echo fixture' },
+    }),
+    signal: AbortSignal.timeout(23_000),
+  }).then(async (res) => ({ status: res.status, body: await res.text() }));
+  // Observe rejection here, even if a UI assertion fails before awaiting the response.
+  response.catch(() => {});
+  const card = await $(`article[aria-label^="${name} ·"][aria-label$=" · Bash"]`);
+  await card.waitForDisplayed({ timeout: 5_000 });
+  const approval = await browser.execute(async (sessionId) => {
+    const { approvals } = await window.__TAURI_INTERNALS__.invoke('rpc', {
+      method: 'approval.list', params: { sessionId },
+    });
+    return approvals.map(({ approvalId, channel, status, options, expiresAt }) => ({
+      approvalId, channel, status, options, remainingMs: expiresAt - Date.now(),
+    }));
+  }, session.sessionId);
+  const pending = approval.find(({ status, channel }) => status === 'pending' && channel === 'claude_hook');
+  assert.ok(pending,
+    `Expected a pending Claude hook card, got ${JSON.stringify(approval)}`);
+  return { card, response, approvalId: pending.approvalId };
+}
+
+describe('Switchbay desktop journeys', () => {
+  before(async () => {
+    await startDaemon();
+    await $('.titlebar').waitForDisplayed();
+  });
+  after(stopDaemon);
+  afterEach(async function () {
+    if (this.currentTest.title.startsWith('E2E-03')) await endSession('Review shell');
+    if (this.currentTest.title.startsWith('E2E-04')) {
+      await endSession('Reject shell');
+      await endSession('Pane question');
+    }
+  });
+
+  it('E2E-01 launches a fake agent and shows Working then Done', async () => {
+    await launch('Build');
+    await focus('Build');
+    await browser.waitUntil(async () => (await sidebarSession('Build').getAttribute('aria-label')).includes('Working'));
+    await browser.waitUntil(async () => (await sidebarSession('Build').getAttribute('aria-label')).includes('Done'));
+  });
+
+  it('E2E-02 reattaches to the terminal after the UI restarts', async () => {
+    await focus('Build');
+    await screenContains('switchbay scrollback fixture');
+    await browser.reloadSession();
+    await focus('Build');
+    await screenContains('switchbay scrollback fixture');
+  });
+
+  it('E2E-03 accepts a trusted allow click and ignores a synthetic click', async () => {
+    const { card, response, approvalId } = await requestPermission('Review shell');
+    const allow = await card.$('button[aria-keyshortcuts="A"]');
+    await allow.waitForEnabled({ timeout: 5_000 });
+    await browser.execute((element) => element.click(), allow);
+    const malformed = await browser.execute(async (id) => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('rpc', {
+          method: 'approval.respond', params: { approvalId: id, option: 'allow_once' },
+        });
+        return 'accepted';
+      } catch {
+        return 'rejected';
+      }
+    }, approvalId);
+    assert.equal(malformed, 'rejected');
+    const pending = Symbol('pending');
+    assert.equal(await Promise.race([response, delay(250, pending)]), pending);
+    await clickApproval(allow);
+    const { status, body } = await response;
+    assert.equal(status, 200);
+    assert.ok(body, 'The Claude allow request returned no decision');
+    assert.equal(JSON.parse(body).hookSpecificOutput.decision.behavior, 'allow');
+    await card.waitForDisplayed({ reverse: true });
+  });
+
+  it('E2E-04 sends a denial message and keeps alert-only cards in the pane', async () => {
+    const { card, response } = await requestPermission('Reject shell');
+    const deny = await card.$('button[aria-keyshortcuts="M"]');
+    await deny.waitForEnabled({ timeout: 5_000 });
+    await deny.click();
+    await card.$('textarea').setValue('Use the safe fixture instead');
+    await clickApproval(await card.$('button=Send denial'));
+    const { status, body } = await response;
+    assert.equal(status, 200);
+    assert.ok(body, 'The Claude deny request returned no decision');
+    assert.deepEqual(JSON.parse(body).hookSpecificOutput.decision, {
+      behavior: 'deny', message: 'Use the safe fixture instead',
+    });
+
+    await launch('Pane question', 'generic:waiting');
+    await inbox();
+    const alert = await $('article[aria-label^="Pane question ·"]');
+    await alert.$('button=Answer in pane').waitForDisplayed();
+    assert.equal(await alert.$('button=Allow once').isExisting(), false);
+    assert.equal(await alert.$('button=Allow for session').isExisting(), false);
+  });
+
+  it('E2E-05 jumps to the oldest waiting session, then the next one', async () => {
+    await launch('First question', 'generic:waiting');
+    await browser.waitUntil(async () => (await sidebarSession('First question').getAttribute('aria-label')).includes('Needs'));
+    await launch('Second question', 'generic:waiting');
+    await browser.waitUntil(async () => (await sidebarSession('Second question').getAttribute('aria-label')).includes('Needs'));
+    await focus('Second question');
+    await button('Commands').click();
+    await dialog().$('input').setValue('jump next waiting');
+    await button('Jump to next waiting').click();
+    await browser.waitUntil(async () => (await sidebarSession('First question').getAttribute('aria-current')) === 'true');
+    await button('Commands').click();
+    await dialog().$('input').setValue('jump next waiting');
+    await button('Jump to next waiting').click();
+    await browser.waitUntil(async () => (await sidebarSession('Second question').getAttribute('aria-current')) === 'true');
+  });
+
+  it('E2E-06 previews and launches a handoff package with fake agents', async () => {
+    await focus('Build');
+    const source = await sessionInfo('Build');
+    await button('Commands').click();
+    await dialog().$('input').setValue('hand off focused');
+    await button('Hand off focused session').click();
+    const target = await field('Target agent', 'select');
+    await target.$('option[value="generic:handoff"]').waitForExist();
+    await browser.waitUntil(() => target.isEnabled());
+    await target.selectByAttribute('value', 'generic:handoff');
+    const preview = await $('[aria-label="Handoff preview"]');
+    await browser.waitUntil(async () => (await preview.getText()).startsWith('# Handoff '));
+    const dirty = await dialog().$(`.//label[contains(.,"uncommitted changes")]/input`);
+    if (await dirty.isExisting()) await dirty.click();
+    const launchHandoff = await button('Launch handoff');
+    await browser.waitUntil(() => launchHandoff.isEnabled());
+    await launchHandoff.click();
+    await dialog().waitForDisplayed({ reverse: true });
+    const root = join(workDir, '.switchbay', 'handoffs');
+    const folders = await readdir(root);
+    assert.ok(folders.length > 0);
+    const handoff = await readFile(join(root, folders[0], 'HANDOFF.md'), 'utf8');
+    assert.match(handoff, /^# Handoff /);
+    const meta = JSON.parse(await readFile(join(root, folders[0], 'meta.json'), 'utf8'));
+    assert.equal(meta.source.sessionId, source.sessionId);
+  });
+
+  it('E2E-07 keeps a session alive when the desktop process is killed', async () => {
+    const recordPath = join(dataDir, 'run', 'daemon.json');
+    const { pid } = JSON.parse(await readFile(recordPath, 'utf8'));
+    const before = await sessionInfo('Build');
+    await killApp();
+    await browser.reloadSession();
+    await focus('Build');
+    await screenContains('switchbay scrollback fixture');
+    assert.equal(JSON.parse(await readFile(recordPath, 'utf8')).pid, pid);
+    assert.equal((await sessionInfo('Build')).pid, before.pid);
+  });
+
+  it('E2E-09 offers native resume after a daemon crash and restart', async () => {
+    await stopDaemon();
+    await startDaemon();
+    await browser.reloadSession();
+    const resume = await $('[aria-label="Resume Build"]');
+    await resume.waitForDisplayed();
+    await resume.click();
+    await focus('Build');
+    await screenContains('switchbay resumed fixture');
+    await resume.waitForDisplayed({ reverse: true });
+  });
+
+  it('E2E-11 focuses the session selected by the stubbed toast transport', async () => {
+    await launch('Toast question', 'generic:waiting');
+    const { sessionId: target } = await sessionInfo('Toast question');
+    await focus('Build');
+    let toast;
+    await browser.waitUntil(async () => {
+      try {
+        toast = JSON.parse(await readFile(join(dataDir, 'e2e-toast.json'), 'utf8'));
+        return toast.sessionId === target;
+      } catch (error) {
+        if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+        throw error;
+      }
+    });
+    await browser.execute((id) => window.__TAURI_INTERNALS__.invoke('e2e_click_toast', { id }), toast.id);
+    await browser.waitUntil(async () => (await sidebarSession('Toast question').getAttribute('aria-current')) === 'true');
+  });
+});

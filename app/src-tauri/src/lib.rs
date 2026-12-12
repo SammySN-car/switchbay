@@ -21,6 +21,15 @@ use crate::notify::{Notifier, NotifySettings, ToastRequest, tray_ids, tray_toolt
 /// Tray icon ID.
 const TRAY_ID: &str = "main";
 
+fn isolated_desktop_test() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SWITCHBAY_E2E").is_some()
+    }
+    #[cfg(not(debug_assertions))]
+    false
+}
+
 type SharedNotifier = Arc<Mutex<Notifier>>;
 
 fn now_ms() -> i64 {
@@ -38,6 +47,18 @@ fn with_notifier<R>(app: &AppHandle, f: impl FnOnce(&mut Notifier) -> R) -> Opti
 /// Shows toasts through `tauri-plugin-notification` (no action buttons, FR-206) and refreshes
 /// the tray tooltip.
 fn deliver(app: &AppHandle, toasts: &[ToastRequest]) {
+    if isolated_desktop_test() {
+        #[cfg(debug_assertions)]
+        if let Some(toast) = toasts.last() {
+            let path = daemon_client::resolve_default_data_dir().join("e2e-toast.json");
+            let _ = std::fs::write(
+                path,
+                json!({ "id": toast.id, "sessionId": toast.session_id }).to_string(),
+            );
+        }
+        refresh_tray(app);
+        return;
+    }
     for toast in toasts {
         let mut builder = app
             .notification()
@@ -70,6 +91,36 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+fn focus_toast_session(app: &AppHandle, id: Option<i32>) {
+    let session = id.and_then(|id| with_notifier(app, |n| n.session_for_toast(id)).flatten());
+    show_main_window(app);
+    if let Some(Some(session_id)) = session {
+        let _ = app.emit("sb://focus-session", json!({ "sessionId": session_id }));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri injects an owned AppHandle.
+fn e2e_click_toast(app: AppHandle, id: i32) -> Result<(), String> {
+    if !isolated_desktop_test() {
+        return Err("The test toast transport is disabled".into());
+    }
+    focus_toast_session(&app, Some(id));
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri injects an owned AppHandle.
+fn e2e_focus_window(app: AppHandle) -> Result<(), String> {
+    if !isolated_desktop_test() {
+        return Err("The desktop fixture is disabled".into());
+    }
+    show_main_window(&app);
+    Ok(())
 }
 
 /// Tray menu (`09 §9`): Show, Jump to next waiting, Pause notifications 1 h, Quit UI, Quit
@@ -242,11 +293,15 @@ async fn term_control(
 /// Builds the configured Tauri 2 application builder with Switchbay's v0.1 desktop plugins and IPC bridge.
 #[must_use]
 pub fn create_builder() -> tauri::Builder<tauri::Wry> {
-    let bridge = Arc::new(DaemonBridge::new(DaemonUiConfig::default()));
+    let config = DaemonUiConfig {
+        auto_spawn: !isolated_desktop_test(),
+        ..DaemonUiConfig::default()
+    };
+    let bridge = Arc::new(DaemonBridge::new(config));
     let setup_bridge = Arc::clone(&bridge);
     let notifier: SharedNotifier = Arc::new(Mutex::new(Notifier::new(NotifySettings::default())));
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(bridge)
         .manage(notifier)
         .setup(move |app| {
@@ -270,13 +325,12 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
                 if performed.action_id() != "tap" {
                     return;
                 }
-                let target = performed.notification().and_then(|n| {
-                    with_notifier(&click, |notifier| notifier.session_for_toast(n.id())).flatten()
-                });
-                show_main_window(&click);
-                if let Some(Some(session_id)) = target {
-                    let _ = click.emit("sb://focus-session", json!({ "sessionId": session_id }));
-                }
+                focus_toast_session(
+                    &click,
+                    performed
+                        .notification()
+                        .map(tauri_plugin_notification::ActiveNotification::id),
+                );
             });
             let _ = app.state::<Arc<DaemonBridge>>();
             Ok(())
@@ -296,14 +350,22 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             term_send_ack,
             term_control,
             notify_set_focus,
+            #[cfg(debug_assertions)]
+            e2e_click_toast,
+            #[cfg(debug_assertions)]
+            e2e_focus_window,
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    if isolated_desktop_test() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_window_state::Builder::default().build())
+    }
 }
 
 /// Runs the desktop shell entry point.

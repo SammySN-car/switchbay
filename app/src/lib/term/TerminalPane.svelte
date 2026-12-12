@@ -179,7 +179,7 @@
       if (focused) fit.fit();
 
       const delivery = new TerminalDelivery({
-        schedule: requestAnimationFrame,
+        schedule: (run) => window.requestAnimationFrame(run),
         reset: () => terminal.reset(),
         write: (bytes, done) => terminal.write(bytes, done),
         ack: (seq) => { void stream?.ack(seq).catch(() => { if (!stopped) error = true; }); },

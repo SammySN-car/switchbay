@@ -215,6 +215,8 @@ TypeScript is pinned to 6.0.3, not the latest 7.0.2, because `svelte-check` 4.7.
 
 E2E-01 launch + Working→Done chip; E2E-02 reattach after UI restart with scrollback; E2E-03 approve from inbox (fake Claude hook); E2E-04 deny with message; E2E-05 jump to next waiting order; E2E-06 handoff J3 with fake agents; E2E-07 UI kill keeps sessions (NFR-005); E2E-08 profile launch sets env (via fake argv/env record); E2E-09 daemon kill → restore banner → resume (fake resume args); E2E-10 inventory read-only scan of fixture dirs; E2E-11 toast click focuses session (toast stubbed); E2E-12 accessibility axe pass on each screen.
 
+Run `cargo build --workspace --all-targets --offline` to build the daemon and fake agents, then `pnpm -C app e2e` to build and test the packaged debug webview. This requires an interactive Windows desktop, the pinned ConPTY payload, tauri-driver 2.2.0 and an Edge WebDriver that matches the installed WebView2 runtime. Use `SB_WDIO_EDGE_DRIVER` and `SB_WDIO_TAURI_DRIVER` to supply driver paths. Close any running Switchbay app and daemon first because they share a per-user pipe and single-instance identifiers with the harness. The harness puts the app, drivers, daemon, agent fixtures and profiles in a disposable directory. It replaces OS toast delivery with a local stub.
+
 ## 7. Packaging
 
 - Tauri bundler targets: **NSIS** (primary; `bundle.windows.nsis.installMode = "currentUser"`, install to `%LOCALAPPDATA%\Programs\Switchbay`, no admin) and **MSI** (WiX, per-machine, for managed environments; same payload; daemon still runs per user).

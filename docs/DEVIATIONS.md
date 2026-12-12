@@ -319,3 +319,13 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - E2E-09's UI side stays deferred until the E2E harness task. The banner refreshes from the daemon's session snapshot and notifications. Resume is available per session through a trusted click. The UI remembers dismissals for the current window and run.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.
+
+### Wave 11 — Desktop harness tools
+
+- crates.io `tauri-driver` 2.2.0, installed with `cargo install tauri-driver --locked --version 2.2.0`. The crate SHA-256 is `e30cb8c0fed79ad2b125538070ab988296d72dfb67db7acfb2c53a020b26ad31`. The local executable SHA-256 is `8b93cd6f5c272e5f0c793548a467359db7b2d41abcb3604afcae459999b4bbd7`.
+- Microsoft's Edge WebDriver 158.0.4370.61 x64 archive SHA-256 is `97ef03912a1308fe860711490bf71a03cb0c03e3aefc51c59f938f9b74677ed2`. The extracted executable SHA-256 is `09cd6c6d566746efbe2b32413d22a499c9811095b687e71010f37a993fbaf60b`.
+- `@wdio/cli`, `@wdio/local-runner` and `@wdio/mocha-framework` were already installed at the specified 10.2.0 versions. The offline lockfile check required no changes.
+- The harness resolves the deferrals for E2E-01 (launch and states), E2E-02 (terminal reattach), E2E-03/04 (trusted approval and denial, synthetic and missing-gesture rejection, alert-only card), E2E-05 (waiting order), E2E-06 (handoff), E2E-09 (restore and resume) and E2E-11 (toast click routing with stubbed transport).
+- E2E-07 covers the UI crash path in 13 §6.3. It verifies the same daemon and fake agent processes survive a UI kill and that the restarted UI reattaches. Signed update installation requires release keys and remains a release-runner check.
+- The packaged webview exposed an unbound `requestAnimationFrame` call in U-03. The terminal now schedules with the browser window as the receiver. Tauri also needs an updater configuration at startup, so the harness build supplies the release public-key placeholder with no endpoints until P-02.
+- E2E-12 remains deferred. Doc 13 §6.3 requires axe on every screen, and the pinned dependencies do not include axe.
