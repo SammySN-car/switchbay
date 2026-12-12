@@ -715,6 +715,26 @@ impl SwitchbayConfig {
                     "must not be empty",
                 ));
             }
+            // The id names the agent (`generic:<id>`) in the UI and the database.
+            if !preset
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            {
+                return Err(invalid(
+                    &format!("generic.presets[{idx}].id"),
+                    "may contain only letters, digits, '-', '_' and '.'",
+                ));
+            }
+            if self.generic.presets[..idx]
+                .iter()
+                .any(|other| other.id.eq_ignore_ascii_case(&preset.id))
+            {
+                return Err(invalid(
+                    &format!("generic.presets[{idx}].id"),
+                    "is already used by another preset",
+                ));
+            }
             if preset.command.trim().is_empty() {
                 return Err(invalid(
                     &format!("generic.presets[{idx}].command"),
@@ -722,10 +742,14 @@ impl SwitchbayConfig {
                 ));
             }
             validate_env_map(&format!("generic.presets[{idx}].env"), &preset.env)?;
-            for arg in &preset.args {
-                if is_forbidden_arg(arg) {
+            for (field, args) in [
+                ("args", &preset.args),
+                ("resume_args", &preset.resume_args),
+                ("initial_prompt_args", &preset.initial_prompt_args),
+            ] {
+                if let Some(arg) = args.iter().find(|arg| is_forbidden_arg(arg)) {
                     return Err(invalid(
-                        &format!("generic.presets[{idx}].args"),
+                        &format!("generic.presets[{idx}].{field}"),
                         &format!("forbidden argument `{arg}`"),
                     ));
                 }

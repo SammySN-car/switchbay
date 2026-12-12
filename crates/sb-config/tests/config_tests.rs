@@ -174,6 +174,51 @@ fn reserved_env_keys_and_forbidden_preset_args_rejected() {
     }
 }
 
+/// G-01: the presets editor saves the whole list; every template field and duplicate ids are
+/// checked, not only `args`.
+#[test]
+fn g01_preset_list_rejects_forbidden_templates_and_duplicate_ids() {
+    let base = SwitchbayConfig::default();
+    let preset = |id: &str, field: &str, value: &str| {
+        let mut p = serde_json::json!({"id": id, "display_name": id, "command": id});
+        if !field.is_empty() {
+            p[field] = serde_json::json!([value]);
+        }
+        p
+    };
+    let cases = [
+        (
+            vec![preset("oc", "resume_args", "--yolo")],
+            "generic.presets[0].resume_args",
+        ),
+        (
+            vec![preset("oc", "initial_prompt_args", "--auto")],
+            "generic.presets[0].initial_prompt_args",
+        ),
+        (
+            vec![preset("oc", "", ""), preset("oc", "", "")],
+            "generic.presets[1].id",
+        ),
+        (vec![preset("a b", "", "")], "generic.presets[0].id"),
+    ];
+    for (presets, expected) in cases {
+        let patch = serde_json::json!({"generic": {"presets": presets}});
+        match apply_merge_patch(&base, &patch).expect_err(expected) {
+            ConfigError::Invalid { key, .. } => assert_eq!(key, expected),
+            other @ ConfigError::Io(_) => panic!("unexpected error: {other:?}"),
+        }
+    }
+    let ok = serde_json::json!({"generic": {"presets": [
+        {"id": "opencode", "display_name": "OpenCode", "command": "opencode",
+         "resume_args": ["--continue"], "initial_prompt_args": ["--prompt", "{prompt}"],
+         "prompt_patterns": ["(?i)^allow .*\\?$"], "enabled": true},
+        {"id": "aider", "display_name": "Aider", "command": "aider"}
+    ]}});
+    let merged = apply_merge_patch(&base, &ok).expect("valid list");
+    assert_eq!(merged.generic.presets.len(), 2);
+    assert_eq!(merged.generic.presets[0].resume_args, vec!["--continue"]);
+}
+
 #[test]
 fn unknown_key_in_table_rejected_on_patch_and_recovered_on_load() {
     let base = SwitchbayConfig::default();

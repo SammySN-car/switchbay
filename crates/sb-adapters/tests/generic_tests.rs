@@ -166,3 +166,78 @@ fn generic_osc_and_bell_signals_follow_doc05_rules() {
     assert_eq!(bell_claim.source, Source::Bell);
     assert_eq!(bell_claim.needs_you_kind, Some(NeedsYouKind::Question));
 }
+
+/// G-01 screen goldens: every case in `fixtures/screens/goldens.json` (see its README).
+#[test]
+fn g01_screen_goldens() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens");
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("goldens.json")).expect("read goldens.json"),
+    )
+    .expect("goldens.json is JSON");
+    let cases = manifest.as_array().expect("array of cases");
+    let mut listed = std::collections::BTreeSet::new();
+    for case in cases {
+        let screen = case["screen"].as_str().expect("screen");
+        listed.insert(screen.to_owned());
+        let patterns: Vec<String> = case["patterns"]
+            .as_array()
+            .expect("patterns")
+            .iter()
+            .map(|p| p.as_str().expect("pattern").to_owned())
+            .collect();
+        let eval = HeuristicEvaluator::new(HeuristicConfig {
+            prompt_patterns: patterns,
+            ..HeuristicConfig::default()
+        })
+        .expect("patterns compile");
+        let elapsed = match case["output"].as_str() {
+            Some("active") => 500,
+            Some("settling") => 2_000,
+            Some("quiet") => 5_000,
+            other => panic!("{screen}: unknown output {other:?}"),
+        };
+        let lines = fixture_lines(screen);
+        let rows: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let claim = eval.evaluate(10_000 + elapsed, Some(10_000), &rows);
+        let label = format!("{screen} {case}");
+        match case["expect"].as_str() {
+            Some("none") => assert!(claim.is_none(), "{label}: got {claim:?}"),
+            Some("working") => {
+                let c = claim.expect(&label);
+                assert_eq!((c.state, c.source), (StateName::Working, Source::Heuristic));
+            }
+            Some("needs_you") => {
+                let c = claim.expect(&label);
+                assert_eq!(
+                    (c.state, c.source),
+                    (StateName::NeedsYou, Source::Heuristic)
+                );
+                assert_eq!(c.needs_you_kind, Some(NeedsYouKind::Permission), "{label}");
+                assert_eq!(c.detail.as_deref(), case["detail"].as_str(), "{label}");
+            }
+            other => panic!("{label}: unknown expectation {other:?}"),
+        }
+    }
+
+    // Every screen is listed, and every built-in preset has goldens.
+    for preset in builtin_presets() {
+        let dir = root.join(&preset.id);
+        let files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|e| {
+                format!(
+                    "{}/{}",
+                    preset.id,
+                    e.expect("entry").file_name().to_string_lossy()
+                )
+            })
+            .collect();
+        assert!(!files.is_empty(), "{} has no screens", preset.id);
+        for file in files {
+            assert!(listed.contains(&file), "{file} is not in goldens.json");
+        }
+        // Built-in presets ship no prompt patterns, so they never claim NeedsYou on their own.
+        assert_eq!(preset.prompt_patterns, Vec::<String>::new());
+    }
+}

@@ -497,3 +497,24 @@ fn vt18_opencode_version_parse() {
     assert_eq!(r, VersionProbe::Version("2.4.1".to_string()));
     assert_eq!(r.preset_text("opencode"), "opencode: 2.4.1");
 }
+
+/// G-01 / VT-18: `agents.list` reads a preset's last probe without running it; a changed file
+/// drops the cached result.
+#[test]
+fn vt18_version_cache_peek_never_probes_and_expires_on_change() {
+    let fixture = temp_root("vt18-peek");
+    let exe = fixture.path().join("opencode.exe");
+    touch(&exe, "MZ v1");
+    let cache = VersionCache::default();
+    assert_eq!(cache.cached(&exe), None);
+    let probe = VersionProbe::InstalledBroken {
+        exit_code: 2,
+        first_stderr_line: "boom".into(),
+    };
+    assert_eq!(cache.get_or_probe(&exe, || probe.clone()), probe);
+    assert_eq!(cache.cached(&exe), Some(probe));
+    std::thread::sleep(Duration::from_millis(20));
+    touch(&exe, "MZ v2 (updated)");
+    assert_eq!(cache.cached(&exe), None);
+    assert_eq!(cache.cached(&fixture.path().join("missing.exe")), None);
+}

@@ -471,6 +471,29 @@ pub struct VersionCache {
 }
 
 impl VersionCache {
+    /// Returns the cached probe for `path` if its mtime and size are unchanged, without running
+    /// anything (generic presets are probed only on `agents.refresh`, G-01).
+    #[must_use]
+    pub fn cached(&self, path: &Path) -> Option<VersionProbe> {
+        let (mtime, size) = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())))?;
+        let map = self.entries.lock().ok()?;
+        let (m, s, v) = map.get(path)?;
+        (*m == mtime && *s == size).then(|| v.clone())
+    }
+
+    /// Records `probe` as the result for `path` at its current mtime and size, and returns it.
+    pub fn store(&self, path: &Path, probe: VersionProbe) -> VersionProbe {
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if let (Some((mtime, size)), Ok(mut map)) = (stamp, self.entries.lock()) {
+            map.insert(path.to_path_buf(), (mtime, size, probe.clone()));
+        }
+        probe
+    }
+
     /// Returns the cached probe for `path` if its mtime and size are unchanged, else runs `probe`.
     pub fn get_or_probe(&self, path: &Path, probe: impl FnOnce() -> VersionProbe) -> VersionProbe {
         let stamp = std::fs::metadata(path)

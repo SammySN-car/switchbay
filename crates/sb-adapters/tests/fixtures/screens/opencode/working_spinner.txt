@@ -1,0 +1,5 @@
+OpenCode v2.4.1
+Thinking...
+Reading crates/sb-daemon/src/lib.rs
+Editing crates/sb-daemon/src/lib.rs
+⠋ Running cargo build

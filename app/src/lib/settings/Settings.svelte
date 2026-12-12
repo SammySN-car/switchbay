@@ -5,6 +5,7 @@
   import type { ConfigResult } from '../protocol/generated';
   import { rpc } from '../rpc';
   import { setConfig } from './config';
+  import Presets from './Presets.svelte';
   import { chooseScreenReader, chooseTheme, preference, screenReaderMode, type Theme } from '../../styles/theme';
 
   let { call = rpc }: { call?: typeof rpc } = $props();
@@ -26,7 +27,9 @@
           ? fields(path, entry as Record<string, unknown>)
           : [{ path, key: path.join('.'), value: entry }];
       });
-    groups = Object.entries(config).filter(([, data]) => data && typeof data === 'object' && !Array.isArray(data))
+    // Generic presets have their own editor (Presets.svelte, G-01).
+    groups = Object.entries(config)
+      .filter(([name, data]) => name !== 'generic' && data && typeof data === 'object' && !Array.isArray(data))
       .map(([name, data]) => ({ name, fields: fields([name], data as Record<string, unknown>) }));
     edits = Object.fromEntries(groups.flatMap((group) => group.fields.map(({ key, value }) =>
       [key, typeof value === 'boolean' ? value : pretty(value)])));
@@ -132,6 +135,7 @@
     {/each}
     <button type="submit" disabled={busy || !groups.length}>Save settings</button>
   </form>
+  <Presets {call} />
   <details>
     <summary>Keyboard</summary>
     <label><input type="checkbox" checked={$keyboard.globalJump}

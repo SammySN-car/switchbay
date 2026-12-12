@@ -1,0 +1,12 @@
+Welcome to the assistant. Type your request below.
+
+Edited src/main.rs (+4 -1)
+Ran cargo check: finished in 2.1s
+
+Run this command?
+  cargo test --workspace
+  1. Yes
+  2. Yes, and do not ask again for this command
+  3. No, and tell the assistant what to do differently (Esc)
+
+> 

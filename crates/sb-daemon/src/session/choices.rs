@@ -6,7 +6,7 @@ use std::time::Duration;
 use sb_adapters::detect::{
     DetectOutcome, DetectedExe, VersionCache, VersionProbe, detect, probe_version,
 };
-use sb_config::SwitchbayConfig;
+use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_protocol::{AgentId, AgentInfo, AgentSupport, LaunchMode};
 
 use crate::selfcheck::{SelfCheckCache, build_agent_capabilities};
@@ -87,6 +87,27 @@ fn availability(
         AgentSupport::Yes
     }
 }
+
+/// `SC-P01` for a generic preset: `--version` runs only on `agents.refresh` (10 s limit, `04 §2`
+/// step 8); `agents.list` shows the last result while the executable is unchanged. The version
+/// format is chosen by the command's file name, so a preset `oc` running `opencode` still parses.
+fn preset_probe(
+    preset: &GenericPreset,
+    exe: &DetectedExe,
+    versions: &VersionCache,
+    refresh: bool,
+) -> Option<VersionProbe> {
+    if !refresh {
+        return versions.cached(&exe.path);
+    }
+    let format = Path::new(&preset.command)
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().to_ascii_lowercase());
+    let probe = probe_version(&format, exe, None, PRESET_PROBE_TIMEOUT);
+    Some(versions.store(&exe.path, probe))
+}
+
+const PRESET_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn agents(
@@ -184,6 +205,22 @@ pub(super) fn agents(
         if let Some(message) = detection.excluded_text() {
             capability_text.insert("detection".into(), message.into());
         }
+        let probe = exe.and_then(|exe| preset_probe(preset, exe, versions, refresh));
+        let (version, broken) = match &probe {
+            Some(VersionProbe::Version(v)) => (Some(v.clone()), false),
+            Some(VersionProbe::Unparsed { .. }) | None => (None, false),
+            Some(_) => (None, true),
+        };
+        if let Some(probe) = &probe {
+            capability_text.insert("detection".into(), probe.preset_text(&preset.display_name));
+            if let VersionProbe::InstalledBroken {
+                first_stderr_line, ..
+            } = probe
+                && !first_stderr_line.is_empty()
+            {
+                capability_text.insert("versionError".into(), first_stderr_line.clone());
+            }
+        }
         rows.push(AgentInfo {
             agent: AgentId::Generic,
             preset_id: Some(preset.id.clone()),
@@ -191,17 +228,114 @@ pub(super) fn agents(
             path: exe.map(|exe| exe.path.to_string_lossy().into_owned()),
             kind: exe.map(|exe| exe.kind),
             launch: exe.map(launch),
-            source: None,
-            version: None,
+            source: exe.map(|_| {
+                if command.is_absolute() {
+                    "configured"
+                } else {
+                    "discovered"
+                }
+                .into()
+            }),
+            version,
             min_version: String::new(),
-            supported: if exe.is_some() {
-                AgentSupport::Yes
-            } else {
-                AgentSupport::NotInstalled
+            // SC-P01: a failing `--version` is `installed_broken`; the preset stays launchable.
+            supported: match (exe, broken) {
+                (None, _) => AgentSupport::NotInstalled,
+                (Some(_), true) => AgentSupport::Degraded,
+                (Some(_), false) => AgentSupport::Yes,
             },
             capabilities,
             capability_text,
         });
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preset(id: &str, command: &Path) -> GenericPreset {
+        GenericPreset {
+            id: id.into(),
+            display_name: id.to_uppercase(),
+            command: command.to_string_lossy().into_owned(),
+            enabled: true,
+            ..GenericPreset::default()
+        }
+    }
+
+    /// G-01 / SC-P01: presets are probed only on refresh; a failing `--version` is degraded
+    /// (`installed_broken`) with its first stderr line, and the preset stays listed.
+    #[test]
+    fn g01_preset_version_and_installed_broken() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let good = dir.path().join("opencode.bat");
+        let runs = dir.path().join("runs.txt");
+        std::fs::write(
+            &good,
+            format!(
+                "@echo off\r\necho %*>>\"{}\"\r\necho opencode v2.4.1\r\n",
+                runs.display()
+            ),
+        )
+        .expect("write");
+        let ran = || {
+            std::fs::read_to_string(&runs).map_or_else(
+                |_| String::new(),
+                |t| {
+                    t.lines()
+                        .map(|l| l.trim().trim_matches('"'))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                },
+            )
+        };
+        let broken = dir.path().join("aider.bat");
+        std::fs::write(
+            &broken,
+            "@echo off\r\necho No module named audioop 1>&2\r\nexit /b 1\r\n",
+        )
+        .expect("write");
+        let mut config = SwitchbayConfig::default();
+        config.generic.presets = vec![preset("oc", &good), preset("aider", &broken)];
+        let cache_dir = tempfile::tempdir().expect("cache dir");
+        let checks = SelfCheckCache::load(cache_dir.path());
+        let versions = VersionCache::default();
+        let presets = |refresh| {
+            agents(&config, &checks, &versions, refresh)
+                .into_iter()
+                .filter(|a| a.agent == AgentId::Generic)
+                .collect::<Vec<_>>()
+        };
+
+        let listed = presets(false);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|a| a.version.is_none()
+            && a.supported == AgentSupport::Yes
+            && !a.capability_text.contains_key("detection")));
+        assert_eq!(ran(), "", "agents.list must not run a preset");
+
+        let refreshed = presets(true);
+        assert_eq!(refreshed[0].version.as_deref(), Some("2.4.1"));
+        assert_eq!(refreshed[0].supported, AgentSupport::Yes);
+        assert_eq!(refreshed[0].capability_text["detection"], "OC: 2.4.1");
+        assert_eq!(refreshed[0].source.as_deref(), Some("configured"));
+        assert_eq!(refreshed[1].version, None);
+        assert_eq!(refreshed[1].supported, AgentSupport::Degraded);
+        assert_eq!(
+            refreshed[1].capability_text["detection"],
+            "AIDER: installed but --version fails"
+        );
+        assert_eq!(
+            refreshed[1].capability_text["versionError"],
+            "No module named audioop"
+        );
+
+        // The next list shows the cached result without running anything.
+        let again = presets(false);
+        assert_eq!(again[0].version.as_deref(), Some("2.4.1"));
+        assert_eq!(again[1].supported, AgentSupport::Degraded);
+        assert_eq!(ran(), "--version");
+    }
 }

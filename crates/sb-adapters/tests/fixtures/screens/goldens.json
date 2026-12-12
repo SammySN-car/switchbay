@@ -1,0 +1,21 @@
+[
+  {"screen": "opencode/permission_prompt.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "quiet",
+   "expect": "needs_you", "detail": "Allow tool `bash` to run `cargo test`? [y/N]"},
+  {"screen": "opencode/permission_prompt.txt", "patterns": [], "output": "quiet", "expect": "none"},
+  {"screen": "opencode/permission_prompt.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "settling", "expect": "none"},
+  {"screen": "opencode/working_spinner.txt", "patterns": [], "output": "active", "expect": "working"},
+  {"screen": "opencode/working_spinner.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "quiet", "expect": "none"},
+  {"screen": "aider/prompt_above_window.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "quiet", "expect": "none"},
+  {"screen": "aider/prompt_sixth_row.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "quiet",
+   "expect": "needs_you", "detail": "Allow tool `edit` on src/app.rs? [y/N]"},
+  {"screen": "aider/quiet_unknown.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "quiet", "expect": "none"},
+  {"screen": "copilot/run_command_menu.txt", "patterns": [], "output": "quiet", "expect": "none"},
+  {"screen": "copilot/run_command_menu.txt", "patterns": ["^Run this command\\?$"], "output": "quiet", "expect": "none"},
+  {"screen": "copilot/run_command_menu.txt", "patterns": ["^\\s*1\\. Yes$"], "output": "quiet",
+   "expect": "needs_you", "detail": "  1. Yes"},
+  {"screen": "amp/quiet_answered.txt", "patterns": [], "output": "quiet", "expect": "none"},
+  {"screen": "amp/quiet_answered.txt", "patterns": ["\\[y/N\\]\\s*$"], "output": "active", "expect": "working"},
+  {"screen": "qwen/apply_change.txt", "patterns": ["^Apply this change\\?$"], "output": "quiet",
+   "expect": "needs_you", "detail": "Apply this change?"},
+  {"screen": "qwen/apply_change.txt", "patterns": [], "output": "quiet", "expect": "none"}
+]
