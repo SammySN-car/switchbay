@@ -4,6 +4,7 @@
 
 pub mod handoffs;
 pub mod migrate;
+pub mod observe;
 pub mod queries;
 pub mod redact;
 pub mod retention;
@@ -33,6 +34,8 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("redaction regex error: {0}")]
     Regex(#[from] regex::Error),
+    #[error("JSON error: {0}")]
+    Json(serde_json::Error),
 }
 
 /// Pooled read-only connection wrapper returned by [`Store::read_conn`].

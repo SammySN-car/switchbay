@@ -25,6 +25,13 @@ function footprintText(results: FootprintResult[]): string | null {
     null,
   );
   if (!latest) return null;
+  if (latest.verdict === 'fail') {
+    // 11 §6.2: red "Switchbay changed settings.json line 12".
+    const change = latest.changes.find((c) => c.attribution === 'switchbay');
+    const file = change?.path.split(/[\\/]/).at(-1);
+    const line = change?.fingerprints?.[0]?.line;
+    if (file) return `Switchbay changed ${file}${line ? ` line ${line}` : ''}`;
+  }
   const word =
     latest.verdict === 'pass' ? 'ok' : latest.verdict === 'fail' ? 'changed' : 'no baseline';
   return `footprint ${word} (${clockTime(latest.at)})`;

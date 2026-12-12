@@ -23,6 +23,7 @@
   import TimelineDrawer from '../lib/timeline/Drawer.svelte';
   import HandoffDialog from '../lib/handoff/Dialog.svelte';
   import HandoffBoard from '../lib/handoff/Board.svelte';
+  import FootprintPanel from '../lib/footprint/Panel.svelte';
   import type { HandoffReason } from '../lib/protocol/generated';
   import Settings from '../lib/settings/Settings.svelte';
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
@@ -258,7 +259,7 @@
     {:else if $layout.screen === 'settings'}
       <main class="workspace"><Settings /></main>
     {:else if $layout.screen === 'diagnostics'}
-      <main class="workspace"><Diagnostics {sessions} /></main>
+      <main class="workspace"><Diagnostics {sessions} /><FootprintPanel footprint={stores.footprint} /></main>
     {:else}
       <main class="workspace">
         <h1>{screenTitle[$layout.screen]}</h1>

@@ -264,11 +264,21 @@ struct Subscriber {
 /// One notification to send to `sessions` subscribers after the entry lock is released.
 type Outbox = Vec<(&'static str, Value)>;
 
+const DEFAULT_PROFILE: &str = "prf_default";
+
+/// A footprint operation run in the background (`03 §6.24`).
+#[derive(Debug, Clone, Copy)]
+enum FootprintOp {
+    Baseline,
+    Check(crate::footprint::Trigger),
+}
+
 /// The session manager.
 pub struct SessionManager {
     cfg: ManagerConfig,
     approvals: Broker,
     handoffs: crate::handoff::Service,
+    footprint: crate::footprint::Service,
     store: Arc<Store>,
     terminal: Arc<TerminalService>,
     sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
@@ -533,6 +543,11 @@ impl SessionManager {
     pub fn new(cfg: ManagerConfig, store: Arc<Store>, terminal: Arc<TerminalService>) -> Arc<Self> {
         let mgr = Arc::new_cyclic(|weak| Self {
             handoffs: crate::handoff::Service::new(Arc::clone(&store), cfg.config.handoff.clone()),
+            footprint: crate::footprint::Service::new(
+                Arc::clone(&store),
+                cfg.paths.data_dir.clone(),
+                cfg.config.footprint.clone(),
+            ),
             approvals: Broker::new(
                 Arc::clone(&store),
                 &cfg.config.privacy.redact_patterns,
@@ -552,7 +567,111 @@ impl SessionManager {
             handoff_offers: Mutex::new(HashSet::new()),
         });
         mgr.load_persisted();
+        if mgr.footprint.needs_startup_baseline() {
+            mgr.footprint_op(FootprintOp::Baseline, DEFAULT_PROFILE.to_owned(), None);
+        }
         mgr
+    }
+
+    /// Runs a footprint operation off the request thread and announces it with
+    /// `footprint.completed` (`03 §6.24`). Returns the operation id.
+    fn footprint_op(&self, op: FootprintOp, profile_id: String, run_id: Option<String>) -> String {
+        let operation_id = format!("op_{}", super::ids::new_ulid());
+        let id = operation_id.clone();
+        let weak = self.weak_self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sb-footprint".into())
+            .spawn(move || {
+                let Some(mgr) = weak.upgrade() else {
+                    return;
+                };
+                let payload = match op {
+                    FootprintOp::Baseline => {
+                        if let Err(error) = mgr.footprint.baseline(&profile_id) {
+                            tracing::warn!(event = "footprint_baseline_failed", %error);
+                        }
+                        json!({ "operationId": id, "kind": "baseline" })
+                    }
+                    FootprintOp::Check(trigger) => {
+                        match mgr.footprint.check(&profile_id, trigger, run_id.as_deref()) {
+                            Ok(result) => {
+                                json!({ "operationId": id, "kind": "check", "result": result })
+                            }
+                            Err(error) => {
+                                tracing::warn!(event = "footprint_check_failed", %error);
+                                json!({ "operationId": id, "kind": "check" })
+                            }
+                        }
+                    }
+                };
+                mgr.broadcast(vec![("footprint.completed", payload)]);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(event = "footprint_spawn_failed", %error);
+        }
+        operation_id
+    }
+
+    /// FR-1004: automatic check after a run exits, at most once per profile per 60 s.
+    fn footprint_after_run(&self, profile_id: &str, run_id: &str) {
+        if !self.footprint.auto_check()
+            || self.shutting_down.load(Ordering::Acquire)
+            || self.footprint.is_busy(profile_id)
+            || !self.footprint.claim_auto(profile_id, now_ms())
+        {
+            return;
+        }
+        self.footprint_op(
+            FootprintOp::Check(crate::footprint::Trigger::RunExit),
+            profile_id.to_owned(),
+            Some(run_id.to_owned()),
+        );
+    }
+
+    fn handle_footprint(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
+        if method == "footprint.list" {
+            let p: sb_protocol::FootprintListParams = parse(params)?;
+            let results = self
+                .footprint
+                .list(p.limit.unwrap_or(50))
+                .map_err(|e| rpc_err(RpcErrorKind::InternalError, e, json!({})))?;
+            return to_value(&sb_protocol::FootprintListResult { results });
+        }
+        let (profile_id, op, run_id) = if method == "footprint.baseline" {
+            let p: sb_protocol::FootprintBaselineParams = parse(params)?;
+            (p.profile_id, FootprintOp::Baseline, None)
+        } else {
+            let p: sb_protocol::FootprintCheckParams = parse(params)?;
+            (
+                p.profile_id,
+                FootprintOp::Check(crate::footprint::Trigger::Manual),
+                p.run_id,
+            )
+        };
+        let profile_id = profile_id.unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+        let known = self
+            .store
+            .read_conn()
+            .ok()
+            .and_then(|conn| sb_store::queries::query_profile(&conn, &profile_id).ok())
+            .flatten()
+            .is_some();
+        if !known {
+            return Err(rpc_err(
+                RpcErrorKind::ProfileNotFound,
+                "profile not found",
+                json!({ "profileId": profile_id }),
+            ));
+        }
+        if self.footprint.is_busy(&profile_id) {
+            return Err(rpc_err(
+                RpcErrorKind::OperationBusy,
+                "a footprint operation is already running for this profile",
+                json!({ "profileId": profile_id }),
+            ));
+        }
+        let operation_id = self.footprint_op(op, profile_id, run_id);
+        to_value(&json!({ "operationId": operation_id }))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -729,6 +848,8 @@ impl SessionManager {
                 "daemon.notice" => "notices",
                 "quota.updated" => "quota",
                 "handoff.updated" => "handoffs",
+                "footprint.completed" => "footprint",
+                "inventory.updated" => "inventory",
                 _ => "sessions",
             };
             for sub in subs.values().filter(|s| s.topics.contains(topic)) {
@@ -4559,7 +4680,7 @@ impl SessionManager {
         };
         let at = now_ms();
         let mut outbox = Vec::new();
-        let (finished, detached) = {
+        let (finished, detached, profile_id) = {
             let mut inner = lock(&entry.inner);
             let Some(run) = inner.run.take_if(|r| r.run_id == run_id) else {
                 return;
@@ -4680,7 +4801,11 @@ impl SessionManager {
                     "resumable": inner.summary.resumable,
                 }),
             ));
-            (Arc::clone(&run.finished), detached)
+            (
+                Arc::clone(&run.finished),
+                detached,
+                inner.summary.profile_id.clone(),
+            )
         };
         if !detached {
             self.cfg.live_counter.fetch_sub(1, Ordering::SeqCst);
@@ -4688,6 +4813,7 @@ impl SessionManager {
         runtime::mark_ended(&self.cfg.paths.sessions_run_dir(), session_id, at);
         self.broadcast(outbox);
         finished.set(code);
+        self.footprint_after_run(&profile_id, run_id);
     }
 
     // ---------------------------------------------------------------- live run control
@@ -5230,6 +5356,9 @@ impl SessionManager {
             }),
             "profile.list" | "profile.create" | "profile.update" | "profile.delete" => {
                 self.handle_profile(method, params)
+            }
+            "footprint.baseline" | "footprint.check" | "footprint.list" => {
+                self.handle_footprint(method, params)
             }
             "worktree.list" => {
                 let p: sb_protocol::WorktreeListParams = parse(params)?;

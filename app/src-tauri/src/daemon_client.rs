@@ -74,6 +74,8 @@ impl Default for DaemonUiConfig {
                 "quota".to_string(),
                 "handoffs".to_string(),
                 "notices".to_string(),
+                "footprint".to_string(),
+                "inventory".to_string(),
             ],
             timeout: Duration::from_secs(5),
         }

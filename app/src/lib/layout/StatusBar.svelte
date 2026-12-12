@@ -27,6 +27,10 @@
 </script>
 
 <footer class="statusbar" role="status">
-  <span class="status-text">{parts.join(' · ')}</span>
+  <span class="status-text" class:alert={parts.some((part) => part.startsWith('Switchbay changed'))}>{parts.join(' · ')}</span>
   <span class="version">v{version}</span>
 </footer>
+
+<style>
+  .alert { color: var(--sb-state-error); font-weight: 600; }
+</style>

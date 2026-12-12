@@ -14,6 +14,22 @@ const MAX_BATCH_DELAY: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone)]
 pub enum WriteOp {
+    /// Replaces a profile's footprint baseline (`11 §6.2`).
+    ReplaceFootprintBaseline {
+        profile_id: String,
+        taken_at: i64,
+        rows: Vec<crate::observe::BaselineRow>,
+    },
+    /// Stores one footprint check result (`11 §6.2`).
+    InsertFootprintCheck {
+        result: Box<sb_protocol::FootprintResult>,
+        trigger: &'static str,
+        run_id: Option<String>,
+    },
+    /// Stores one inventory snapshot (`11 §3`).
+    InsertInventorySnapshot {
+        snapshot: Box<sb_protocol::InventorySnapshot>,
+    },
     SaveHandoff {
         handoff: Box<sb_protocol::Handoff>,
         meta_sha256: Option<String>,
@@ -422,6 +438,19 @@ fn flush_batch(
 #[allow(clippy::too_many_lines)]
 fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), StoreError> {
     match op {
+        WriteOp::ReplaceFootprintBaseline {
+            profile_id,
+            taken_at,
+            rows,
+        } => crate::observe::replace_baseline(conn, &profile_id, taken_at, &rows)?,
+        WriteOp::InsertFootprintCheck {
+            result,
+            trigger,
+            run_id,
+        } => crate::observe::insert_check(conn, &result, trigger, run_id.as_deref())?,
+        WriteOp::InsertInventorySnapshot { snapshot } => {
+            crate::observe::insert_snapshot(conn, &snapshot)?;
+        }
         WriteOp::SaveHandoff {
             handoff,
             meta_sha256,

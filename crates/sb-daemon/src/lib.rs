@@ -4,6 +4,7 @@
 
 mod approvals;
 pub mod diag;
+mod footprint;
 mod git;
 mod handoff;
 pub mod lifecycle;
