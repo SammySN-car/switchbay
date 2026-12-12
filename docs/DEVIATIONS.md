@@ -364,3 +364,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - The release YAML and signing order were checked locally. Optional SignPath signing handles helpers before the UI build so the embedded helper hashes describe the signed bytes. The two Microsoft PE files stay unchanged.
 - A manual keyless dry run omits the updater signature and feed. A draft release requires the configured updater key and tag. Hosted attestation, a signed end-to-end run, MSI bundling and VT-14 clean-machine install/uninstall remain release-runner checks. No workflow was dispatched and no draft was created locally.
+
+## VT-05 orphan check: PID reuse (post-Wave 12 review)
+- **What:** `vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans` walked the parent-PID tree from the dead root after the job kill. Windows can reuse the root's PID, so unrelated processes (two OneDrive processes on the reference machine) appeared as "surviving descendants" and failed the test intermittently.
+- **Fix:** the test now checks only the PIDs it saw before the kill, matched by PID **and** image name (`sb_pty::probe::process_alive_with_name`). Processes spawned after the snapshot are still covered by the `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` assertion. The assertion was not weakened: every process the test spawned must be gone.

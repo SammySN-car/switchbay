@@ -666,6 +666,39 @@ unsafe extern "system" fn swallow_all_ctrl(_ctrl_type: u32) -> BOOL {
     BOOL(1)
 }
 
+/// Whether a process with this PID and executable name is still running.
+/// Matching the name as well as the PID guards against PID reuse.
+#[must_use]
+pub fn process_alive_with_name(pid: u32, name: &str) -> bool {
+    // SAFETY: Captures system-wide process snapshot.
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return false;
+    };
+    let _snap_guard = OwnedHandle(snap);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `snap` is valid and `entry.dwSize` was initialized above.
+    if unsafe { Process32FirstW(snap, &raw mut entry) }.is_err() {
+        return false;
+    }
+    loop {
+        if entry.th32ProcessID == pid {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            return String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case(name);
+        }
+        // SAFETY: Continuing snapshot iteration with same initialized `entry`.
+        if unsafe { Process32NextW(snap, &raw mut entry) }.is_err() {
+            return false;
+        }
+    }
+}
+
 /// Snapshots descendant PIDs + image names rooted at `root_pid` using `ToolHelp32`.
 #[must_use]
 pub fn list_descendant_pids(root_pid: u32) -> Vec<(u32, String)> {

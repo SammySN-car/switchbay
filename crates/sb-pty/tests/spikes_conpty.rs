@@ -623,7 +623,6 @@ fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() 
         "expected spawned grandchildren before kill"
     );
 
-    let root_pid = tree_session.pid();
     tree_session.terminate_job();
     let tree_res = tree_session.close_and_collect(Duration::from_secs(4));
     assert!(
@@ -631,10 +630,17 @@ fn vt05_ctrl_c_via_npm_shim_no_batch_prompt_and_kill_tree_leaves_zero_orphans() 
         "expected JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO"
     );
     std::thread::sleep(Duration::from_millis(150));
-    let after = list_descendant_pids(root_pid);
+    // Once the root exits Windows may reuse its PID, and unrelated processes
+    // (e.g. OneDrive) can then appear as its "children". Only the processes this
+    // test actually spawned count as orphans; anything spawned later is covered by
+    // JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO above.
+    let survivors: Vec<_> = before
+        .iter()
+        .filter(|(pid, name)| sb_pty::probe::process_alive_with_name(*pid, name))
+        .collect();
     assert!(
-        after.is_empty(),
-        "expected 0 surviving descendants after job kill, found {after:?}"
+        survivors.is_empty(),
+        "expected 0 surviving descendants after job kill, found {survivors:?}"
     );
 }
 
