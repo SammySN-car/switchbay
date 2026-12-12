@@ -9,6 +9,7 @@ const sidebarSession = (name) => $(`.sidebar button[title="${name}"]`);
 const dialog = () => $('dialog[open]');
 const field = (label, tag) => dialog().$(`.//label[normalize-space(text()[1])="${label}"]/${tag}`);
 let fixtureProfileId;
+let buildHandoffId;
 
 async function launch(name, agent = 'generic:terminal', worktreeName) {
   await $('.titlebar').$('button=New session').click();
@@ -58,6 +59,11 @@ async function screenContains(text) {
     }));
     throw new Error(`${error.message} (${JSON.stringify(state)})`, { cause: error });
   }
+}
+
+async function handoffBoard() {
+  await $('.titlebar nav').$('button=Handoffs').click();
+  await $('#handoff-board-heading').waitForDisplayed();
 }
 
 async function inbox() {
@@ -275,6 +281,18 @@ describe('Switchbay desktop journeys', () => {
     assert.match(handoff, /^# Handoff /);
     const meta = JSON.parse(await readFile(join(root, folders[0], 'meta.json'), 'utf8'));
     assert.equal(meta.source.sessionId, source.sessionId);
+    // H-01: the board lists the launched handoff and the chain links both sessions.
+    await handoffBoard();
+    buildHandoffId = folders[0];
+    const row = await $(`tr[data-handoff-id="${folders[0]}"]`);
+    await row.waitForDisplayed();
+    await browser.waitUntil(async () => (await row.getText()).includes('Launched'), {
+      timeoutMsg: 'handoff row never showed Launched',
+    });
+    assert.match(await row.getText(), /Build.*→.*Manual/s);
+    await row.$('button=Chain').click();
+    const chain = await $('[aria-label="Handoff chain"]');
+    await browser.waitUntil(async () => (await chain.$$('li.node')).length === 2);
   });
 
   it('Q-02 reports a fake agent limit and waits for a handoff click', async () => {
@@ -394,6 +412,49 @@ describe('Switchbay desktop journeys', () => {
     await endSession('Second restore fixture');
   });
 
+  it('J4 resumes the source with a return package from the handoff board', async () => {
+    const root = join(workDir, '.switchbay', 'handoffs');
+    const before = await readdir(root);
+    await endSession('Build');
+    await browser.waitUntil(async () => (await sessionInfo('Build')).live === false);
+    await handoffBoard();
+    const resume = await $(`tr[data-handoff-id="${buildHandoffId}"]`).$('button=Resume source');
+    await resume.waitForDisplayed();
+    await resume.click();
+    const panel = await $('[aria-label="Resume source"]');
+    const returnPackage = await panel.$('input[type="checkbox"]');
+    assert.equal(await returnPackage.isSelected(), true);
+    const go = await panel.$('button*=Resume');
+    // A script click is not a user gesture and must not resume anything.
+    await browser.execute((element) => element.click(), go);
+    assert.equal((await sessionInfo('Build')).live, false);
+    await go.click();
+    const dirty = await panel.$('//label[contains(.,"uncommitted changes")]/input');
+    if (await dirty.waitForExist({ timeout: 3_000 }).catch(() => false)) {
+      await dirty.click();
+      await go.click();
+    }
+    await browser.waitUntil(async () => (await sessionInfo('Build')).live, {
+      timeoutMsg: 'source session was not resumed',
+    });
+    const after = await readdir(root);
+    const created = after.filter((folder) => !before.includes(folder));
+    assert.equal(created.length, 1);
+    const meta = JSON.parse(await readFile(join(root, created[0], 'meta.json'), 'utf8'));
+    assert.equal(meta.reason, 'resume_back');
+    assert.equal(meta.target.sessionId, (await sessionInfo('Build')).sessionId);
+    await screenContains('switchbay resumed fixture');
+    await handoffBoard();
+    const row = await $(`tr[data-handoff-id="${created[0]}"]`);
+    await row.waitForDisplayed();
+    assert.match(await row.getText(), /Resume back/);
+    await row.$('button=Chain').click();
+    const chain = await $('[aria-label="Handoff chain"]');
+    await browser.waitUntil(async () => (await chain.$$('li.node')).length === 3, {
+      timeoutMsg: 'chain did not show source → target → source',
+    });
+  });
+
   it('E2E-11 focuses the session selected by the stubbed toast transport', async () => {
     await launch('Toast question', 'generic:waiting');
     const { sessionId: target } = await sessionInfo('Toast question');
@@ -463,6 +524,13 @@ describe('Switchbay desktop journeys', () => {
       await $('.titlebar nav').$('button=Profiles').click();
       await $('section[aria-label="Profiles"] article[aria-label="Desktop fixtures"]').waitForDisplayed();
       await scan(theme, 'profiles');
+
+      await handoffBoard();
+      const firstRow = await $('tbody tr:first-child');
+      await firstRow.waitForDisplayed();
+      await firstRow.$('button=Chain').click();
+      await $('[aria-label="Handoff chain"] li.node:first-child').waitForDisplayed();
+      await scan(theme, 'handoff board and chain');
 
       await $('.titlebar nav').$('button=Fleet').click();
       await button('Grid').click();

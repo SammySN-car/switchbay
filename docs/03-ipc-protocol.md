@@ -481,7 +481,8 @@ Params `{}` · Result `{ entries: QuotaEntry[] }`.
 | `handoff.list` | `{ status?: HandoffStatus[]; limit?: number }` | `{ handoffs: Handoff[] }` | |
 | `handoff.get` | `{ handoffId }` | `{ handoff; packageMarkdown?: string }` | -32030 |
 | `handoff.chain` | `{ sessionId }` | `{ nodes: {sessionId, agent, profileId, name, state: StateInfo}[]; edges: {handoffId, from, to, reason, at}[] }` | -32010 |
-| `handoff.resumeSource` | `{ handoffId; createReturnPackage: boolean; size: {cols, rows} }` | `{ handoff /* new resume_back handoff if createReturnPackage */; session: SessionSummary }` | -32030, -32018 |
+| `handoff.resumeSource` | `{ handoffId; createReturnPackage: boolean; size: {cols, rows}; confirmDirty?: boolean }` | `{ handoff /* new resume_back handoff if createReturnPackage */; session: SessionSummary }` | -32030, -32031, -32032, -32018 |
+| `handoff.deletePackage` | `{ handoffId }` | `{ handoff }` (removes only the files Switchbay wrote in `.switchbay/handoffs/<hof_id>/`; the DB row stays) | -32030, -32031 |
 
 ```json
 → {"jsonrpc":"2.0","id":17,"method":"handoff.prepare","params":{"sourceSessionId":"ses_01JF3Z8Q4W5N6P7R8S9T0V1W2X","targetAgent":"codex","targetProfileId":"prf_default","reason":"limit_hit"}}

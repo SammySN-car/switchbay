@@ -681,6 +681,10 @@ pub struct HandoffResumeSourceParams {
     pub handoff_id: String,
     pub create_return_package: bool,
     pub size: TermSize,
+    /// Required (`true`) when a return package is written from a dirty worktree (FR-609).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirm_dirty: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

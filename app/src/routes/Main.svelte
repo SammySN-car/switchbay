@@ -22,6 +22,7 @@
   import { keyboard } from '../lib/commands/preferences';
   import TimelineDrawer from '../lib/timeline/Drawer.svelte';
   import HandoffDialog from '../lib/handoff/Dialog.svelte';
+  import HandoffBoard from '../lib/handoff/Board.svelte';
   import type { HandoffReason } from '../lib/protocol/generated';
   import Settings from '../lib/settings/Settings.svelte';
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
@@ -213,7 +214,6 @@
   }
 
   const screenTitle: Record<string, string> = {
-    handoffs: 'Handoffs',
     inventory: 'Inventory',
     profiles: 'Profiles',
   };
@@ -248,6 +248,9 @@
       <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
         quotas={stores.quota} timelines={stores.timelines} {layout}
         ontimeline={(id) => timelineId = id} onhandoff={handoff} />
+    {:else if $layout.screen === 'handoffs'}
+      <main class="workspace"><HandoffBoard handoffs={stores.handoffs} {sessions}
+        onjump={(id) => layout.focusSession(id)} onresume={(session) => sessionLaunched(session)} /></main>
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
     {:else if $layout.screen === 'profiles'}

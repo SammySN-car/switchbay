@@ -11,10 +11,12 @@ use std::time::Duration;
 
 use sb_config::HandoffConfig;
 use sb_protocol::{
-    AgentId, Handoff, HandoffGetResult, HandoffIdParams, HandoffLaunchParams, HandoffLaunchResult,
-    HandoffListParams, HandoffListResult, HandoffPrepareParams, HandoffPreviewResult,
-    HandoffRequestSummaryParams, HandoffResult, HandoffUpdateParams, JsonRpcError, RpcErrorKind,
-    SendTextVia, SessionLaunchParams, SessionSendTextParams, SessionSummary, StateName,
+    AgentId, Handoff, HandoffChainEdge, HandoffChainNode, HandoffChainParams, HandoffChainResult,
+    HandoffGetResult, HandoffIdParams, HandoffLaunchParams, HandoffLaunchResult, HandoffListParams,
+    HandoffListResult, HandoffPrepareParams, HandoffPreviewResult, HandoffReason,
+    HandoffRequestSummaryParams, HandoffResult, HandoffResumeSourceParams,
+    HandoffResumeSourceResult, HandoffUpdateParams, JsonRpcError, RpcErrorKind, SendTextVia,
+    SessionLaunchParams, SessionResumeParams, SessionSendTextParams, SessionSummary, StateName,
     WorktreeSpec,
 };
 use sb_store::{Store, WriteOp};
@@ -26,6 +28,32 @@ pub(crate) use package::display as agent_display;
 use package::{GitContext, Package};
 
 pub(crate) type CapturedMessage = (String, i64);
+
+/// How a handoff's target run is started.
+enum Start {
+    /// A new session of the target agent (`handoff.launch`, 08 §6).
+    New,
+    /// Native resume of an existing session (`handoff.resumeSource`, 08 §9).
+    Resume(String),
+}
+
+/// Files Switchbay writes in a package folder (08 §3); `handoff.deletePackage` removes only these.
+const PACKAGE_FILES: [&str; 5] = [
+    "HANDOFF.md",
+    "meta.json",
+    "last-message.md",
+    "summary.md",
+    "git-diff-stat.txt",
+];
+
+/// Statuses whose target run actually started; only these link sessions in a chain (08 §8).
+fn linked(h: &Handoff) -> bool {
+    h.target_session_id.is_some()
+        && matches!(
+            h.status,
+            HandoffStatus::Launching | HandoffStatus::Launched | HandoffStatus::Completed
+        )
+}
 
 struct Draft {
     handoff: Handoff,
@@ -545,11 +573,20 @@ impl Service {
         Ok(handoff)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn launch(
         &self,
         sessions: &SessionManager,
         p: &HandoffLaunchParams,
+    ) -> Result<HandoffLaunchResult, JsonRpcError> {
+        self.start(sessions, p, &Start::New)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn start(
+        &self,
+        sessions: &SessionManager,
+        p: &HandoffLaunchParams,
+        mode: &Start,
     ) -> Result<HandoffLaunchResult, JsonRpcError> {
         let worktree = {
             let drafts = self.drafts();
@@ -562,7 +599,10 @@ impl Service {
             require_worktree(&draft.handoff.worktree_path)?
         };
         let mut git = collect_git(&worktree);
-        let target_id = ids::new_session_id();
+        let target_id = match mode {
+            Start::New => ids::new_session_id(),
+            Start::Resume(session_id) => session_id.clone(),
+        };
         let (launch, dir, package, meta) = {
             let mut drafts = self.drafts();
             let draft = drafts.get_mut(&p.handoff_id).ok_or_else(missing)?;
@@ -670,7 +710,16 @@ impl Service {
                     return Err(invalid_state());
                 }
             }
-            sessions.launch_handoff(&launch, target_id, &p.handoff_id)
+            match mode {
+                Start::New => sessions.launch_handoff(&launch, target_id.clone(), &p.handoff_id),
+                // The original session keeps its own profile (Gemini and Codex reattach require it).
+                Start::Resume(session_id) => sessions.resume(&SessionResumeParams {
+                    session_id: session_id.clone(),
+                    size: p.size,
+                    initial_prompt: launch.initial_prompt.clone(),
+                    profile_id: None,
+                }),
+            }
         })();
         let mut drafts = self.drafts();
         let draft = drafts.get_mut(&p.handoff_id).ok_or_else(missing)?;
@@ -753,6 +802,260 @@ impl Service {
         })
     }
 
+    /// `handoff.resumeSource` (08 §9, FR-608): optionally write a `resume_back` package from
+    /// the target session, then resume the original source session natively.
+    fn resume_source(
+        &self,
+        sessions: &SessionManager,
+        p: &HandoffResumeSourceParams,
+    ) -> Result<HandoffResumeSourceResult, JsonRpcError> {
+        let original = self
+            .rows()?
+            .into_iter()
+            .map(|(h, _)| h)
+            .find(|h| h.handoff_id == p.handoff_id)
+            .ok_or_else(missing)?;
+        // Only a source that was actually handed off can be resumed from its handoff.
+        if !matches!(
+            original.status,
+            HandoffStatus::Launched | HandoffStatus::Completed | HandoffStatus::Failed
+        ) {
+            return Err(invalid_state());
+        }
+        let source = sessions.get(&original.source_session_id)?.session;
+        if source.live {
+            return Err(error(
+                RpcErrorKind::InvalidParams,
+                "the source session is still running",
+            ));
+        }
+        if !source.resumable {
+            return Err(error(
+                RpcErrorKind::NotResumable,
+                "the source session cannot be resumed natively",
+            ));
+        }
+        if !p.create_return_package {
+            let session = sessions.resume(&SessionResumeParams {
+                session_id: source.session_id,
+                size: p.size,
+                initial_prompt: None,
+                profile_id: None,
+            })?;
+            return Ok(HandoffResumeSourceResult {
+                handoff: None,
+                session,
+            });
+        }
+        let from = original
+            .target_session_id
+            .clone()
+            .filter(|_| {
+                matches!(
+                    original.status,
+                    HandoffStatus::Launched | HandoffStatus::Completed
+                )
+            })
+            .ok_or_else(invalid_state)?;
+        // Ask for the dirty-tree confirmation before creating any draft (FR-609).
+        let (from_summary, _) = sessions.handoff_source(&from)?;
+        let tree = require_worktree(
+            from_summary
+                .worktree
+                .as_ref()
+                .map_or(&from_summary.cwd, |tree| &tree.path),
+        )?;
+        let dirty = collect_git(&tree).dirty_count;
+        if dirty > 0 && p.confirm_dirty != Some(true) {
+            let mut err = error(
+                RpcErrorKind::DirtyTreeNotConfirmed,
+                "confirm the current uncommitted changes before resuming",
+            );
+            err.data = Some(json!({
+                "kind": RpcErrorKind::DirtyTreeNotConfirmed,
+                "dirtyCount": dirty,
+            }));
+            return Err(err);
+        }
+        let draft = self.prepare(
+            sessions,
+            HandoffPrepareParams {
+                source_session_id: from,
+                target_agent: original.source_agent,
+                target_preset_id: source.preset_id.clone(),
+                target_profile_id: Some(source.profile_id.clone()),
+                reason: HandoffReason::ResumeBack,
+                parent_handoff_id: Some(original.handoff_id.clone()),
+            },
+        )?;
+        let id = draft.handoff.handoff_id;
+        let launched = self.start(
+            sessions,
+            &HandoffLaunchParams {
+                handoff_id: id.clone(),
+                confirm_dirty: p.confirm_dirty.unwrap_or(false),
+                size: p.size,
+            },
+            &Start::Resume(source.session_id),
+        );
+        match launched {
+            Ok(result) => Ok(HandoffResumeSourceResult {
+                handoff: Some(result.handoff),
+                session: result.target_session,
+            }),
+            Err(err) => {
+                // Nothing was written or started for an unconfirmed dirty tree: drop the
+                // draft so a confirmed retry does not leave a stray one behind.
+                if err.code == RpcErrorKind::DirtyTreeNotConfirmed.code() {
+                    let _ = self.cancel(sessions, &id);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// `handoff.chain` (08 §8, FR-607): sessions linked by started handoffs, walking
+    /// `parentHandoffId` (or, for handoffs prepared without a parent, the handoff that
+    /// started the source session) back to the root and then forward.
+    fn chain_view(
+        &self,
+        sessions: &SessionManager,
+        session_id: &str,
+    ) -> Result<HandoffChainResult, JsonRpcError> {
+        let start = sessions.get(session_id)?.session;
+        let mut links: Vec<Handoff> = self
+            .rows()?
+            .into_iter()
+            .map(|(h, _)| h)
+            .filter(linked)
+            .collect();
+        links.sort_by_key(|h| h.created_at);
+        let target = |h: &Handoff| h.target_session_id.clone().unwrap_or_default();
+        let Some(mut current) = links
+            .iter()
+            .filter(|h| h.source_session_id == session_id || target(h) == session_id)
+            .max_by_key(|h| h.created_at)
+        else {
+            return Ok(HandoffChainResult {
+                nodes: vec![node(&start)],
+                edges: Vec::new(),
+            });
+        };
+        let mut seen = vec![current.handoff_id.as_str()];
+        loop {
+            let parent = links.iter().rev().find(|h| {
+                !seen.contains(&h.handoff_id.as_str())
+                    && current.parent_handoff_id.as_ref().map_or_else(
+                        || {
+                            target(h) == current.source_session_id
+                                && h.created_at <= current.created_at
+                        },
+                        |parent| *parent == h.handoff_id,
+                    )
+            });
+            let Some(parent) = parent else { break };
+            seen.push(&parent.handoff_id);
+            current = parent;
+        }
+        let mut path = vec![current];
+        loop {
+            let last = path[path.len() - 1];
+            let next = links
+                .iter()
+                .filter(|h| !path.iter().any(|p| p.handoff_id == h.handoff_id))
+                .filter(|h| h.created_at >= last.created_at)
+                .find(|h| h.parent_handoff_id.as_deref() == Some(last.handoff_id.as_str()))
+                .or_else(|| {
+                    links.iter().find(|h| {
+                        h.parent_handoff_id.is_none()
+                            && h.created_at >= last.created_at
+                            && h.source_session_id == target(last)
+                            && !path.iter().any(|p| p.handoff_id == h.handoff_id)
+                    })
+                });
+            let Some(next) = next else { break };
+            path.push(next);
+        }
+        let summary = |id: &str| sessions.get(id).ok().map(|r| r.session);
+        let mut nodes = Vec::with_capacity(path.len() + 1);
+        let mut edges = Vec::with_capacity(path.len());
+        for h in &path {
+            if nodes.is_empty() {
+                let Some(first) = summary(&h.source_session_id) else {
+                    continue;
+                };
+                nodes.push(node(&first));
+            }
+            let Some(next) = summary(&target(h)) else {
+                break;
+            };
+            edges.push(HandoffChainEdge {
+                handoff_id: h.handoff_id.clone(),
+                from: h.source_session_id.clone(),
+                to: next.session_id.clone(),
+                reason: h.reason,
+                at: h.launched_at.unwrap_or(h.created_at),
+            });
+            nodes.push(node(&next));
+        }
+        if nodes.is_empty() {
+            nodes.push(node(&start));
+        }
+        Ok(HandoffChainResult { nodes, edges })
+    }
+
+    /// `handoff.deletePackage` (08 §3): removes only the files Switchbay wrote, and only
+    /// from a package whose `meta.json` still matches the committed hash.
+    fn delete_package(&self, sessions: &SessionManager, id: &str) -> Result<Handoff, JsonRpcError> {
+        let (handoff, hash) = self
+            .rows()?
+            .into_iter()
+            .find(|(h, _)| h.handoff_id == id)
+            .ok_or_else(missing)?;
+        if matches!(
+            handoff.status,
+            HandoffStatus::Draft
+                | HandoffStatus::Ready
+                | HandoffStatus::AwaitingSummary
+                | HandoffStatus::Launching
+        ) || self
+            .drafts()
+            .get(id)
+            .is_some_and(|d| d.handoff.status == HandoffStatus::Launching)
+        {
+            return Err(invalid_state());
+        }
+        let dir = PathBuf::from(&handoff.package_dir);
+        let in_place = dir
+            .file_name()
+            .is_some_and(|name| name == std::ffi::OsStr::new(id))
+            && dir
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "handoffs");
+        if !in_place || !self.verified_package(&handoff, hash.as_deref()) {
+            return Err(error(
+                RpcErrorKind::HandoffInvalidState,
+                "the package is missing or was not written by Switchbay",
+            ));
+        }
+        for name in PACKAGE_FILES {
+            let path = dir.join(name);
+            if package::is_local_file(&path, 64 * 1024 * 1024) {
+                std::fs::remove_file(&path).map_err(|_| internal())?;
+            }
+        }
+        // Fails, and keeps the folder, if the user added files of their own.
+        if std::fs::remove_dir(&dir).is_err() {
+            return Err(error(
+                RpcErrorKind::HandoffInvalidState,
+                "Switchbay removed its files; the folder still holds files it did not write",
+            ));
+        }
+        sessions.notify_handoff(&handoff);
+        Ok(handoff)
+    }
+
     pub(crate) fn tick(&self, sessions: &SessionManager) {
         self.poll_summaries(sessions);
         let targets = self
@@ -778,9 +1081,11 @@ impl Service {
             };
             let mut h = draft.handoff.clone();
             let at = now_ms();
+            // Only an exit of the run this handoff started counts: a resumed source
+            // session carries its previous run's exit until the new run attaches.
             let early_exit = target.session.exit.as_ref().is_some_and(|exit| {
                 h.launched_at
-                    .is_some_and(|start| exit.at.saturating_sub(start) <= 10_000)
+                    .is_some_and(|start| exit.at >= start && exit.at - start <= 10_000)
                     && exit.code.is_some_and(|code| code != 0)
             });
             match h.status {
@@ -826,6 +1131,14 @@ impl Service {
                 handoff: self.cancel(sessions, &parse::<HandoffIdParams>(params)?.handoff_id)?,
             }),
             "handoff.get" => encode(self.get(&parse::<HandoffIdParams>(params)?.handoff_id)?),
+            "handoff.chain" => {
+                encode(self.chain_view(sessions, &parse::<HandoffChainParams>(params)?.session_id)?)
+            }
+            "handoff.resumeSource" => encode(self.resume_source(sessions, &parse(params)?)?),
+            "handoff.deletePackage" => encode(HandoffResult {
+                handoff: self
+                    .delete_package(sessions, &parse::<HandoffIdParams>(params)?.handoff_id)?,
+            }),
             "handoff.list" => {
                 let p: HandoffListParams = parse(params)?;
                 let drafts = self.drafts();
@@ -852,6 +1165,16 @@ impl Service {
                 "unknown handoff method",
             )),
         }
+    }
+}
+
+fn node(s: &SessionSummary) -> HandoffChainNode {
+    HandoffChainNode {
+        session_id: s.session_id.clone(),
+        agent: s.agent,
+        profile_id: s.profile_id.clone(),
+        name: s.name.clone(),
+        state: s.state.clone(),
     }
 }
 

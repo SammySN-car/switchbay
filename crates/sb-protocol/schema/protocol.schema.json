@@ -1823,6 +1823,13 @@
     "HandoffResumeSourceParams": {
       "type": "object",
       "properties": {
+        "confirmDirty": {
+          "description": "Required (`true`) when a return package is written from a dirty worktree (FR-609).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "createReturnPackage": {
           "type": "boolean"
         },
