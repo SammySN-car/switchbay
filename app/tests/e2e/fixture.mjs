@@ -69,7 +69,14 @@ export async function prepareFixture() {
   const gemini = await script('gemini', [{ print: 'Fake Gemini ready' }, tail]);
   const geminiSettings = join(root, 'gemini-home', '.gemini');
   await mkdir(geminiSettings, { recursive: true });
-  await writeFile(join(geminiSettings, 'settings.json'), JSON.stringify({ experimental: { worktrees: false } }));
+  // I-03 / E2E-10: the inventory reads only the program of an MCP command, never its arguments.
+  await writeFile(join(geminiSettings, 'settings.json'), JSON.stringify({
+    experimental: { worktrees: false },
+    mcpServers: { 'e2e-docs': { command: 'e2e-docs.exe --token E2E-SECRET' } },
+  }));
+  const skill = join(root, 'claude-home', 'skills', 'e2e-skill');
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: e2e-skill\ndescription: E2E fixture skill\n---\nFixture.\n');
   const command = JSON.stringify(join(bin, 'fake-agent.exe'));
   const presets = [
     { id: 'terminal', args: ['--script', terminal], resume: ['--script', resumed] },

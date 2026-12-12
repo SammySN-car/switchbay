@@ -562,6 +562,19 @@ impl Trigger {
     }
 }
 
+/// An agent's config folder: the profile's own value, else the variable the agent itself reads
+/// from the user's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`), else
+/// `default`. The flag says whether it was set explicitly.
+pub(crate) fn agent_home(own: Option<&Path>, var: &str, default: PathBuf) -> (PathBuf, bool) {
+    if let Some(dir) = own {
+        return (dir.to_path_buf(), true);
+    }
+    match std::env::var_os(var).filter(|v| !v.is_empty()) {
+        Some(dir) => (PathBuf::from(dir), true),
+        None => (default, false),
+    }
+}
+
 fn env_dir(name: &str, fallback: &str) -> PathBuf {
     std::env::var_os(name).map_or_else(|| PathBuf::from(fallback), PathBuf::from)
 }
@@ -621,11 +634,12 @@ impl Service {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "profile not found".to_owned())?;
         let home = env_dir("USERPROFILE", "C:\\Users\\Default");
-        let claude = profile
-            .claude_config_dir
-            .as_deref()
-            .map_or_else(|| home.join(".claude"), PathBuf::from);
-        let claude_json = if profile.claude_config_dir.is_some() {
+        let (claude, explicit) = agent_home(
+            profile.claude_config_dir.as_deref().map(Path::new),
+            "CLAUDE_CONFIG_DIR",
+            home.join(".claude"),
+        );
+        let claude_json = if explicit {
             claude.join(".claude.json")
         } else {
             home.join(".claude.json")
@@ -639,15 +653,19 @@ impl Service {
         Ok(Roots {
             claude,
             claude_json,
-            codex: profile
-                .codex_home
-                .as_deref()
-                .map_or_else(|| home.join(".codex"), PathBuf::from),
+            codex: agent_home(
+                profile.codex_home.as_deref().map(Path::new),
+                "CODEX_HOME",
+                home.join(".codex"),
+            )
+            .0,
             agents_home: home.clone(),
-            gemini_home: profile
-                .gemini_cli_home
-                .as_deref()
-                .map_or_else(|| home.clone(), PathBuf::from),
+            gemini_home: agent_home(
+                profile.gemini_cli_home.as_deref().map(Path::new),
+                "GEMINI_CLI_HOME",
+                home.clone(),
+            )
+            .0,
             agy: profile.is_default.then(|| home.join(".gemini")),
             program_data: env_dir("ProgramData", "C:\\ProgramData"),
             program_files: env_dir("ProgramFiles", "C:\\Program Files"),

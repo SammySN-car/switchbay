@@ -189,6 +189,11 @@ impl Daemon {
         let _ = std::fs::remove_file(paths.daemon_json_path());
         let child = Command::new(bin.join("switchbayd.exe"))
             .env("SWITCHBAY_DATA_DIR", data.path())
+            // The footprint and inventory scanners honour these; a developer's own value would
+            // point test daemons at a real agent folder.
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("GEMINI_CLI_HOME")
             .envs(env.iter().copied())
             .args(["--started-by", "manual"])
             .stdin(Stdio::null())

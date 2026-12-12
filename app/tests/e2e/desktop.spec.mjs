@@ -66,6 +66,11 @@ async function handoffBoard() {
   await $('#handoff-board-heading').waitForDisplayed();
 }
 
+async function inventory() {
+  await $('.titlebar nav').$('button=Inventory').click();
+  await $('#inventory-heading').waitForDisplayed();
+}
+
 async function inbox() {
   await $('.titlebar nav').$('button*=Inbox').click();
   await $('#inbox-title').waitForDisplayed();
@@ -455,6 +460,58 @@ describe('Switchbay desktop journeys', () => {
     });
   });
 
+  it('E2E-10 shows a read-only inventory with the visible-to matrix', async () => {
+    await inventory();
+    const screen = await $('section.inventory');
+    const scanning = () => screen.$('p[role="status"]');
+    await screen.$('button=Scan').click();
+    const claude = await screen.$('section[data-agent="claude"]');
+    await claude.waitForDisplayed({ timeout: 20_000 });
+    await scanning().waitForExist({ reverse: true, timeout: 20_000 });
+    const plugin = await claude.$('.//tr[th[normalize-space()="cc-plugin-agents-md@builtin"]]');
+    await plugin.waitForDisplayed();
+    assert.match(await plugin.getText(), /claude plugin list --json/);
+
+    const matrix = await screen.$('table.matrix');
+    assert.equal(await matrix.$('caption').getText(), 'Visible to');
+    const headers = await matrix.$$('thead th').map((th) => th.getText());
+    assert.deepEqual(headers.slice(1), ['Claude Code', 'Codex', 'Gemini CLI', 'Antigravity CLI']);
+    const skillRow = await matrix.$('.//tbody/tr[th[contains(normalize-space(),"e2e-skill")]]');
+    await skillRow.waitForDisplayed();
+    assert.deepEqual(await skillRow.$$('td').map((td) => td.getText()), ['Yes', 'No', 'No', 'No']);
+
+    assert.match(await screen.$('section[data-agent="codex"]').getText(), /not installed/);
+    const gemini = await screen.$('section[data-agent="gemini"]');
+    const docs = await gemini.$('.//tr[th[normalize-space()="e2e-docs"]]');
+    await docs.waitForDisplayed();
+    assert.match(await docs.getText(), /e2e-docs\.exe/);
+    const pageText = () => browser.execute(() => document.body.innerText);
+    assert.doesNotMatch(await pageText(), /E2E-SECRET/);
+    for (const label of await screen.$$('button').map((b) => b.getText())) {
+      assert.doesNotMatch(label, /install|enable|disable|sync|remove/i, `unexpected action ${label}`);
+    }
+    assert.equal(await gemini.$('.//tr[th[normalize-space()="demo"]]').isExisting(), false);
+
+    await screen.$('button=Check MCP servers…').click();
+    const confirm = await screen.$('[aria-label="Check MCP servers"]');
+    await confirm.waitForDisplayed();
+    const start = await confirm.$('button=Start servers and check');
+    // A script click is not a user gesture and must not start any MCP server.
+    await browser.execute((element) => element.click(), start);
+    await delay(500);
+    assert.equal(await scanning().isExisting(), false);
+    assert.equal(await confirm.isDisplayed(), true);
+    await start.click();
+    await confirm.waitForDisplayed({ reverse: true });
+    const demo = await gemini.$('.//tr[th[normalize-space()="demo"]]');
+    await demo.waitForDisplayed({ timeout: 20_000 });
+    const demoText = await demo.getText();
+    assert.match(demoText, /not checked \(folder untrusted\)/);
+    assert.match(demoText, /gemini mcp list/);
+    await scanning().waitForExist({ reverse: true, timeout: 20_000 });
+    assert.doesNotMatch(await pageText(), /E2E-SECRET/);
+  });
+
   it('E2E-11 focuses the session selected by the stubbed toast transport', async () => {
     await launch('Toast question', 'generic:waiting');
     const { sessionId: target } = await sessionInfo('Toast question');
@@ -531,6 +588,10 @@ describe('Switchbay desktop journeys', () => {
       await firstRow.$('button=Chain').click();
       await $('[aria-label="Handoff chain"] li.node:first-child').waitForDisplayed();
       await scan(theme, 'handoff board and chain');
+
+      await inventory();
+      await $('section[data-agent="claude"]').waitForDisplayed({ timeout: 20_000 });
+      await scan(theme, 'inventory');
 
       await $('.titlebar nav').$('button=Fleet').click();
       await button('Grid').click();

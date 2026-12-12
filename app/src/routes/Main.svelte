@@ -24,6 +24,7 @@
   import HandoffDialog from '../lib/handoff/Dialog.svelte';
   import HandoffBoard from '../lib/handoff/Board.svelte';
   import FootprintPanel from '../lib/footprint/Panel.svelte';
+  import Inventory from '../lib/inventory/Inventory.svelte';
   import type { HandoffReason } from '../lib/protocol/generated';
   import Settings from '../lib/settings/Settings.svelte';
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
@@ -215,7 +216,6 @@
   }
 
   const screenTitle: Record<string, string> = {
-    inventory: 'Inventory',
     profiles: 'Profiles',
   };
 </script>
@@ -252,6 +252,8 @@
     {:else if $layout.screen === 'handoffs'}
       <main class="workspace"><HandoffBoard handoffs={stores.handoffs} {sessions}
         onjump={(id) => layout.focusSession(id)} onresume={(session) => sessionLaunched(session)} /></main>
+    {:else if $layout.screen === 'inventory'}
+      <main class="workspace"><Inventory inventory={stores.inventory} {sessions} /></main>
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
     {:else if $layout.screen === 'profiles'}

@@ -750,11 +750,15 @@ impl SessionManager {
             std::env::var_os(name).map_or_else(|| PathBuf::from(fallback), PathBuf::from)
         };
         let home = var("USERPROFILE", "C:\\Users\\Default");
-        let claude = profile
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude"));
-        let claude_json = if profile.claude_config_dir.is_some() {
+        let home_dir = |own: Option<&PathBuf>, name: &str, default: PathBuf| {
+            crate::footprint::agent_home(own.map(PathBuf::as_path), name, default)
+        };
+        let (claude, explicit) = home_dir(
+            profile.claude_config_dir.as_ref(),
+            "CLAUDE_CONFIG_DIR",
+            home.join(".claude"),
+        );
+        let claude_json = if explicit {
             claude.join(".claude.json")
         } else {
             home.join(".claude.json")
@@ -762,14 +766,18 @@ impl SessionManager {
         crate::inventory::files::Roots {
             claude,
             claude_json,
-            codex: profile
-                .codex_home
-                .clone()
-                .unwrap_or_else(|| home.join(".codex")),
-            gemini_home: profile
-                .gemini_cli_home
-                .clone()
-                .unwrap_or_else(|| home.clone()),
+            codex: home_dir(
+                profile.codex_home.as_ref(),
+                "CODEX_HOME",
+                home.join(".codex"),
+            )
+            .0,
+            gemini_home: home_dir(
+                profile.gemini_cli_home.as_ref(),
+                "GEMINI_CLI_HOME",
+                home.clone(),
+            )
+            .0,
             home,
             program_data: var("ProgramData", "C:\\ProgramData"),
             repo,
