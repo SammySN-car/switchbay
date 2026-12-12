@@ -210,7 +210,7 @@
     <label>Launch prompt<textarea bind:value={prompt} aria-invalid={!validPrompt}></textarea></label>
     {#if !validPrompt}<p role="status">Use 1–1000 characters with letters, numbers, spaces and safe punctuation. Start with text.</p>{/if}
     <button type="button" disabled={busy || awaiting || !validPrompt} onclick={refresh}>Refresh preview</button>
-    <pre aria-label="Handoff preview">{preview}</pre>
+    <textarea class="preview" aria-label="Handoff preview" readonly rows="8" value={preview}></textarea>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <footer>
@@ -223,6 +223,6 @@
   dialog { width: min(38rem, 90vw); max-height: 90vh; }
   label { display: block; margin-block: .5rem; }
   textarea { display: block; width: 100%; }
-  pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
+  .preview { display: block; inline-size: 100%; max-block-size: 14rem; font-family: ui-monospace, monospace; }
   footer { display: flex; justify-content: flex-end; gap: .4rem; }
 </style>

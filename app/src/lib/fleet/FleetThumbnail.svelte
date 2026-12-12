@@ -52,7 +52,7 @@
   });
 </script>
 
-<pre bind:this={host} aria-label="Terminal preview">{preview}</pre>
+<pre bind:this={host} role="img" aria-label="Terminal preview">{preview}</pre>
 
 <style>
   pre {

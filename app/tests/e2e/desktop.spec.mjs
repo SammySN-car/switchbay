@@ -261,7 +261,7 @@ describe('Switchbay desktop journeys', () => {
     await browser.waitUntil(() => target.isEnabled());
     await target.selectByAttribute('value', 'generic:handoff');
     const preview = await $('[aria-label="Handoff preview"]');
-    await browser.waitUntil(async () => (await preview.getText()).startsWith('# Handoff '));
+    await browser.waitUntil(async () => (await preview.getValue()).startsWith('# Handoff '));
     const dirty = await dialog().$(`.//label[contains(.,"uncommitted changes")]/input`);
     if (await dirty.isExisting()) await dirty.click();
     const launchHandoff = await button('Launch handoff');
@@ -410,5 +410,95 @@ describe('Switchbay desktop journeys', () => {
     });
     await browser.execute((id) => window.__TAURI_INTERNALS__.invoke('e2e_click_toast', { id }), toast.id);
     await browser.waitUntil(async () => (await sidebarSession('Toast question').getAttribute('aria-current')) === 'true');
+  });
+
+  it('E2E-12 audits the desktop views with axe in light and dark themes', async function () {
+    this.timeout(150_000);
+    await launch('Accessibility restore fixture');
+    await stopDaemon();
+    await startDaemon();
+    await browser.reloadSession();
+    const axe = await readFile(new URL('../../node_modules/axe-core/axe.min.js', import.meta.url), 'utf8');
+    assert.equal(await browser.execute(axe + '\nreturn window.axe.version;'), '4.14.1');
+
+    await launch('Accessibility handoff');
+    const quotaName = 'Accessibility quota';
+    await launch(quotaName, 'claude');
+    const quotaSession = await sessionInfo(quotaName);
+    const hook = JSON.parse(await readFile(join(dataDir, 'run', 'sessions', quotaSession.sessionId, 'hook.json'), 'utf8'));
+    const endpoint = new URL(hook.endpoint);
+    assert.equal(endpoint.hostname, '127.0.0.1');
+    const quotaResponse = await fetch(endpoint.href + '/claude/statusline', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: quotaSession.agentSessionId,
+        rate_limits: { five_hour: { used_percentage: 35 } },
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(quotaResponse.status, 200);
+    await quotaResponse.text();
+    await browser.waitUntil(async () => (await $('[aria-label="Quota"]').getText()).includes('35%'));
+    await launch('Accessibility alert', 'generic:waiting');
+    const restore = await $('section[aria-labelledby="restore-heading"]');
+    await restore.waitForDisplayed();
+
+    const violations = [];
+    const scan = async (theme, view) => {
+      const result = await browser.execute(async () => {
+        const { violations } = await window.axe.run(document);
+        return violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')
+          .map(({ id, impact, nodes }) => ({ id, impact, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }));
+      });
+      for (const violation of result) violations.push({ theme, view, ...violation });
+    };
+
+    for (const theme of ['light', 'dark']) {
+      await $('.titlebar').$('button=Settings').click();
+      const appearance = await $('//label[normalize-space(text()[1])="Appearance"]/select');
+      await appearance.selectByAttribute('value', theme);
+      await browser.waitUntil(() => browser.execute((value) => document.documentElement.dataset.theme === value, theme));
+      await scan(theme, 'settings');
+
+      await $('.titlebar nav').$('button=Profiles').click();
+      await $('section[aria-label="Profiles"] article[aria-label="Desktop fixtures"]').waitForDisplayed();
+      await scan(theme, 'profiles');
+
+      await $('.titlebar nav').$('button=Fleet').click();
+      await button('Grid').click();
+      await $('.fleet-card[aria-label="Accessibility handoff"]').waitForDisplayed();
+      await scan(theme, 'fleet grid');
+      await restore.waitForDisplayed();
+      await scan(theme, 'restore banner');
+      await scan(theme, 'quota strip');
+
+      await button('Commands').click();
+      await $('dialog[aria-label="Command palette"][open]').waitForDisplayed();
+      await scan(theme, 'command palette');
+      await dialog().$('button=Close').click();
+
+      await $('.titlebar').$('button=New session').click();
+      await dialog().waitForDisplayed();
+      await scan(theme, 'new session dialog');
+      await dialog().$('button=Cancel').click();
+
+      await focus('Accessibility handoff');
+      await $('.pane-head').$('button=Hand off').click();
+      await dialog().$('textarea[aria-label="Handoff preview"]').waitForDisplayed();
+      await scan(theme, 'handoff dialog');
+      await dialog().$('button=Cancel').click();
+
+      const pendingName = 'Accessibility approval ' + theme;
+      const { card, response } = await requestPermission(pendingName);
+      try {
+        await card.waitForDisplayed();
+        await $('article[aria-label^="Accessibility alert ·"]').$('button=Answer in pane').waitForDisplayed();
+        await scan(theme, 'inbox with pending and alert-only approvals');
+      } finally {
+        await endSession(pendingName);
+        await response;
+      }
+    }
+    assert.deepEqual(violations, [], JSON.stringify(violations, null, 2));
   });
 });

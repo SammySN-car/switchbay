@@ -45,7 +45,8 @@ describe('Chip (FR-202..204)', () => {
     expect(chip.querySelector('.glyph')?.getAttribute('aria-hidden')).toBe('true');
     expect(chip.querySelector('.text')?.textContent).toBe(text);
     expect(chip.querySelector('.timer')?.textContent).toBe('0:42');
-    expect(chip.getAttribute('aria-label')).toMatch(/, 42 seconds/);
+    expect(screen.getByRole('button', { name: `${text} 0:42` })).toBe(chip);
+    expect(container.querySelector('#c1-spoken')?.textContent).toMatch(/, 42 seconds/);
   });
 
   it('marks unseen Done bold and seen Done normal (FR-203)', () => {
@@ -65,7 +66,7 @@ describe('Chip (FR-202..204)', () => {
       stale: true,
     });
     expect(container.querySelector('.badge')?.textContent).toBe('stale');
-    expect(container.querySelector('.chip')?.getAttribute('aria-label')).toBe(
+    expect(container.querySelector('#c1-spoken')?.textContent).toBe(
       'Working, from hook, 3 minutes 20 seconds, stale',
     );
   });
@@ -86,7 +87,7 @@ describe('Chip (FR-202..204)', () => {
     expect(timer()).toBe('1:00');
     await vi.advanceTimersByTimeAsync(3_540_000);
     expect(timer()).toBe('1h 00m');
-    expect(container.querySelector('.chip')?.getAttribute('aria-label')).toBe(
+    expect(container.querySelector('#c1-spoken')?.textContent).toBe(
       'Needs you: question, from bell, 1 hour',
     );
   });
@@ -109,7 +110,7 @@ describe('Chip (FR-202..204)', () => {
 
     await fireEvent.mouseEnter(chip);
     const tip = screen.getByRole('tooltip');
-    expect(chip.getAttribute('aria-describedby')).toBe(tip.id);
+    expect(chip.getAttribute('aria-describedby')).toBe(`c1-spoken ${tip.id}`);
     const items = [...tip.querySelectorAll('li')].map((li) => li.textContent);
     expect(items).toEqual([
       '14:02:11 hook PermissionRequest → Needs you (permission)',

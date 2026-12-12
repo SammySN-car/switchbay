@@ -4,6 +4,11 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### E2E-12 — Desktop accessibility audit (resolved)
+
+- Wave 12 pins `axe-core` 4.14.1 as an app dev dependency from the npm registry. Lockfile integrity is `sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==`.
+- WebDriver audits nine views in light and dark themes. The fix gives terminal thumbnails an image role, names state chips from their visible text with a separate spoken description, and uses a keyboard-focusable read-only field for the handoff preview. The audit uses the full axe rule set and fails on serious or critical violations.
+
 ### R-01 — Profile deletion retains CLI directories
 
 - The editor confirms removal of the Switchbay profile and leaves its config directories and login data in place. This implementation rejects `deleteDirs: true`. Saved sessions or handoffs that still reference a profile block removal of its metadata.
@@ -320,7 +325,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ### U-14 — Themes and accessibility
 
-- E2E-12 stays deferred until the E2E harness task. jsdom exercises named controls, navigation order, theme resolution and contrast token ratios. Fleet coverage now includes keyboard split selection and opening a session, resolving the thin U-06 component coverage.
+- Wave 12 resolves E2E-12. jsdom exercises named controls, navigation order, theme resolution and contrast token ratios. Fleet coverage includes keyboard split selection and opening a session, resolving the thin U-06 component coverage.
 - xterm follows the selected visual theme and exposes a screen-reader control. Daemon OSC theme replies still use the daemon's terminal configuration.
 
 ### U-15 — Restore banner
@@ -336,7 +341,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - The harness resolves the deferrals for E2E-01 (launch and states), E2E-02 (terminal reattach), E2E-03/04 (trusted approval and denial, synthetic and missing-gesture rejection, alert-only card), E2E-05 (waiting order), E2E-06 (handoff), E2E-09 (restore and resume) and E2E-11 (toast click routing with stubbed transport).
 - E2E-07 covers the UI crash path in 13 §6.3. It verifies the same daemon and fake agent processes survive a UI kill and that the restarted UI reattaches. Signed update installation requires release keys and remains a release-runner check.
 - The packaged webview exposed an unbound `requestAnimationFrame` call in U-03. The terminal now schedules with the browser window as the receiver. Tauri also needs an updater configuration at startup, so the harness build supplies the release public-key placeholder with no endpoints until P-02.
-- E2E-12 remains deferred. Doc 13 §6.3 requires axe on every screen, and the pinned dependencies do not include axe.
+- Wave 11 deferred E2E-12 until axe could be pinned. Wave 12 resolves the audit for the nine v0.2 views in both themes.
 
 ### P-01 — NSIS verification and tool downloads
 

@@ -23,24 +23,26 @@
   const unseen = $derived(info.state === 'done' && !info.seen);
 </script>
 
-<button
-  type="button"
-  class="chip state-{info.state}"
-  class:unseen
-  class:stale={info.stale === true}
-  aria-label={chipAriaLabel(info, $now)}
-  aria-describedby={open ? `${id}-tip` : undefined}
-  onmouseenter={() => (open = true)}
-  onmouseleave={() => (open = false)}
-  onfocus={() => (open = true)}
-  onblur={() => (open = false)}
->
-  <span class="glyph" aria-hidden="true">{STATE_GLYPH[info.state]}</span>
-  <span class="text" aria-hidden="true">{chipText(info)}</span>
-  <span class="timer" aria-hidden="true">{formatElapsed($now - info.since)}</span>
-  {#if info.stale}
-    <span class="badge" aria-hidden="true">{STALE_LABEL}</span>
-  {/if}
+<span class="chip-wrapper">
+  <button
+    type="button"
+    class="chip state-{info.state}"
+    class:unseen
+    class:stale={info.stale === true}
+    aria-describedby={open ? `${id}-spoken ${id}-tip` : `${id}-spoken`}
+    onmouseenter={() => (open = true)}
+    onmouseleave={() => (open = false)}
+    onfocus={() => (open = true)}
+    onblur={() => (open = false)}
+  >
+    <span class="glyph" aria-hidden="true">{STATE_GLYPH[info.state]}</span>
+    <span class="text">{chipText(info)}</span>
+    <span class="timer">{formatElapsed($now - info.since)}</span>
+    {#if info.stale}
+      <span class="badge">{STALE_LABEL}</span>
+    {/if}
+  </button>
+  <span id="{id}-spoken" class="visually-hidden">{chipAriaLabel(info, $now)}</span>
   {#if open}
     <span class="tooltip" role="tooltip" id="{id}-tip">
       {#if lines.length === 0}
@@ -54,9 +56,10 @@
       {/if}
     </span>
   {/if}
-</button>
+</span>
 
 <style>
+  .chip-wrapper { position: relative; display: inline-flex; }
   .chip {
     font: inherit;
     background: none;
@@ -65,7 +68,6 @@
     display: inline-flex;
     gap: 0.35em;
     align-items: baseline;
-    position: relative;
     color: var(--sb-state-unknown, inherit);
   }
   .chip.state-starting { color: var(--sb-state-starting, inherit); }

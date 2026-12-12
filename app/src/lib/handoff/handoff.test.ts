@@ -20,7 +20,7 @@ function setup() {
 
 it('previews the package, validates edits and requires dirty confirmation and a trusted launch click', async () => {
   const call = setup();
-  await screen.findByText('# Handoff preview');
+  await screen.findByDisplayValue('# Handoff preview');
   const launch = screen.getByRole('button', { name: 'Launch handoff' }) as HTMLButtonElement;
   expect(launch.disabled).toBe(true);
   await fireEvent.click(screen.getByLabelText(/2 uncommitted/));
@@ -35,7 +35,7 @@ it('previews the package, validates edits and requires dirty confirmation and a 
 
 it('cancels the draft through the handoff API', async () => {
   const call = setup();
-  await screen.findByText('# Handoff preview');
+  await screen.findByDisplayValue('# Handoff preview');
   await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(call).toHaveBeenCalledWith('handoff.cancel', { handoffId: 'hof_test' });
 });
