@@ -1,0 +1,13 @@
+Skipping project agents due to untrusted folder. To enable, ensure that the project root is trusted.
+Ripgrep is not available. Falling back to GrepTool.
+Project hooks disabled because the folder is not trusted.
+Discovered Agent Skills:
+
+antigravity-support [Enabled] [Built-in]
+  Description: Use when the user asks questions, seeks help, or requests instructions related to installing, setting up, or migrating to Antigravity CLI. This skill provides the latest up to date details, requirements, and commands sourced from the official Antigravity CLI documentation.
+  Location:    C:\Users\user\AppData\Roaming\npm\node_modules\@google\gemini-cli\bundle\builtin\antigravity-support\SKILL.md
+
+skill-creator [Enabled] [Built-in]
+  Description: Guide for creating effective skills. This skill should be used when users want to create a new skill (or update an existing skill) that extends Gemini CLI's capabilities with specialized knowledge, workflows, or tool integrations.
+  Location:    C:\Users\user\AppData\Roaming\npm\node_modules\@google\gemini-cli\bundle\builtin\skill-creator\SKILL.md
+

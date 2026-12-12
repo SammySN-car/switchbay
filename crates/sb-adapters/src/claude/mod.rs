@@ -7,6 +7,7 @@ use serde_json::Value;
 pub mod agents_json;
 pub mod files;
 mod hooks;
+pub mod inventory;
 pub mod registry;
 pub mod statusline;
 pub use hooks::{ApprovalPreview, HookOutcome, on_hook};

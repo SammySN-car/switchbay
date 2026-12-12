@@ -264,7 +264,7 @@ struct Subscriber {
 /// One notification to send to `sessions` subscribers after the entry lock is released.
 type Outbox = Vec<(&'static str, Value)>;
 
-const DEFAULT_PROFILE: &str = "prf_default";
+const DEFAULT_PROFILE: &str = DEFAULT_PROFILE_ID;
 
 /// A footprint operation run in the background (`03 §6.24`).
 #[derive(Debug, Clone, Copy)]
@@ -279,6 +279,8 @@ pub struct SessionManager {
     approvals: Broker,
     handoffs: crate::handoff::Service,
     footprint: crate::footprint::Service,
+    /// Profiles with an inventory scan running (`-32050`).
+    inventory_busy: Mutex<HashSet<String>>,
     store: Arc<Store>,
     terminal: Arc<TerminalService>,
     sessions: Mutex<BTreeMap<String, Arc<SessionEntry>>>,
@@ -548,6 +550,7 @@ impl SessionManager {
                 cfg.paths.data_dir.clone(),
                 cfg.config.footprint.clone(),
             ),
+            inventory_busy: Mutex::new(HashSet::new()),
             approvals: Broker::new(
                 Arc::clone(&store),
                 &cfg.config.privacy.redact_patterns,
@@ -626,6 +629,242 @@ impl SessionManager {
             profile_id.to_owned(),
             Some(run_id.to_owned()),
         );
+    }
+
+    /// `agents.<id>` settings: program name, executable names, configured path, env, node opts.
+    fn agent_settings(
+        config: &SwitchbayConfig,
+        agent: AgentId,
+    ) -> (
+        &'static str,
+        &'static [&'static str],
+        &str,
+        &BTreeMap<String, String>,
+        bool,
+    ) {
+        let a = &config.agents;
+        match agent {
+            AgentId::Claude => (
+                "claude",
+                &["claude.exe"],
+                a.claude.path.as_str(),
+                &a.claude.env,
+                a.claude.keep_node_options,
+            ),
+            AgentId::Codex => (
+                "codex",
+                &["codex.exe", "codex.cmd"],
+                a.codex.path.as_str(),
+                &a.codex.env,
+                a.codex.keep_node_options,
+            ),
+            AgentId::Gemini => (
+                "gemini",
+                &["gemini.cmd", "gemini.exe"],
+                a.gemini.path.as_str(),
+                &a.gemini.env,
+                a.gemini.keep_node_options,
+            ),
+            AgentId::Agy => ("agy", &["agy.exe"], a.agy.path.as_str(), &a.agy.env, false),
+            AgentId::Generic => ("generic", &[], "", &a.claude.env, false),
+        }
+    }
+
+    /// Resolves an agent CLI and the environment its inventory commands run with: the session
+    /// environment of `04 §4` (profile variables, credential stripping, `agents.<id>.env`)
+    /// without the per-session Switchbay variables. Gemini runs with
+    /// `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` unset (`05 §4.8`).
+    fn inventory_prepare(
+        &self,
+        agent: AgentId,
+        profile: &ProfileEnv,
+    ) -> Result<crate::inventory::Prepared, String> {
+        let config = &self.cfg.config;
+        let (name, names, path, user_env, keep_node_options) = Self::agent_settings(config, agent);
+        if names.is_empty() {
+            return Err("generic presets have no inventory commands".into());
+        }
+        let configured = (!path.is_empty()).then(|| Path::new(path));
+        let exe = resolve_agent(name, names, configured, &search_env(config))
+            .map_err(|e| format!("{name} is not installed or not found: {}", e.message))?;
+        let base = user_base_environment()?;
+        let mut adapter = AdapterEnv::default();
+        match agent {
+            AgentId::Codex => {
+                adapter.remove = codex::ENV_REMOVE.iter().map(|v| (*v).to_owned()).collect();
+            }
+            AgentId::Gemini => {
+                adapter.remove = super::gemini::ENV_REMOVE
+                    .iter()
+                    .map(|v| (*v).to_owned())
+                    .chain(std::iter::once(
+                        "GEMINI_CLI_SYSTEM_DEFAULTS_PATH".to_owned(),
+                    ))
+                    .collect();
+            }
+            _ => {}
+        }
+        let default_profile = ProfileEnv::default_profile();
+        // agy has no per-pane profiles: it always uses the default account.
+        let profile = if agent == AgentId::Agy {
+            &default_profile
+        } else {
+            profile
+        };
+        let hook_cfg = PathBuf::new();
+        let env = build_session_env(
+            base,
+            &EnvRequest {
+                agent,
+                version: &self.cfg.version,
+                session_id: "inventory",
+                run_id: "inventory",
+                hook_cfg: &hook_cfg,
+                theme: theme(config),
+                keep_node_options,
+                profile,
+                adapter: &adapter,
+                user_env,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let mut env = env.into_block();
+        env.retain(|key, _| {
+            ![
+                "SWITCHBAY_SESSION_ID",
+                "SWITCHBAY_RUN_ID",
+                "SWITCHBAY_AGENT",
+                "SWITCHBAY_HOOK_CFG",
+            ]
+            .iter()
+            .any(|n| key.eq_ignore_ascii_case(n))
+        });
+        Ok(crate::inventory::Prepared { exe, env })
+    }
+
+    fn inventory_roots(
+        profile: &ProfileEnv,
+        repo: Option<PathBuf>,
+    ) -> crate::inventory::files::Roots {
+        let var = |name: &str, fallback: &str| {
+            std::env::var_os(name).map_or_else(|| PathBuf::from(fallback), PathBuf::from)
+        };
+        let home = var("USERPROFILE", "C:\\Users\\Default");
+        let claude = profile
+            .claude_config_dir
+            .clone()
+            .unwrap_or_else(|| home.join(".claude"));
+        let claude_json = if profile.claude_config_dir.is_some() {
+            claude.join(".claude.json")
+        } else {
+            home.join(".claude.json")
+        };
+        crate::inventory::files::Roots {
+            claude,
+            claude_json,
+            codex: profile
+                .codex_home
+                .clone()
+                .unwrap_or_else(|| home.join(".codex")),
+            gemini_home: profile
+                .gemini_cli_home
+                .clone()
+                .unwrap_or_else(|| home.clone()),
+            home,
+            program_data: var("ProgramData", "C:\\ProgramData"),
+            repo,
+        }
+    }
+
+    fn handle_inventory(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
+        if method == "inventory.get" {
+            let p: sb_protocol::InventoryGetParams = parse(params)?;
+            let conn = self
+                .store
+                .read_conn()
+                .map_err(|e| rpc_err(RpcErrorKind::InternalError, e.to_string(), json!({})))?;
+            let repo = p.repo_path.as_deref().map(|r| {
+                Self::canonical_cwd(r)
+                    .map_or_else(|_| r.to_owned(), |c| c.to_string_lossy().into_owned())
+            });
+            let snapshots = sb_store::observe::latest_snapshots(
+                &conn,
+                p.agent,
+                p.profile_id.as_deref(),
+                repo.as_deref(),
+            )
+            .map_err(|e| rpc_err(RpcErrorKind::InternalError, e.to_string(), json!({})))?;
+            return to_value(&sb_protocol::InventoryGetResult { snapshots });
+        }
+        let p: sb_protocol::InventoryScanParams = parse(params)?;
+        let profile = self.load_profile(p.profile_id.as_deref())?;
+        let repo = p
+            .repo_path
+            .as_deref()
+            .map(Self::canonical_cwd)
+            .transpose()?;
+        let agents = match p.agent {
+            Some(AgentId::Generic) => {
+                return Err(invalid_params("agent", "generic presets have no inventory"));
+            }
+            Some(agent) => vec![agent],
+            None => vec![
+                AgentId::Claude,
+                AgentId::Codex,
+                AgentId::Gemini,
+                AgentId::Agy,
+            ],
+        };
+        if !lock(&self.inventory_busy).insert(profile.profile_id.clone()) {
+            return Err(rpc_err(
+                RpcErrorKind::OperationBusy,
+                "an inventory scan is already running for this profile",
+                json!({ "profileId": profile.profile_id }),
+            ));
+        }
+        let operation_id = format!("op_{}", super::ids::new_ulid());
+        let request = crate::inventory::Request {
+            agents,
+            profile_id: profile.profile_id.clone(),
+            repo: repo.clone(),
+            include_health_checks: p.include_health_checks.unwrap_or(false),
+        };
+        let roots = Self::inventory_roots(&profile, repo);
+        let weak = self.weak_self.clone();
+        let id = operation_id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sb-inventory".into())
+            .spawn(move || {
+                let Some(mgr) = weak.upgrade() else { return };
+                let prepare = |agent| mgr.inventory_prepare(agent, &profile);
+                let snapshots = crate::inventory::snapshots(&request, &roots, &prepare, now_ms());
+                let mut outbox = Vec::new();
+                for snapshot in snapshots {
+                    if let Err(error) =
+                        mgr.store.writer().commit(WriteOp::InsertInventorySnapshot {
+                            snapshot: Box::new(snapshot.clone()),
+                        })
+                    {
+                        tracing::warn!(event = "inventory_store_failed", %error);
+                    }
+                    outbox.push((
+                        "inventory.updated",
+                        json!({ "operationId": id, "snapshot": snapshot }),
+                    ));
+                }
+                lock(&mgr.inventory_busy).remove(&profile.profile_id);
+                mgr.broadcast(outbox);
+            });
+        if let Err(error) = spawned {
+            lock(&self.inventory_busy)
+                .remove(&p.profile_id.unwrap_or_else(|| DEFAULT_PROFILE.to_owned()));
+            return Err(rpc_err(
+                RpcErrorKind::InternalError,
+                error.to_string(),
+                json!({}),
+            ));
+        }
+        to_value(&json!({ "operationId": operation_id }))
     }
 
     fn handle_footprint(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
@@ -5360,6 +5599,7 @@ impl SessionManager {
             "footprint.baseline" | "footprint.check" | "footprint.list" => {
                 self.handle_footprint(method, params)
             }
+            "inventory.scan" | "inventory.get" => self.handle_inventory(method, params),
             "worktree.list" => {
                 let p: sb_protocol::WorktreeListParams = parse(params)?;
                 let cwd = Self::canonical_cwd(&p.repo_path)?;

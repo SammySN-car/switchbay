@@ -14,6 +14,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     record_invocation_if_requested("fake-codex", &args)?;
+    if let Some(reply) = sb_testkit::inventory_reply("codex", &args) {
+        print!("{reply}");
+        return Ok(());
+    }
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("SB_TESTKIT_CODEX_ARGV") {
         std::fs::write(path, serde_json::to_vec(&args)?)?;

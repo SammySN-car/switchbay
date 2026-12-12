@@ -60,7 +60,7 @@ pub(crate) struct Roots {
 }
 
 /// Names never opened or descended into (`12 §7.1` rule 2, `11 §6.1` ignore lists).
-fn denied(name: &str, is_dir: bool) -> bool {
+pub(crate) fn denied(name: &str, is_dir: bool) -> bool {
     let n = name.to_ascii_lowercase();
     if is_dir {
         return n.starts_with("antigravity")
@@ -321,7 +321,7 @@ fn open_shared(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn read_capped(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     open_shared(path)?.take(cap).read_to_end(&mut bytes)?;
     Ok(bytes)

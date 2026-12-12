@@ -8,3 +8,4 @@ pub mod codex;
 pub mod detect;
 pub mod gemini;
 pub mod generic;
+pub mod inventory;

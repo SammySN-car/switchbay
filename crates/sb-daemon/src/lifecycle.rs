@@ -288,6 +288,7 @@ impl RpcHandler for DaemonRpcHandler {
                 || m.starts_with("handoff.")
                 || m.starts_with("profile.")
                 || m.starts_with("footprint.")
+                || m.starts_with("inventory.")
                 || matches!(
                     m,
                     "agents.list" | "agents.refresh" | "profile.list" | "worktree.list"

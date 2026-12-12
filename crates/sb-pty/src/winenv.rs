@@ -343,7 +343,21 @@ pub fn run_captured(
     env: Option<&std::collections::BTreeMap<OsString, OsString>>,
     timeout: Duration,
 ) -> std::io::Result<CapturedRun> {
-    run_captured_with_flags(program, args_raw, env, timeout, CREATE_NO_WINDOW)
+    run_captured_with_flags(program, args_raw, env, None, timeout, CREATE_NO_WINDOW)
+}
+
+/// [`run_captured`] in working directory `cwd` (inventory commands run in the repo, `11 §3.1`).
+///
+/// # Errors
+/// Returns an error when the process cannot be started or waited on.
+pub fn run_captured_in(
+    program: &Path,
+    args_raw: &str,
+    env: Option<&std::collections::BTreeMap<OsString, OsString>>,
+    cwd: &Path,
+    timeout: Duration,
+) -> std::io::Result<CapturedRun> {
+    run_captured_with_flags(program, args_raw, env, Some(cwd), timeout, CREATE_NO_WINDOW)
 }
 
 /// Runs a bounded native Claude registry fallback without a console.
@@ -359,6 +373,7 @@ pub fn run_claude_agents(
         program,
         "agents --json",
         Some(env),
+        None,
         Duration::from_secs(10),
         CREATE_NO_WINDOW | DETACHED_PROCESS,
     )
@@ -368,12 +383,16 @@ fn run_captured_with_flags(
     program: &Path,
     args_raw: &str,
     env: Option<&std::collections::BTreeMap<OsString, OsString>>,
+    cwd: Option<&Path>,
     timeout: Duration,
     flags: u32,
 ) -> std::io::Result<CapturedRun> {
     let mut cmd = Command::new(program);
     if !args_raw.is_empty() {
         cmd.raw_arg(args_raw);
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
     }
     if let Some(env) = env {
         cmd.env_clear();

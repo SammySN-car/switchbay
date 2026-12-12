@@ -7,6 +7,7 @@ pub mod diag;
 mod footprint;
 mod git;
 mod handoff;
+mod inventory;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;

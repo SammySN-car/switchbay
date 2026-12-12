@@ -35,6 +35,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     record_invocation_if_requested("fake-agy", &args)?;
+    if let Some(reply) = sb_testkit::inventory_reply("agy", &args) {
+        print!("{reply}");
+        return Ok(());
+    }
 
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
     #[cfg(debug_assertions)]

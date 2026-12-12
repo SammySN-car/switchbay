@@ -2,6 +2,7 @@
 
 pub mod app_server;
 pub mod approvals;
+pub mod inventory;
 pub mod lifecycle;
 pub mod quota;
 pub mod ws;

@@ -24,6 +24,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     record_invocation_if_requested("fake-claude", &args)?;
+    if let Some(reply) = sb_testkit::inventory_reply("claude", &args) {
+        print!("{reply}");
+        return Ok(());
+    }
 
     #[cfg(debug_assertions)]
     if std::env::var_os("SB_TESTKIT_CLAUDE_SIDELOAD_DISABLED").is_some()

@@ -8,6 +8,7 @@ use sb_store::redact::Redactor;
 use serde_json::Value;
 
 pub mod defaults;
+pub mod inventory;
 pub mod osc9;
 pub mod title;
 

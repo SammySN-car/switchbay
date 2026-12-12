@@ -13,6 +13,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     record_invocation_if_requested("fake-gemini", &args)?;
+    if let Some(reply) = sb_testkit::inventory_reply("gemini", &args) {
+        print!("{reply}");
+        return Ok(());
+    }
 
     let mut script_path = std::env::var_os("SWITCHBAY_FAKE_SCRIPT").map(PathBuf::from);
     #[cfg(debug_assertions)]

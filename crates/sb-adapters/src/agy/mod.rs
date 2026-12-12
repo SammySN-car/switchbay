@@ -6,6 +6,7 @@ use sb_protocol::QuotaWindow;
 use sb_state::{ClaimInput, ParsedSignal};
 use serde_json::{Value, json};
 
+pub mod inventory;
 pub mod quota;
 
 pub const SETTINGS: &str = "agy-settings.json";
