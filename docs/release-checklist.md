@@ -1,0 +1,207 @@
+# Release checklist
+
+The manual release checklist named by [13 §11](13-repo-build-release.md#11-release-process), VT-16 ([14 §2](14-implementation-plan.md)) and D-02. Copy sections 1–8 into the release issue for each `vX.Y.Z`, tick each box, and paste real numbers, not "ok". Any unticked **Release blocker** stops the release.
+
+| Field | Value |
+|---|---|
+| Version / tag | |
+| Commit | |
+| Date | |
+| Tester | |
+| Machine (Windows build, x64/arm64, VM or physical) | |
+| Agent versions (`--version`) | Claude Code: · Codex CLI: · Antigravity CLI: · Gemini CLI: |
+
+## 1. Automated gates (release blocker)
+
+Run on the tagged commit. Paste the totals.
+
+- [ ] `cargo fmt --check`
+- [ ] `cargo clippy --workspace --all-targets --offline -- -D warnings`: 0 warnings
+- [ ] `cargo deny --offline check`: advisories, bans, licenses, sources ok
+- [ ] `cargo test --workspace --offline --no-fail-fast -- --test-threads=1` from **PowerShell**: ___ passed / ___ failed / ___ ignored
+- [ ] The same from **Git Bash**: ___ / ___ / ___
+- [ ] `pnpm -C app test` (vitest): ___ passed; `pnpm -C app check`: 0 errors; `pnpm -C app lint`: clean
+- [ ] `pnpm -C app e2e` (E2E-01 … E2E-12, including the axe audit): ___ / ___
+- [ ] `./scripts/policy-lint.ps1`: `policy-lint: ok` (VT-15)
+- [ ] `cargo test -p sb-daemon policy`: 6 passed (VT-15)
+- [ ] CI run on the tag is green, including `pnpm audit --prod` (or each finding waived below with a reason)
+- [ ] `release.yml` dry run (VT-14) produced the NSIS installer, `SHA256SUMS` and attestations; `python scripts/test-release-workflow.py` passes
+- [ ] Performance suite `tests/perf` meets NFR-001 … NFR-012 (V-01); paste the report path
+- [ ] No new temp folders (`sb-*`, `switchbay-*`) and no stray `switchbayd`, `OpenConsole` or fake-agent processes after the runs
+
+Waivers (`pnpm audit`, advisories): ___
+
+## 2. Security checklist ([12 §6](12-security-privacy.md#6-security-checklist-for-releases))
+
+| Check | Where it is proven | ✔ |
+|---|---|---|
+| `cargo deny` clean; RustSec advisories (`cargo deny check advisories` covers `cargo audit`); `pnpm audit --prod` clean or waived | section 1 | [ ] |
+| No new Tauri capability without review | `app/src/lib/security/capabilities.test.ts` pins the permission list, CSP and plugin list. A change there needs a reviewer's note here: ___ | [ ] |
+| Hook receiver: wrong nonce, Origin present, wrong Host, oversize body, non-JSON → rejected | `crates/sb-hookd/src/tests.rs` | [ ] |
+| Pipe: bad token, no hello, oversized frame, second-instance squat | `crates/sb-ipc/tests/ipc_conformance.rs` IPC-01, IPC-02, IPC-05 | [ ] |
+| Footprint test with fake agents | `crates/sb-testkit/tests/z01_footprint.rs` (VT-12) | [ ] |
+| No outbound connections with updates off (NFR-016) | `crates/sb-testkit/tests/v03_network.rs`, plus the manual check in section 4.8 | [ ] |
+| Log field allowlist | `sb-daemon/src/logging.rs` `allowlist_drops_forbidden_fields_and_keeps_allowed_ids` | [ ] |
+| Release artifacts signed: updater signature always, Authenticode when available; `SHA256SUMS` and attestations published | section 3 | [ ] |
+| Vendor-terms policy (VT-15) passes; README disclaimer present (12 §7.2) | section 1 and `policy_ui_login_wording_and_readme_disclaimer` | [ ] |
+
+## 3. Artifacts and signing ([13 §9](13-repo-build-release.md#9-signing))
+
+- [ ] `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json` is the real release key, not `SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER`. The private key and its password live only in the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets, never in the repo or on a shared drive.
+- [ ] The release ran on GitHub-hosted runners with no cache.
+- [ ] The draft release has: NSIS `.exe`, MSI (once P-04 lands), `latest.json`, the `.sig`, `SHA256SUMS`, provenance attestation.
+- [ ] `Get-FileHash <installer> -Algorithm SHA256` matches the `SHA256SUMS` line.
+- [ ] `gh attestation verify <installer> --repo switchbay-app/switchbay` succeeds.
+- [ ] The updater accepts the new `latest.json` from the previous release, and an altered signature is refused (SC-R02).
+- [ ] Authenticode: not yet (README SmartScreen text present) / signed by SignPath (V-04). Microsoft's `conpty.dll` and `OpenConsole.exe` keep Microsoft's signatures.
+- [ ] NSIS installer ≤ 25 MB (NFR-015): ___ MB.
+
+## 4. VT-16: real-agent matrix (release blocker)
+
+### 4.1 Safety rules (read before starting)
+
+These come from AGENTS.md and [12 §7.1](12-security-privacy.md#71-rules) and are not optional.
+
+- Use a **clean Windows 11 VM** with test accounts where possible ([13 §11](13-repo-build-release.md#11-release-process) step 3). On a developer's own machine, Claude Code and Codex run **only** with throwaway `CLAUDE_CONFIG_DIR` and `CODEX_HOME` folders created for this run, and Gemini CLI with a throwaway `GEMINI_CLI_HOME` and an API key; agy cannot be pointed at another folder, so agy uses the tester's own account. Write down the throwaway folders here: ___
+- **The tester signs in** inside each vendor CLI. Switchbay, scripts and any assisting agent never type, read, copy or store passwords, API keys, tokens or login codes, and never open credential files.
+- **The tester clicks every Allow / Deny.** Nothing is auto-approved and no bypass flag (`--dangerously-skip-permissions`, `--yolo`, `--full-auto`, approval policy `never`, …) is passed.
+- Take a footprint baseline of the default profile **before** the first agent launch (J6 step 1) and keep it until the end.
+- Use a scratch git repository (for example `C:\vt16\shop` with a few commits), never a real project.
+- Afterwards: delete the throwaway folders, the scratch repo and the test worktrees; the agy session history stays with the tester's account.
+
+### 4.2 Matrix
+
+Tick a cell when the expected behaviour is seen; write the deviation otherwise. `n/a` cells are not part of that agent's design. "Partial" is allowed only where marked, with the reason written down.
+
+| Journey ([01 §3](01-product-spec.md#3-user-journeys)) | Claude Code | Codex CLI | Antigravity CLI | Gemini CLI (API key) |
+|---|---|---|---|---|
+| **J1.1** Fleet shows sessions with chip, source, cwd, branch, agent, profile | [ ] | [ ] | [ ] | [ ] |
+| **J1.2** New session in a new worktree: `Starting · process` → `Idle` from the agent's own source | [ ] `Idle · hook` | [ ] app-server | [ ] `status_cmd` | [ ] hook / title |
+| **J1.3** Typing a prompt moves the chip to `Working` | [ ] | [ ] | [ ] | [ ] |
+| **J1.4** A permission prompt turns the chip amber (`Needs you · permission`), toast and inbox badge appear | [ ] | [ ] | [ ] | [ ] |
+| **J1.5** Ctrl+Shift+J jumps to the oldest waiting session | [ ] | [ ] | [ ] | [ ] |
+| **J1.6** Finished turn shows `Done` (bold, unseen), then `Idle` after focus and typing | [ ] | [ ] | [ ] | [ ] |
+| **J1.7** Close and reopen the window: agents keep running, panes reattach with scrollback | [ ] | [ ] | [ ] | [ ] |
+| **J2** Inbox card with tool, full command, cwd, age | [ ] | [ ] | [ ] alert-only | [ ] alert-only |
+| **J2** Allow once from the inbox; the agent proceeds; History says "Allowed once by you" | [ ] | [ ] | n/a | n/a |
+| **J2** Deny from the inbox; the agent's own prompt closes | [ ] | [ ] TUI prompt dismissed | n/a | n/a |
+| **J2** Alert-only card says "can only be answered in its pane" and **Jump to pane** works | n/a | [ ] (TUI mode only) | [ ] | [ ] |
+| **J2** Ignored card turns into "Answer in pane" after 20 s or on pane focus; the native dialog answers | [ ] | n/a | n/a | n/a |
+| **J3** Limit hit → `Error · rate limit`, quota strip at 100 %, **Hand off…** banner. *Partial allowed*: a real rate limit cannot be forced; if none occurs, start the handoff from the session menu with reason `manual` and note "J3 partial: no real limit" | [ ] / partial | [ ] / partial | [ ] / partial | n/a |
+| **J3** Handoff dialog: target picker, preview of `HANDOFF.md` (last message, git status, diff stat, branch, HEAD), dirty-tree notice | [ ] Claude→Codex | | [ ] Claude→agy | |
+| **J3** Launch writes `.switchbay/handoffs/hof_…/HANDOFF.md` + `meta.json`; the target starts in the same worktree with the fixed prompt; board and chain view update | [ ] Claude→Codex | | [ ] Claude→agy | |
+| **J4** Resume source creates a return package (`resume_back`) and resumes the original conversation; chain `Claude → Codex → Claude` | [ ] | [ ] | | |
+| **J5** Second profile: launching creates the empty folder after confirmation; the CLI asks to sign in inside the pane; the button says "Open <CLI> to sign in" | [ ] | [ ] | n/a (one account) | [ ] |
+| **J5** Quota strip shows one row per profile from that profile's sessions | [ ] statusline | [ ] app-server | [ ] title / `agy usage` | n/a (no quota source) |
+| **J6** Footprint **Check now** after all runs: "0 changes attributable to Switchbay" | [ ] | [ ] | [ ] (SC-A04) | [ ] |
+| **J6** Inventory lists MCP servers, plugins, skills, hooks and instruction files from the agent's own list commands | [ ] | [ ] | [ ] | [ ] |
+
+### 4.3 Capability table texts ([16](16-runtime-self-checks.md))
+
+Open **About** (title bar; the *About / Diagnostics* screen, section *Detected agents*) and copy the capability text shown for each agent, after at least one run of it. A fallback text is not a failure by itself; write the reason and check that the fallback behaviour matches 16.
+
+| Check | Expected pass text | Seen |
+|---|---|---|
+| SC-H01 | `Console host: OpenConsole <version> (bundled, passthrough)` | |
+| SC-H02 | `Passthrough mode: on` | |
+| SC-H03 | `OSC 7501: active` / `not used by this agent run` | |
+| SC-H04 | `Launch: node-direct (<script>)` or `native exe via npm shim` | |
+| SC-H06 | `Ctrl+Break: available` | |
+| SC-H08 | `Payload: verified` | |
+| SC-C01 / C02 | `Hooks: http (127.0.0.1)` | |
+| SC-C03 | `Injection: --plugin-dir + --settings` | |
+| SC-C04 | `Approvals: answer from inbox (native dialog stays live)` or the 20 s text | |
+| SC-C05 | `Allow for session: available` | |
+| SC-C06 / C07 | `Session registry: sessions/<pid>.json`; `Agent list: …` | |
+| SC-C08 | `Folder trust: trusted` / `Claude will ask in the pane` | |
+| SC-C09 / C10 | `Quota: Claude statusline`; `Statusline chain: …` | |
+| SC-C11 | `Shift+Enter: newline (Ctrl+J)` | |
+| SC-C12 | `Login storage: in this profile (file)` / `OS credential store` | |
+| SC-X01 | `Codex mode: app-server (pinned 0.174.0)` or `TUI only (version <v> not pinned)` | |
+| SC-X02 / X03 | `Codex transport: unix socket` / `ws loopback (token)` | |
+| SC-X06 | `Codex approvals: answer from inbox` | |
+| SC-X11 | `Codex status: OSC 7501 + OSC 9` | |
+| SC-X12 | `Shift+Enter: newline (ESC CR)` | |
+| SC-G01 | `Gemini hooks: injected` | |
+| SC-G02 / G03 | `Gemini status: hooks + title`; `Window-title status: on` | |
+| SC-G04 | `Gemini OSC 9: on` | |
+| SC-G06 | `Login storage: in this profile` / `env-based` | |
+| SC-A01 | `agy flags: complete` | |
+| SC-A02 | `agy status: title relay` | |
+| SC-A03 | `agy OSC 7501: auto` / `forced on` | |
+| SC-A04 | `agy injection: --settings` | |
+| SC-A05 | `agy resume: by id` | |
+| SC-P01 | `<preset>: <version>` for each enabled preset | |
+| SC-R01 | `Footprint: ok (<time>)` | |
+
+### 4.4 Codex pin
+
+- [ ] `codex --version` equals the pinned app-server version, or the release notes say which Codex versions run in TUI-only mode.
+
+### 4.5 Keyboard and screen reader (NFR-017, V-02)
+
+- [ ] The tester completes J1 steps 2–5 and J2 Allow/Deny with the keyboard only.
+- [ ] With Narrator (or NVDA), the fleet chips, inbox cards and dialogs announce their state and controls; new waiting sessions are announced once.
+
+### 4.6 Install and uninstall (VT-14, P-05)
+
+- [ ] Interactive install to `%LOCALAPPDATA%\Programs\Switchbay` without admin; Start-menu shortcut; toasts show the app name.
+- [ ] "Start Switchbay daemon at login" stays off unless ticked.
+- [ ] Update from the previous release through the updater.
+- [ ] Interactive uninstall asks before stopping live sessions and offers "Also delete my Switchbay data" unticked by default.
+- [ ] Silent install never starts the app; silent uninstall `/S` shows no dialog, exits 0 and keeps `%LOCALAPPDATA%\Switchbay` (removed only with `/PURGE`).
+- [ ] After uninstall, the HKCU Run value is gone and no Switchbay process remains.
+
+### 4.7 Vendor terms and naming (NFR-026)
+
+- [ ] No vendor logos; agent icons are generic glyphs with text labels.
+- [ ] No vendor name in the product, feature or package names (`policy-lint` covers manifests; review screens and release notes by eye).
+- [ ] README carries the 12 §7.2 disclaimer and the SmartScreen text of 13 §9; About and Profiles carry the short disclaimer.
+- [ ] Login buttons read "Open <CLI> to sign in".
+
+### 4.8 Network (NFR-016)
+
+- [ ] With `updates.check` off (Settings, section *updates*), run J1 for a few minutes and list Switchbay's sockets: `Get-NetTCPConnection -OwningProcess (Get-Process switchbayd, Switchbay).Id | Where-Object RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::'` returns nothing. The agents' own connections are not Switchbay's and are not counted.
+
+## 5. D-02: names and trademark (before the first public announcement)
+
+### 5.1 Trademark check (manual)
+
+Search "Switchbay" (and "Switch bay") in classes 9 and 42. The automated search of 2026-12-09 ([signing-and-terms.md §3](../research_notes/Unknowns%20resolution/signing-and-terms.md#3-name-availability-switchbay-checked-2026-12-09)) was inconclusive: it found no "Switchbay" mark; the nearest were SWITCHBASE, SwitchBee and SwitchBot.
+
+| Register | URL | Date | Checked by | Result (marks found, classes, status) |
+|---|---|---|---|---|
+| USPTO Trademark Search | https://tmsearch.uspto.gov/ | | | |
+| WIPO Global Brand Database | https://branddb.wipo.int/ | | | |
+| EUIPO eSearch plus | https://euipo.europa.eu/eSearch/ | | | |
+
+Decision (go / rename / ask counsel): ___
+
+### 5.2 Name reservation
+
+| Name | Registry | Placeholder | Owner account | Done |
+|---|---|---|---|---|
+| `switchbay` | crates.io | 0.0.0 | | [ ] |
+| `switchbay-daemon` | crates.io | 0.0.0 | | [ ] |
+| `switchbay-hook` | crates.io | 0.0.0 | | [ ] |
+| `switchbay` | npm | 0.0.0 | | [ ] |
+| `switchbay-app` | GitHub organisation | — | | [ ] |
+
+The workspace crates are `publish = false`; the placeholders are separate, empty packages published by a maintainer by hand.
+
+## 6. Distribution (from v0.2, D-01)
+
+- [ ] winget manifest PR (`Switchbay.Switchbay`, nullsoft, user scope, `InstallerUrl` = the GitHub asset URL) opened by the release automation.
+- [ ] Scoop bucket `switchbay-app/scoop-bucket` manifest updated (silent `/S` install, autoupdate block).
+
+## 7. Publish
+
+- [ ] Release notes: changes, agent compatibility matrix ([05 §6](05-agent-adapters.md#6-capability-table-published)), the VT-16 results summary, known fallbacks, docs changelog.
+- [ ] Publish the draft; `latest.json` is live; the previous release's updater sees the update.
+
+## 8. Sign-off
+
+| Role | Name | Date |
+|---|---|---|
+| Tester (VT-16) | | |
+| Approver | | |
