@@ -4,6 +4,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### R-01 — Profile deletion retains CLI directories
+
+- The editor confirms removal of the Switchbay profile and leaves its config directories and login data in place. This implementation rejects `deleteDirs: true`. Saved sessions or handoffs that still reference a profile block removal of its metadata.
+
 ### X-04 — Codex quota bucket key
 
 - **Resolved (05 §3.5E / 11 §1).** Prefer the reported `limitId`, then the enclosing `rateLimitsByLimitId` key, then `codex` for an unnamed standalone snapshot. Each bucket retains separate primary and secondary windows. The app-server fake verifies the initial read, limit update, and thread token totals.
@@ -22,7 +26,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-16 — Gemini status and consumer-login follow-up
 
 - **Spec references.** [05 §4.1–4.5](05-agent-adapters.md#4-gemini-cli-adapter), [SC-G06 and SC-G07](16-runtime-self-checks.md#5-gemini-cli).
-- **Current behavior.** Gemini launches with native hooks and alert-only approval claims. The consumer-account check issues the specified launch notice and allows the session to start. Eligibility-error classification and the handoff action remain open. The per-profile file-storage environment is applied. SC-G06's post-turn storage report still needs profile diagnostics wiring.
+- **Current behavior.** Gemini launches with native hooks and alert-only approval claims. The consumer-account check issues the specified launch notice and allows the session to start. Eligibility-error classification and the handoff action remain open. The per-profile file-storage environment is applied. R-01 reports SC-G06 after `AfterAgent` through existence checks and profile diagnostics.
 
 ### C-15 — Codex TUI mode and follow-up checks
 
@@ -37,7 +41,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### U-06 — Fleet E2E and profile names
 
 - **Spec references.** [FR-201 and FR-207](01-product-spec.md#42-monitor-dashboard-m2), [U-06](14-implementation-plan.md#44-ui-u).
-- **Status.** E2E-01 remains deferred until the E2E harness task. The grid uses profile IDs for custom profile labels until profile listing is wired. The default profile is labelled Default.
+- **Status.** Wave 11 resolved E2E-01. R-01 resolves custom grid profile labels through `profile.list`. The default profile is labelled Default.
 
 ### E2E-02 — deferred
 

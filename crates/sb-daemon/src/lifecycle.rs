@@ -286,6 +286,7 @@ impl RpcHandler for DaemonRpcHandler {
             }
             m if m.starts_with("session.")
                 || m.starts_with("handoff.")
+                || m.starts_with("profile.")
                 || matches!(
                     m,
                     "agents.list" | "agents.refresh" | "profile.list" | "worktree.list"

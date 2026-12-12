@@ -28,6 +28,8 @@
   import { STATE_LABEL } from '../lib/layout/states';
   import RestoreBanner from '../lib/restore/Banner.svelte';
   import UpdateBanner from '../lib/settings/UpdateBanner.svelte';
+  import Profiles from '../lib/profiles/Profiles.svelte';
+  import { refreshProfiles } from '../lib/profiles/state';
   import pkg from '../../package.json';
 
   let {
@@ -93,6 +95,7 @@
   }
 
   onMount(() => {
+    if (isTauri()) void refreshProfiles();
     const unsubscribe = layout.subscribe(({ focused }) => {
       if (focused && !cycling) mru = [focused, ...mru.filter((id) => id !== focused)];
     });
@@ -247,6 +250,8 @@
         ontimeline={(id) => timelineId = id} onhandoff={handoff} />
     {:else if $layout.screen === 'inbox'}
       <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
+    {:else if $layout.screen === 'profiles'}
+      <main class="workspace"><Profiles onlaunch={sessionLaunched} onchange={refreshProfiles} /></main>
     {:else if $layout.screen === 'settings'}
       <main class="workspace"><Settings /></main>
     {:else if $layout.screen === 'diagnostics'}

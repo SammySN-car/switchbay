@@ -9,6 +9,7 @@ mod handoff;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;
+mod profiles;
 mod quota;
 pub mod selfcheck;
 pub mod session;

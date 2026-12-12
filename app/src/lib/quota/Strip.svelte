@@ -4,6 +4,7 @@
   import { AGENT_LABEL } from '../layout/quota';
   import { now } from '../fleet/ticker';
   import { agentProfileKey } from '../stores';
+  import { profilesById } from '../profiles/state';
   import { rpc } from '../rpc';
 
   let { quota, sessions }: {
@@ -84,8 +85,12 @@
     <span class="muted">Quota: no data yet</span>
   {:else}
     {#each entries as entry (`${entry.agent}:${entry.profileId}`)}
+      {@const account = $profilesById[entry.profileId]}
       <div class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}>
-        <strong>{AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` (${entry.profileId})`}</strong>
+        <strong style:border-inline-start={account ? `3px solid ${account.color}` : undefined}
+          style:padding-inline-start={account ? '0.35rem' : undefined}>
+          {AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` (${account?.name ?? entry.profileId})`}
+        </strong>
         {#if entry.status === 'warn' || entry.status === 'limit'}
           <span>{entry.status === 'warn' ? 'Near limit' : 'Limit'}</span>
         {/if}

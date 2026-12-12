@@ -216,7 +216,7 @@ pub struct StoredProfile {
 pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT profile_id, name, color, claude_config_dir, codex_home, gemini_cli_home,
-                is_default, created_at FROM profiles ORDER BY is_default DESC, name, profile_id",
+                is_default, created_at, keep_env_json FROM profiles ORDER BY is_default DESC, name, profile_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(sb_protocol::Profile {
@@ -228,9 +228,36 @@ pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, Sto
             gemini_cli_home: row.get(5)?,
             is_default: row.get(6)?,
             created_at: row.get(7)?,
+            keep_env: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(8)?)
+                .ok()
+                .map(|names| {
+                    names
+                        .into_iter()
+                        .filter(|name| {
+                            !name.is_empty()
+                                && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .filter(|names| !names.is_empty()),
+            claude_login_storage: None,
+            gemini_login_storage: None,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Returns whether saved sessions or handoffs still reference the profile.
+///
+/// # Errors
+/// Returns a store error if SQLite cannot query the references.
+pub fn profile_referenced(conn: &Connection, profile_id: &str) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE profile_id = ?1
+                       UNION ALL SELECT 1 FROM handoffs WHERE target_profile_id = ?1)",
+        [profile_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Reads one profile (`session.launch` `profileId`, `03 §6.6`).

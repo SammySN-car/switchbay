@@ -232,7 +232,9 @@ interface Handoff {
 }
 
 interface Profile { profileId: string; name: string; color: string;
-  claudeConfigDir?: string; codexHome?: string; geminiCliHome?: string; isDefault: boolean; createdAt: number }
+  claudeConfigDir?: string; codexHome?: string; geminiCliHome?: string;
+  keepEnv?: string[]; claudeLoginStorage?: string; geminiLoginStorage?: string;
+  isDefault: boolean; createdAt: number }
 
 interface AgentInfo {
   agent: AgentId; presetId?: string; displayName: string;

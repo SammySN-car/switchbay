@@ -1608,6 +1608,14 @@ impl SessionManager {
                     }),
                 ));
             }
+            if (inner.summary.agent == AgentId::Gemini && event.name == "AfterAgent")
+                || (inner.summary.agent == AgentId::Claude
+                    && event.name == "Notification"
+                    && event.payload["notification_type"] == "auth_success")
+            {
+                self.profile_login_check(&mut inner.summary, run_id, at);
+                changed = true;
+            }
             if changed {
                 self.persist_session(&inner);
                 outbox.push(("session.updated", json!({ "session": inner.summary })));
@@ -1615,6 +1623,44 @@ impl SessionManager {
             outbox
         };
         self.broadcast(outbox);
+    }
+
+    fn profile_login_check(&self, summary: &mut SessionSummary, run_id: &str, at: i64) {
+        if summary.profile_id == DEFAULT_PROFILE_ID {
+            return;
+        }
+        let Some(version) = &summary.agent_version else {
+            return;
+        };
+        let (scope, check) = match summary.agent {
+            AgentId::Claude => (SelfCheckScope::Claude, "SC-C12"),
+            AgentId::Gemini => (SelfCheckScope::Gemini, "SC-G06"),
+            _ => return,
+        };
+        let Some(on_disk) =
+            crate::profiles::storage_check(&self.store, &summary.profile_id, summary.agent)
+        else {
+            return;
+        };
+        let _ = SelfCheckCache::load(&self.cfg.paths.cache_dir()).record_flag(
+            scope,
+            version,
+            check,
+            &format!("loginStorage:{}", summary.profile_id),
+            Some(on_disk),
+            at,
+            Some(&summary.session_id),
+            Some(run_id),
+            Some(&self.store),
+        );
+        summary.capabilities.self_checks.insert(
+            check.into(),
+            if on_disk {
+                SelfCheckStatus::Pass
+            } else {
+                SelfCheckStatus::Fallback
+            },
+        );
     }
 
     fn record_approval_check(
@@ -4394,6 +4440,9 @@ impl SessionManager {
             let Some(mut run) = inner.run.take() else {
                 return;
             };
+            if inner.summary.agent == AgentId::Claude {
+                self.profile_login_check(&mut inner.summary, &run.run_id, at);
+            }
             if retryable_exit && matches!(cause, EndCause::Exit) {
                 inner.startup_retry = run.startup_retry.take();
             }
@@ -4972,6 +5021,49 @@ impl SessionManager {
         Ok(())
     }
 
+    fn handle_profile(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
+        match method {
+            "profile.list" => {
+                let cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
+                let profiles = crate::profiles::list(&self.store)?
+                    .into_iter()
+                    .map(|profile| crate::profiles::with_checks(profile, &cache))
+                    .collect();
+                to_value(&sb_protocol::ProfileListResult { profiles })
+            }
+            "profile.create" | "profile.update" | "profile.delete" => {
+                let _gate = self
+                    .session_start_gate
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                match method {
+                    "profile.create" => {
+                        let profile = crate::profiles::create(
+                            &self.store,
+                            &self.cfg.paths.data_dir,
+                            parse(params)?,
+                        )?;
+                        to_value(&sb_protocol::ProfileResult { profile })
+                    }
+                    "profile.update" => {
+                        let params: sb_protocol::ProfileUpdateParams = parse(params)?;
+                        let live = self
+                            .summaries()
+                            .iter()
+                            .any(|session| session.profile_id == params.profile_id && session.live);
+                        let profile = crate::profiles::update(&self.store, params, live)?;
+                        to_value(&sb_protocol::ProfileResult { profile })
+                    }
+                    _ => {
+                        crate::profiles::delete(&self.store, parse(params)?)?;
+                        Ok(json!({}))
+                    }
+                }
+            }
+            _ => unreachable!("profile handler called with an unrelated method"),
+        }
+    }
+
     /// Dispatches `session.*` methods other than `session.timeline`.
     ///
     /// # Errors
@@ -4989,19 +5081,8 @@ impl SessionManager {
                     ),
                 })
             }),
-            "profile.list" => {
-                let profiles = self
-                    .store
-                    .read_conn()
-                    .and_then(|conn| sb_store::queries::list_profiles(&conn))
-                    .map_err(|_| {
-                        rpc_err(
-                            RpcErrorKind::InternalError,
-                            "could not list profiles",
-                            json!({}),
-                        )
-                    })?;
-                to_value(&sb_protocol::ProfileListResult { profiles })
+            "profile.list" | "profile.create" | "profile.update" | "profile.delete" => {
+                self.handle_profile(method, params)
             }
             "worktree.list" => {
                 let p: sb_protocol::WorktreeListParams = parse(params)?;

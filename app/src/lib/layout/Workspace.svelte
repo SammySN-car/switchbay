@@ -6,6 +6,7 @@
   import FleetGrid from '../fleet/FleetGrid.svelte';
   import TerminalPane from '../term/TerminalPane.svelte';
   import { MAX_SPLIT, type LayoutMode, type LayoutStore } from './layout';
+  import { profilesById } from '../profiles/state';
   import { AGENT_LABEL } from './quota';
 
   let {
@@ -65,9 +66,13 @@
   </div>
 
   {#snippet pane(s: SessionSummary)}
+    {@const account = $profilesById[s.profileId]}
     <section class="pane" aria-label={header(s)}>
       <div class="pane-head">
         <span class="title">{header(s)}</span>
+        {#if account && s.profileId !== 'prf_default'}
+          <span style:border-inline-start={`3px solid ${account.color}`} style:padding-inline-start="0.35rem">{account.name}</span>
+        {/if}
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
         {#if ontimeline}<button type="button" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
         {#if onhandoff}<button type="button" onclick={() => onhandoff?.(s.sessionId)}>Hand off</button>{/if}

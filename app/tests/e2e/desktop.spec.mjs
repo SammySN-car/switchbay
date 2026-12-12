@@ -306,6 +306,44 @@ describe('Switchbay desktop journeys', () => {
     assert.equal((await sessionInfo('Build')).pid, before.pid);
   });
 
+  it('E2E-08 creates a named profile and opens the fake CLI in that account', async () => {
+    await $('.titlebar nav').$('button=Profiles').click();
+    const profilePanel = await $('section[aria-label="Profiles"]');
+    await profilePanel.waitForDisplayed();
+    await profilePanel.$('button=New profile').click();
+    let form = await $('form[aria-label="New profile"]');
+    await form.$('input[required]').setValue('E2E Account');
+    await form.$('button=Save profile').click();
+    const account = await $('article[aria-label="E2E Account"]');
+    await account.waitForDisplayed();
+    await account.$('button[aria-label="Edit E2E Account"]').click();
+    form = await $('form[aria-label="Edit profile"]');
+    await form.$('input[required]').setValue('E2E Studio');
+    await form.$('button=Save profile').click();
+    const studio = await $('article[aria-label="E2E Studio"]');
+    await studio.waitForDisplayed();
+    const workingFolder = await $('//label[contains(.,"Working folder for sign-in panes")]/input');
+    await workingFolder.setValue(workDir);
+    const signIn = await studio.$('button=Open Claude Code to sign in');
+    const sessions = () => browser.execute(async () => (await window.__TAURI_INTERNALS__.invoke('rpc', {
+      method: 'session.list', params: {},
+    })).sessions.map(({ sessionId, profileId, agent }) => ({ sessionId, profileId, agent })));
+    const before = await sessions();
+    await browser.execute((element) => element.click(), signIn);
+    assert.deepEqual(await sessions(), before);
+    await signIn.click();
+    await browser.waitUntil(async () => (await sessions()).some(({ profileId, agent }) => agent === 'claude' && profileId !== 'prf_default'));
+    const launched = (await sessions()).find(({ profileId, agent }) => agent === 'claude' && profileId !== 'prf_default');
+    const config = join(dataDir, 'profiles', 'E2E Account', 'claude');
+    const profiles = await browser.execute(async () => (await window.__TAURI_INTERNALS__.invoke('rpc', {
+      method: 'profile.list', params: {},
+    })).profiles);
+    assert.equal(profiles.find(({ profileId }) => profileId === launched.profileId)?.claudeConfigDir, config);
+    await browser.execute((sessionId) => window.__TAURI_INTERNALS__.invoke('rpc', {
+      method: 'session.kill', params: { sessionId },
+    }), launched.sessionId);
+  });
+
   it('E2E-09 offers native resume after a daemon crash and restart', async () => {
     await stopDaemon();
     await startDaemon();

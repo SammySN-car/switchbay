@@ -34,6 +34,13 @@ pub enum WriteOp {
 
     /// Inserts or updates a profile row (`10 §3`). `keep_env_json` holds credential variable
     /// **names** only; values are never stored (`04 §4` step 6, `12 §7.1` rule 3).
+    DeleteProfile {
+        profile_id: String,
+    },
+    UpdateProfile {
+        profile: sb_protocol::Profile,
+        updated_at: i64,
+    },
     UpsertProfile {
         profile_id: String,
         name: String,
@@ -471,6 +478,34 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                 "UPDATE approvals SET status='expired',resolved_at=?1,resolved_by='daemon'
                  WHERE status='pending'",
                 [at],
+            )?;
+        }
+        WriteOp::DeleteProfile { profile_id } => {
+            conn.execute(
+                "DELETE FROM profiles WHERE profile_id = ?1 AND is_default = 0",
+                [profile_id],
+            )?;
+        }
+        WriteOp::UpdateProfile {
+            profile,
+            updated_at,
+        } => {
+            let keep_env_json =
+                serde_json::json!(profile.keep_env.as_deref().unwrap_or_default()).to_string();
+            conn.execute(
+                "UPDATE profiles SET name = ?1, color = ?2, claude_config_dir = ?3,
+                 codex_home = ?4, gemini_cli_home = ?5, keep_env_json = ?6, updated_at = ?7
+                 WHERE profile_id = ?8 AND is_default = 0",
+                params![
+                    profile.name,
+                    profile.color,
+                    profile.claude_config_dir,
+                    profile.codex_home,
+                    profile.gemini_cli_home,
+                    keep_env_json,
+                    updated_at,
+                    profile.profile_id
+                ],
             )?;
         }
         WriteOp::UpsertProfile {

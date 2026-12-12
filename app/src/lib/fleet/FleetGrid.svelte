@@ -3,6 +3,7 @@
   import { readable, type Readable } from 'svelte/store';
   import type { QuotaEntry, SessionSummary, StateClaimRecord, TimelineEvent } from '../protocol/generated';
   import type { LayoutStore } from '../layout/layout';
+  import { profilesById } from '../profiles/state';
   import { AGENT_LABEL } from '../layout/quota';
   import { STATE_LABEL, STATE_PRIORITY, compareSessions } from '../layout/states';
   import { agentProfileKey } from '../stores';
@@ -76,7 +77,7 @@
     <label>Profile
       <select bind:value={profile}>
         <option value="">All profiles</option>
-        {#each profiles as id (id)}<option value={id}>{id === 'prf_default' ? 'Default' : id}</option>{/each}
+        {#each profiles as id (id)}<option value={id}>{$profilesById[id]?.name ?? (id === 'prf_default' ? 'Default' : 'Profile unavailable')}</option>{/each}
       </select>
     </label>
     <label>Repository

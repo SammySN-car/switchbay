@@ -2326,6 +2326,12 @@
             "null"
           ]
         },
+        "claudeLoginStorage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "codexHome": {
           "type": [
             "string",
@@ -2345,8 +2351,23 @@
             "null"
           ]
         },
+        "geminiLoginStorage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "isDefault": {
           "type": "boolean"
+        },
+        "keepEnv": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         },
         "name": {
           "type": "string"

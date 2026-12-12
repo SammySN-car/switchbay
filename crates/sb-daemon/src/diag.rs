@@ -71,6 +71,7 @@ fn cache_flag(scope: SelfCheckScope, name: &str) -> bool {
         (Claude, "httpHooksBroken" | "sideload_disabled" | "agents_json") => {
             suffix.is_none_or(profile_key)
         }
+        (Claude | Gemini, "loginStorage") => suffix.is_some_and(profile_key),
         (Codex, "unixSocket") => {
             suffix.is_none_or(|build| build == "unknown" || safe_version(build))
         }

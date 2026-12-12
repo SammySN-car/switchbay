@@ -4,6 +4,7 @@
   import type { LayoutStore } from '../layout/layout';
   import { AGENT_LABEL } from '../layout/quota';
   import { NEEDS_YOU_LABEL, STATE_LABEL } from '../layout/states';
+  import { profilesById } from '../profiles/state';
   import { rpc } from '../rpc';
   import Chip from './Chip.svelte';
   import FleetThumbnail from './FleetThumbnail.svelte';
@@ -19,7 +20,8 @@
 
   let savedEvent = $state<TimelineEvent>();
   const kind = $derived(session.state.needsYouKind ? ': ' + NEEDS_YOU_LABEL[session.state.needsYouKind] : '');
-  const profile = $derived(session.profileId === 'prf_default' ? 'Default' : session.profileId);
+  const account = $derived($profilesById[session.profileId]);
+  const profile = $derived(account?.name ?? (session.profileId === 'prf_default' ? 'Default' : 'Profile unavailable'));
   const sessionName = $derived(session.name + ', ' + STATE_LABEL[session.state.state] + kind);
   const cwd = $derived(session.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('\\'));
   const quotaWindow = $derived(quota?.status !== 'unknown' ? quota?.windows[0] : undefined);
@@ -76,7 +78,8 @@
     </p>
   {/if}
   <div class="usage">
-    <span>{profile}</span>
+    <span style:border-inline-start={account ? `3px solid ${account.color}` : undefined}
+      style:padding-inline-start={account ? '0.35rem' : undefined}>{profile}</span>
     {#if quotaWindow}
       <meter min="0" max="100" value={quotaValue} aria-label={quotaWindow.id + ' quota used'}></meter>
       <span title={quota?.source}>{Math.round(quotaWindow.usedPercent)}%</span>
