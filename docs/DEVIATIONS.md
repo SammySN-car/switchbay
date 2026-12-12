@@ -346,3 +346,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - Placeholder builds skip GitHub requests until the maintainer installs the release public key in `tauri.conf.json`. The stable feed is the GitHub Releases `latest.json` asset. The beta feed reads the same asset from the `beta` tag when a beta feed is published.
 - A loopback integration test exercises the Tauri metadata check with a synthetic `latest.json`. E2E-07 covers survival across a UI kill. Installing an actual signed update remains a release-runner check and requires the release key.
+
+### P-03 — Workflow verification
+
+- The release YAML and signing order were checked locally. Optional SignPath signing handles helpers before the UI build so the embedded helper hashes describe the signed bytes. The two Microsoft PE files stay unchanged.
+- A manual keyless dry run omits the updater signature and feed. A draft release requires the configured updater key and tag. Hosted attestation, a signed end-to-end run, MSI bundling and VT-14 clean-machine install/uninstall remain release-runner checks. No workflow was dispatched and no draft was created locally.

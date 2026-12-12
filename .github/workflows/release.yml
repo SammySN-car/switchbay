@@ -1,0 +1,208 @@
+name: Release
+
+"on":
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and attest artifacts without creating a draft release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    permissions:
+      actions: read
+      attestations: write
+      contents: write
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Validate tag and updater public key
+        id: version
+        env:
+          SWITCHBAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          $cfg = Get-Content -Raw app/src-tauri/tauri.conf.json | ConvertFrom-Json
+          $package = Get-Content -Raw app/package.json | ConvertFrom-Json
+          if ($cfg.version -ne $package.version) { throw 'Tauri and npm versions differ' }
+          $rustVersion = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"$' |
+            Select-Object -First 1
+          if ($cfg.version -ne $rustVersion.Matches[0].Groups[1].Value) { throw 'Tauri and Cargo versions differ' }
+          if ($env:SWITCHBAY_DRY_RUN -ne 'true') {
+            if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -ne "v$($cfg.version)") {
+              throw 'Create a tag matching the workspace version before requesting a release'
+            }
+            if (!$cfg.plugins.updater.pubkey -or $cfg.plugins.updater.pubkey -eq 'SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER') {
+              throw 'Set the release public key in tauri.conf.json first'
+            }
+          }
+          "version=$($cfg.version)" >> $env:GITHUB_OUTPUT
+      - name: Install pinned UI dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Fetch the pinned Microsoft ConPTY payload
+        run: ./scripts/fetch-conpty.ps1
+      - name: Workspace and UI checks
+        id: tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+          pnpm -C app test
+          pnpm -C app check
+          ./scripts/test-nsis-uninstall.ps1
+      - name: Workspace tests in Git Bash
+        shell: bash
+        run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+      - name: Build the daemon and helper executables
+        id: build_helpers
+        run: cargo build --release --locked -p sb-daemon -p sb-hook -p sb-ctrl
+      - name: Sign the daemon and helper executables
+        id: sign_helpers
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: ./.github/actions/sign-switchbay
+        with:
+          label: helpers
+          files: |
+            target/release/switchbayd.exe
+            target/release/switchbay-hook.exe
+            target/release/switchbay-ctrl.exe
+          organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration: ${{ vars.SIGNPATH_HELPERS_CONFIGURATION }}
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      - name: Embed the final payload hashes and build the UI without bundling
+        id: build_ui
+        run: |
+          $payload = ./scripts/stage-release-payload.ps1
+          $env:SWITCHBAY_BUILD_PAYLOAD_MANIFEST = $payload.Manifest
+          pnpm -C app tauri build --no-bundle --config $payload.Config -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "config=$($payload.Config)" >> $env:GITHUB_OUTPUT
+      - name: Sign the UI executable
+        id: sign_ui
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: ./.github/actions/sign-switchbay
+        with:
+          label: ui
+          files: target/release/Switchbay.exe
+          organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration: ${{ vars.SIGNPATH_UI_CONFIGURATION }}
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      - name: Bundle NSIS and MSI without patching signed executables
+        id: bundle
+        env:
+          SWITCHBAY_BUNDLE_CONFIG: ${{ steps.build_ui.outputs.config }}
+        run: |
+          pnpm -C app tauri bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/test-nsis-bundle.ps1
+          $out = New-Item -ItemType Directory -Force target/release-artifacts
+          $nsis = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe')
+          $msi = @(Get-ChildItem target/release/bundle/msi -Filter '*.msi')
+          if ($nsis.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected exactly one NSIS installer and MSI' }
+          Copy-Item -LiteralPath @($nsis[0].FullName, $msi[0].FullName) -Destination $out.FullName
+      - name: Sign the finished installers
+        id: sign_installers
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: ./.github/actions/sign-switchbay
+        with:
+          label: installers
+          files: |
+            target/release-artifacts/*-setup.exe
+            target/release-artifacts/*.msi
+          organization: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration: ${{ vars.SIGNPATH_INSTALLERS_CONFIGURATION }}
+          token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      - name: Sign the final NSIS installer for the updater
+        id: updater_sig
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SWITCHBAY_VERSION: ${{ steps.version.outputs.version }}
+          SWITCHBAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) {
+            if ($env:SWITCHBAY_DRY_RUN -eq 'true') { return }
+            throw 'The updater signing secret is required for releases'
+          }
+          $installer = (Get-ChildItem target/release-artifacts -Filter '*-setup.exe').FullName
+          # Suppress signer stdout because only the signature file is used.
+          pnpm -C app tauri signer sign --app-version $env:SWITCHBAY_VERSION $installer | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath "$installer.sig")) { throw 'Expected a Tauri signature for the final NSIS installer' }
+          'signed=true' >> $env:GITHUB_OUTPUT
+      - name: Write latest.json for the signed NSIS installer
+        id: update_feed
+        if: steps.updater_sig.outputs.signed == 'true'
+        env:
+          SWITCHBAY_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installer = Get-ChildItem target/release-artifacts -Filter '*-setup.exe'
+          $asset = [uri]::EscapeDataString($installer.Name)
+          $entry = @{
+            version = $env:SWITCHBAY_VERSION
+            pub_date = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = @{ 'windows-x86_64' = @{
+              url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:SWITCHBAY_VERSION/$asset"
+              signature = (Get-Content -Raw -LiteralPath "$($installer.FullName).sig").Trim()
+            }}
+          }
+          $entry | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 target/release-artifacts/latest.json
+      - name: Hash the finished release files
+        id: checksums
+        run: |
+          Get-ChildItem target/release-artifacts -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content -Encoding utf8 target/release-artifacts/SHA256SUMS
+      - name: Attest the release artifacts
+        id: attest
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: target/release-artifacts/*
+      - name: Keep dry-run artifacts for review
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: switchbay-release-dry-run
+          path: target/release-artifacts/*
+          if-no-files-found: error
+      - name: Upload to a draft GitHub release
+        id: draft
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem target/release-artifacts -File | ForEach-Object FullName)
+          $prerelease = @()
+          if ($env:GITHUB_REF_NAME.Contains('-')) { $prerelease += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME --verify-tag --draft --generate-notes @prerelease @files

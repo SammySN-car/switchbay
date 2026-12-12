@@ -1,0 +1,58 @@
+name: Sign Switchbay files
+description: Submit only Switchbay's own release files to SignPath and replace them with the signed results.
+inputs:
+  label:
+    required: true
+    description: Unique artifact label for this stage
+  files:
+    required: true
+    description: Newline-separated paths or globs for Switchbay files
+  organization:
+    required: true
+    description: SignPath organization ID
+  project:
+    required: true
+    description: SignPath project slug
+  policy:
+    required: true
+    description: SignPath signing policy slug
+  artifact-configuration:
+    required: true
+    description: SignPath artifact configuration for this stage
+  token:
+    required: true
+    description: SignPath API token
+runs:
+  using: composite
+  steps:
+    - id: unsigned
+      uses: actions/upload-artifact@v4
+      with:
+        name: unsigned-${{ inputs.label }}
+        path: ${{ inputs.files }}
+        if-no-files-found: error
+    - uses: signpath/github-action-submit-signing-request@v3
+      with:
+        api-token: ${{ inputs.token }}
+        organization-id: ${{ inputs.organization }}
+        project-slug: ${{ inputs.project }}
+        signing-policy-slug: ${{ inputs.policy }}
+        artifact-configuration-slug: ${{ inputs.artifact-configuration }}
+        github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+        wait-for-completion: true
+        output-artifact-directory: target/signed/${{ inputs.label }}
+    - name: Replace unsigned files with verified signed files
+      shell: pwsh
+      env:
+        SWITCHBAY_UNSIGNED: ${{ inputs.files }}
+        SWITCHBAY_SIGNED: target/signed/${{ inputs.label }}
+      run: |
+        foreach ($pattern in ($env:SWITCHBAY_UNSIGNED -split '[\r\n]+' | Where-Object { $_ })) {
+          foreach ($file in (Get-Item -Path $pattern -ErrorAction Stop)) {
+            $signed = @(Get-ChildItem -LiteralPath $env:SWITCHBAY_SIGNED -File -Recurse -Filter $file.Name)
+            if ($signed.Count -ne 1 -or (Get-AuthenticodeSignature -LiteralPath $signed[0].FullName).Status -ne 'Valid') {
+              throw "Expected exactly one valid signed copy of $($file.Name)"
+            }
+            Copy-Item -LiteralPath $signed[0].FullName -Destination $file.FullName -Force
+          }
+        }
