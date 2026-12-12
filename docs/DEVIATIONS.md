@@ -189,7 +189,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 ### C-09 — Antigravity CLI adapter is pending
 
 - **Spec reference:** [03 §6.6–§6.7](03-ipc-protocol.md), [05 §2–§4](05-agent-adapters.md), [14 §4.2 C-09](14-implementation-plan.md#42-core-daemon-c).
-- **Current behavior:** Resolved by C-26. Antigravity CLI launches and resumes using its per-run settings overlay. The on-demand `agy usage --json` path remains Q-03.
+- **Current behavior:** Resolved by C-26. Antigravity CLI launches and resumes using its per-run settings overlay. Q-03 adds on-demand `agy usage --json` for supported versions. The undocumented response is reduced to quota and cost fields in memory. Raw JSON is discarded after parsing to keep unclassified fields out of Switchbay storage and diagnostics.
 - **Why:** the vendor adapters are separate tasks; C-09 is tested with the generic adapter and the sb-testkit fakes only.
 
 ### C-09 — `hook.json` is written with `endpoint: null` (resolved)

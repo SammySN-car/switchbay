@@ -4,6 +4,7 @@
   import { AGENT_LABEL } from '../layout/quota';
   import { now } from '../fleet/ticker';
   import { agentProfileKey } from '../stores';
+  import { rpc } from '../rpc';
 
   let { quota, sessions }: {
     quota: Readable<Record<string, QuotaEntry>>; sessions: Readable<Record<string, SessionSummary>>;
@@ -28,6 +29,28 @@
   const resetTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
   const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
   const count = new Intl.NumberFormat();
+  const refreshSession = $derived(Object.values($sessions).find((session) => {
+    if (session.agent !== 'agy' || !session.live) return false;
+    const version = session.agentVersion?.match(/^(\d+)\.(\d+)\.(\d+)/);
+    if (!version) return false;
+    const [, major, minor, patch] = version.map(Number);
+    return major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 22)));
+  }));
+  let refreshing = $state(false);
+  let refreshError = $state('');
+
+  async function refresh(event: MouseEvent) {
+    if (!event.isTrusted || !refreshSession || refreshing) return;
+    refreshing = true;
+    refreshError = '';
+    try {
+      await rpc('quota.refresh', { sessionId: refreshSession.sessionId });
+    } catch {
+      refreshError = 'Could not refresh Antigravity quota';
+    } finally {
+      refreshing = false;
+    }
+  }
 
   function windowLabel(id: string, minutes: number | undefined) {
     if (windows[id]) return windows[id];
@@ -85,6 +108,12 @@
         {/each}
         {#if entry.source !== 'none'}
           <small>{source[entry.source]}{age(entry.observedAt, $now)}</small>
+        {/if}
+        {#if entry.agent === 'agy' && refreshSession}
+          <button type="button" disabled={refreshing} onclick={refresh}>
+            {refreshing ? 'Refreshing Antigravity quota…' : 'Refresh Antigravity quota'}
+          </button>
+          {#if refreshError}<span>{refreshError}</span>{/if}
         {/if}
       </div>
     {/each}

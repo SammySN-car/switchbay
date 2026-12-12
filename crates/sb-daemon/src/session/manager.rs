@@ -1436,6 +1436,7 @@ impl SessionManager {
                         unknown_reason: Some("Antigravity reported no rate-limit fractions".into()),
                         plan_type: None,
                     };
+                    quota::persist_agy(&self.store, &quota, &entry.id, title.context_percent, at);
                     quota_limit = lock(&self.quota).record(quota, at);
                     (title.claim, title.conversation, title.cwd, None, None)
                 } else {
@@ -1701,6 +1702,75 @@ impl SessionManager {
 
     pub(crate) fn quota_entries(&self) -> Vec<QuotaEntry> {
         lock(&self.quota).entries().cloned().collect()
+    }
+
+    pub(crate) fn refresh_quota(&self, params: Value) -> Result<Value, JsonRpcError> {
+        let params: SessionGetParams = parse(params)?;
+        let entry = self.entry(&params.session_id)?;
+        let (run_id, usage) = {
+            let inner = lock(&entry.inner);
+            let run = inner.run.as_ref().ok_or_else(|| {
+                rpc_err(
+                    RpcErrorKind::SessionNotRunning,
+                    "Antigravity session is not running",
+                    json!({}),
+                )
+            })?;
+            let usage = run
+                .agy
+                .as_ref()
+                .and_then(|agy| agy.usage.as_ref())
+                .ok_or_else(|| {
+                    rpc_err(
+                        RpcErrorKind::Unavailable,
+                        "Quota refresh requires Antigravity CLI 1.5.22 or newer",
+                        json!({}),
+                    )
+                })?;
+            (run.run_id.clone(), Arc::clone(usage))
+        };
+        let report = blocking(|| usage.read())
+            .map_err(|error| rpc_err(RpcErrorKind::Unavailable, error, json!({})))?;
+        let inner = lock(&entry.inner);
+        if inner.run.as_ref().is_none_or(|run| run.run_id != run_id) {
+            return Err(rpc_err(
+                RpcErrorKind::SessionNotRunning,
+                "Antigravity session has ended",
+                json!({}),
+            ));
+        }
+        let at = now_ms();
+        let status = quota::status(&report.windows, &self.cfg.config.quota);
+        let quota = QuotaEntry {
+            agent: AgentId::Agy,
+            profile_id: inner.summary.profile_id.clone(),
+            status,
+            windows: report.windows,
+            session_cost_usd: report.estimated_cost_usd.map(|usd| {
+                vec![SessionCostUsd {
+                    session_id: entry.id.clone(),
+                    usd,
+                }]
+            }),
+            tokens: None,
+            source: QuotaSource::AgyUsage,
+            observed_at: Some(at),
+            plan_type: None,
+            unknown_reason: (status == sb_protocol::QuotaStatus::Unknown).then(|| {
+                if report.api_key {
+                    "Antigravity reports no quota for Gemini API key sign-in"
+                } else {
+                    "Antigravity reported no rate-limit fractions"
+                }
+                .into()
+            }),
+        };
+        quota::persist_agy(&self.store, &quota, &entry.id, report.context_percent, at);
+        let limit = lock(&self.quota).record(quota.clone(), at);
+        if let Some(limit) = limit {
+            self.broadcast(self.handoff_limit_offer(&inner.summary, limit.resets_at));
+        }
+        Ok(json!({"entry":quota}))
     }
 
     pub(crate) fn handle_approval(
@@ -3265,6 +3335,25 @@ impl SessionManager {
             let mut run =
                 super::agy::Run::prepare(&dir, &relay, &hook_cfg, agy_settings, inject, hooks)
                     .map_err(|e| internal("agy_settings", &e))?;
+            if version.is_some_and(|v| v >= (1, 5, 22))
+                && let Ok(usage) = build_launch(
+                    &resolved,
+                    &["usage".into(), "--json".into()],
+                    NpmShimMode::from_config(&config.launcher.npm_shim_mode),
+                    &path_env,
+                )
+            {
+                run.usage = Some(Arc::new(super::agy::Usage {
+                    request: sb_pty::SpawnRequest {
+                        program: usage.program,
+                        cmdline: usage.cmdline.into(),
+                        cwd: plan.cwd.clone(),
+                        env: vars.clone(),
+                        size: PtySize { cols: 1, rows: 1 },
+                    },
+                    gate: Mutex::default(),
+                }));
+            }
             let resume = (plan.kind == "resume")
                 .then(|| (!vendor.session_id.is_empty()).then_some(vendor.session_id.as_str()));
             let prompt_result =

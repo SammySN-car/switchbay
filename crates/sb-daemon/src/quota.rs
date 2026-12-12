@@ -278,6 +278,52 @@ pub(crate) struct LimitHit {
     pub(crate) resets_at: Option<i64>,
 }
 
+pub(crate) fn persist_agy(
+    store: &Store,
+    entry: &QuotaEntry,
+    session_id: &str,
+    context: Option<f64>,
+    at: i64,
+) {
+    let writer = store.writer();
+    let source = if entry.source == QuotaSource::AgyUsage {
+        "agy_usage"
+    } else {
+        "agy_title"
+    };
+    let record = |window_id: &str, used_percent, resets_at, cost_usd| {
+        let _ = writer.try_send(WriteOp::InsertQuotaSample {
+            agent: "agy".into(),
+            profile_id: entry.profile_id.clone(),
+            session_id: Some(session_id.into()),
+            at,
+            source: source.into(),
+            window_id: window_id.into(),
+            used_percent,
+            resets_at,
+            window_minutes: None,
+            cost_usd,
+            tokens_json: None,
+        });
+    };
+    for window in &entry.windows {
+        record(
+            &window.id,
+            Some(window.used_percent),
+            window.resets_at,
+            None,
+        );
+    }
+    let cost = entry
+        .session_cost_usd
+        .as_ref()
+        .and_then(|costs| costs.first())
+        .map(|cost| cost.usd);
+    if context.is_some() || cost.is_some() {
+        record("session", context, None, cost);
+    }
+}
+
 pub(crate) fn status(windows: &[QuotaWindow], config: &QuotaConfig) -> QuotaStatus {
     let Some(usage) = windows
         .iter()

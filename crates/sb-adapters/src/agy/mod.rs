@@ -6,6 +6,8 @@ use sb_protocol::QuotaWindow;
 use sb_state::{ClaimInput, ParsedSignal};
 use serde_json::{Value, json};
 
+pub mod quota;
+
 pub const SETTINGS: &str = "agy-settings.json";
 
 #[derive(Clone, Copy, Default)]
@@ -140,34 +142,7 @@ pub struct Title {
 impl Title {
     #[must_use]
     pub fn parse(payload: &Value, was_working: bool, at: i64) -> Self {
-        let windows = payload["quota"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, entry)| {
-                if entry["disabled"] == true {
-                    return None;
-                }
-                let used_percent = entry["remaining_fraction"]
-                    .as_f64()
-                    .filter(|n| (0.0..=1.0).contains(n))
-                    .map(|n| (1.0 - n) * 100.0)?;
-                let resets_at = entry["reset_time"].as_i64().or_else(|| {
-                    entry["reset_in_seconds"]
-                        .as_i64()
-                        .filter(|seconds| *seconds >= 0)
-                        .and_then(|seconds| at.checked_add(seconds.checked_mul(1000)?))
-                });
-                Some(QuotaWindow {
-                    id: id.clone(),
-                    used_percent,
-                    resets_at,
-                    window_minutes: None,
-                    used_usd: None,
-                    limit_usd: None,
-                })
-            })
-            .collect();
+        let quota = quota::Report::parse(payload, at);
         Self {
             claim: match sb_state::map_agy_title_json(payload, was_working) {
                 ParsedSignal::Claim(claim) => Some(claim),
@@ -180,13 +155,9 @@ impl Title {
             cwd: payload["workspace"]["current_dir"]
                 .as_str()
                 .map(str::to_owned),
-            windows,
-            context_percent: payload["context_window"]["used_percentage"]
-                .as_f64()
-                .filter(|percent| (0.0..=100.0).contains(percent)),
-            list_price_usd: payload["cost"]["total_usd"]
-                .as_f64()
-                .filter(|usd| *usd >= 0.0),
+            windows: quota.windows,
+            context_percent: quota.context_percent,
+            list_price_usd: quota.estimated_cost_usd,
         }
     }
 }

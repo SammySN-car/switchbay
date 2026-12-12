@@ -7,6 +7,23 @@ use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(debug_assertions)]
+    if let Some(marker) = std::env::var_os("SB_TESTKIT_AGY_USAGE_MARKER") {
+        if args == ["--version"] {
+            println!("1.5.22");
+            return Ok(());
+        }
+        if args == ["usage", "--json"] {
+            std::fs::write(
+                marker,
+                std::env::current_dir()?.to_string_lossy().as_bytes(),
+            )?;
+            println!(
+                r#"{{"quota":{{"daily":{{"remaining_fraction":0.25,"reset_time":"2027-01-15T08:00:00Z"}}}}}}"#
+            );
+            return Ok(());
+        }
+    }
     if args.iter().any(|a| a == "--version" || a == "-v") {
         println!("1.5.9");
         return Ok(());

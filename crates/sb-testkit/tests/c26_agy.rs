@@ -9,6 +9,53 @@ use serde_json::{Value, json};
 
 const CONVERSATION: &str = "01bf4e2c-c860-49ef-9eca-406754361cf5";
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agy_usage_runs_only_on_explicit_refresh() {
+    let temp = tempfile::TempDir::new().expect("temp data directory");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&home).expect("test home");
+    let script = temp.path().join("script.json");
+    std::fs::write(&script, r#"[{"sleep":30000}]"#).expect("fake agent script");
+    let marker = temp.path().join("usage-ran");
+    let config = format!(
+        "\n[agents.agy]\npath = {}\n[agents.agy.env]\nSB_TESTKIT_AGY_SCRIPT = {}\nSB_TESTKIT_AGY_USAGE_MARKER = {}\n",
+        toml_lit(env!("CARGO_BIN_EXE_fake-agy")),
+        toml_lit(&script.to_string_lossy()),
+        toml_lit(&marker.to_string_lossy())
+    );
+    let daemon = Daemon::start_configured_with_env(
+        temp,
+        Host::Inbox,
+        &[],
+        &config,
+        &[("USERPROFILE", &home)],
+    );
+    let mut ui = daemon.client().await;
+    let response = ui
+        .rpc(
+            "session.launch",
+            json!({"agent":"agy", "cwd":daemon.work,"size":{"cols":100,"rows":30}}),
+        )
+        .await;
+    let id = &response["session"]["sessionId"];
+    ui.rpc("quota.get", json!({})).await;
+    assert!(!marker.exists());
+    let refresh = ui.rpc("quota.refresh", json!({"sessionId":id})).await;
+    assert_eq!(refresh["entry"]["source"], "agy_usage");
+    assert_eq!(
+        refresh["entry"]["windows"][0]["usedPercent"].as_f64(),
+        Some(75.0)
+    );
+    assert_eq!(
+        refresh["entry"]["windows"][0]["resetsAt"],
+        1_800_000_000_000_i64
+    );
+    assert_eq!(
+        std::fs::read_to_string(marker).expect("usage cwd"),
+        daemon.work.to_string_lossy()
+    );
+}
+
 #[allow(clippy::too_many_lines)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vt11_agy_cmd_shim_launch_title_relay_quota_and_resume() {

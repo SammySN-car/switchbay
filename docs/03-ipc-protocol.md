@@ -465,6 +465,8 @@ Params `{}` · Result `{ entries: QuotaEntry[] }`.
  {"agent":"gemini","profileId":"prf_default","status":"unknown","windows":[],"source":"none","unknownReason":"Gemini CLI reports no usage to Switchbay in interactive mode"}]}}
 ```
 
+`quota.refresh` takes `{ sessionId }` and returns `{ entry: QuotaEntry }` for a live Antigravity CLI 1.5.22 or newer session. The desktop calls it only from the user’s Refresh Antigravity quota action. A missing session returns `-32010`, an ended session returns `-32011`, and unavailable usage returns `-32099`.
+
 ### 6.20 Handoff methods
 
 | Method | Params | Result | Errors |

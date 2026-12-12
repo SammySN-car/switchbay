@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::Read as _;
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sb_adapters::{agy, detect};
@@ -19,8 +21,62 @@ pub(super) const HOOKS_CHECK: &str = "tuiHooks";
 pub(super) const FOOTPRINT_CHECK: &str = "injection";
 pub(super) const PROMPT_CHECK: &str = "resumePrompt";
 
+pub(super) struct Usage {
+    pub request: sb_pty::SpawnRequest,
+    pub gate: Mutex<()>,
+}
+
+impl Usage {
+    pub fn read(&self) -> Result<agy::quota::Report, &'static str> {
+        let _refresh = self
+            .gate
+            .try_lock()
+            .map_err(|_| "Antigravity quota refresh already running")?;
+        let job =
+            sb_pty::JobHandle::background().map_err(|_| "Could not start Antigravity usage")?;
+        let mut child = job
+            .spawn_background(&self.request, true)
+            .map_err(|_| "Could not start Antigravity usage")?;
+        drop(child.stdin.take());
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("Antigravity usage output is unavailable")?;
+        let deadline = Duration::from_secs(20);
+        let (status, output) = std::thread::scope(|scope| {
+            let reader = scope.spawn(move || {
+                let mut data = Vec::new();
+                stdout.take(1024 * 1024 + 1).read_to_end(&mut data).ok()?;
+                (data.len() <= 1024 * 1024).then_some(data)
+            });
+            let status = child
+                .process
+                .wait(deadline)
+                .ok()
+                .filter(|finished| *finished)
+                .and_then(|_| child.process.process_exit_code().ok());
+            drop(job);
+            let _ = child.process.wait(Duration::from_secs(1));
+            (status, reader.join().ok().flatten())
+        });
+        if status.is_none() {
+            return Err("Antigravity usage timed out");
+        }
+        let payload: Value = output
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("Antigravity returned no quota JSON")?;
+        let report = agy::quota::Report::parse(&payload, super::manager::now_ms());
+        if status == Some(0) || report.api_key {
+            Ok(report)
+        } else {
+            Err("Antigravity usage was unavailable")
+        }
+    }
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Run {
+    pub usage: Option<Arc<Usage>>,
     pub settings: Option<PathBuf>,
     pub hooks_dir: Option<PathBuf>,
     pub user_settings: Option<PathBuf>,
@@ -48,6 +104,7 @@ impl Run {
         hooks: bool,
     ) -> std::io::Result<Self> {
         let mut run = Self {
+            usage: None,
             settings: None,
             hooks_dir: None,
             user_settings,

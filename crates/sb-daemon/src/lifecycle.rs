@@ -270,6 +270,7 @@ impl RpcHandler for DaemonRpcHandler {
                     .map_err(|e| rpc_error(RpcErrorKind::InternalError, e.to_string()))
             }
             "quota.get" => Ok(json!({ "entries": self.sessions.quota_entries() })),
+            "quota.refresh" => self.sessions.refresh_quota(params),
             "approval.list" | "approval.history" | "approval.respond" => {
                 self.sessions.handle_approval(conn, method, params)
             }
