@@ -255,7 +255,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - `title` → `agy::Title::parse` (status_cmd claim at priority 60, conversation id, cwd, quota windows, context %, list-price estimate);
   - `tui+hooks` events → `session::agy::hook_claim` (05 §4A table), with `SessionStart` binding `conversationId`.
   - The quota entry is `agy_title`; its status is `limit` when a bucket is fully used, otherwise `ok`.
-- **Spec note (05 §4A / 11 §1):** "use the raw `remaining_amount` when only that is given" stores a remaining amount in `usedPercent`. The code follows the spec as written. Revisit when Q-02 builds the quota strip.
+- **Resolved by Q-02 (05 §4A.8 / 11 §1):** `remaining_amount` is an absolute balance. Without a reported total, used percentage is unknown and the bucket cannot cross a percentage threshold. The strip uses `100 × (1 − remaining_fraction)` when the title payload provides a fraction. VT-11 covers an amount-only bucket whose balance would otherwise look like a limit hit.
 - **Tests:**
   - `c26_agy`: `session.kill` is asynchronous (03 §6.9), so the test now waits for `live == false` before resuming. The resume check also accepts cmd-mode quoting (`"--conversation" "<id>"`).
   - `x02_codex_server`: the seeded `codex-caps.json` lacked the required `checkedAt` (16 §1.3), so the whole cache was rejected and the WebSocket path never ran.

@@ -3,8 +3,9 @@
   import type { AgentInfo, AgentsListResult, Handoff, HandoffGetResult, HandoffLaunchResult, HandoffPreviewResult, HandoffReason, HandoffResult, Profile, ProfileListResult, SessionSummary } from '../protocol/generated';
   import { rpc } from '../rpc';
 
-  let { source, reason = 'manual', onclose, onlaunch, call = rpc }: {
+  let { source, reason = 'manual', quota = {}, onclose, onlaunch, call = rpc }: {
     source: SessionSummary; reason?: HandoffReason; onclose: () => void;
+    quota?: Record<string, import('../protocol/generated').QuotaEntry>;
     onlaunch: (session: SessionSummary) => void; call?: typeof rpc;
   } = $props();
   const order = ['claude', 'codex', 'agy', 'gemini', 'generic'];
@@ -75,8 +76,13 @@
       .then(([agents, result]) => {
         if (!alive) return;
         profiles = result.profiles;
+        const usage = (agent: AgentInfo) => {
+          const windows = quota[`${agent.agent}:prf_default`]?.windows;
+          return windows?.length ? Math.max(...windows.map((window) => window.usedPercent)) : 80;
+        };
         targets = agents.agents.filter((entry) => entry.supported === 'yes' || entry.supported === 'degraded')
           .sort((a, b) => Number(a.agent === source.agent) - Number(b.agent === source.agent)
+            || (reason === 'limit_hit' ? usage(a) - usage(b) : 0)
             || order.indexOf(a.agent) - order.indexOf(b.agent));
         selection = targets[0] ? idOf(targets[0]) : '';
         return prepare();

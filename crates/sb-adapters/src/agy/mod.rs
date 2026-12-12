@@ -151,8 +151,7 @@ impl Title {
                 let used_percent = entry["remaining_fraction"]
                     .as_f64()
                     .filter(|n| (0.0..=1.0).contains(n))
-                    .map(|n| (1.0 - n) * 100.0)
-                    .or_else(|| entry["remaining_amount"].as_f64().filter(|n| *n >= 0.0))?;
+                    .map(|n| (1.0 - n) * 100.0)?;
                 let resets_at = entry["reset_time"].as_i64().or_else(|| {
                     entry["reset_in_seconds"]
                         .as_i64()

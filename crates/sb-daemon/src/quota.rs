@@ -10,8 +10,8 @@ use serde_json::Value;
 const NOTIFY_INTERVAL_MS: i64 = 1000;
 
 #[derive(Default)]
-pub(crate) struct ClaudeQuota {
-    profiles: BTreeMap<String, ProfileQuota>,
+pub(crate) struct QuotaBook {
+    profiles: BTreeMap<(AgentId, String), ProfileQuota>,
 }
 
 struct ProfileQuota {
@@ -92,8 +92,8 @@ fn nonnegative(value: &Value) -> Option<f64> {
         .filter(|value| *value >= 0.0 && value.is_finite())
 }
 
-impl ClaudeQuota {
-    pub(crate) fn observe(
+impl QuotaBook {
+    pub(crate) fn observe_claude(
         &mut self,
         store: &Store,
         config: &QuotaConfig,
@@ -101,60 +101,65 @@ impl ClaudeQuota {
         profile_id: &str,
         at: i64,
         payload: &Value,
-    ) {
+    ) -> Option<LimitHit> {
         let sample = Sample::parse(payload);
         sample.persist(store, session_id, profile_id, at);
-        let previous = self.profiles.get(profile_id);
+        let entry = QuotaEntry {
+            agent: AgentId::Claude,
+            profile_id: profile_id.into(),
+            status: status(&sample.windows, config),
+            windows: sample.windows,
+            session_cost_usd: sample.cost.map(|usd| {
+                vec![SessionCostUsd {
+                    session_id: session_id.into(),
+                    usd,
+                }]
+            }),
+            tokens: None,
+            source: QuotaSource::ClaudeStatusline,
+            observed_at: Some(at),
+            unknown_reason: Some("Claude reported no rate-limit windows".into()),
+            plan_type: None,
+        };
+        self.record(entry, at)
+    }
+
+    pub(crate) fn record(&mut self, mut entry: QuotaEntry, at: i64) -> Option<LimitHit> {
+        let key = (entry.agent, entry.profile_id.clone());
+        let previous = self.profiles.get(&key);
+        if previous
+            .and_then(|p| p.entry.observed_at)
+            .is_some_and(|last| last > at)
+        {
+            return None;
+        }
+        if entry.status != QuotaStatus::Unknown {
+            entry.unknown_reason = None;
+        }
         let mut costs = previous
             .and_then(|p| p.entry.session_cost_usd.clone())
             .unwrap_or_default();
-        if let Some(usd) = sample.cost {
-            costs.retain(|cost| cost.session_id != session_id);
-            costs.push(SessionCostUsd {
-                session_id: session_id.into(),
-                usd,
-            });
+        for cost in entry.session_cost_usd.take().into_iter().flatten() {
+            costs.retain(|existing| existing.session_id != cost.session_id);
+            costs.push(cost);
         }
-        let status = if sample.windows.is_empty() {
-            QuotaStatus::Unknown
-        } else if sample
-            .windows
-            .iter()
-            .any(|w| w.used_percent >= f64::from(config.handoff_percent))
-        {
-            QuotaStatus::Limit
-        } else if sample
-            .windows
-            .iter()
-            .any(|w| w.used_percent >= f64::from(config.warn_percent))
-        {
-            QuotaStatus::Warn
-        } else {
-            QuotaStatus::Ok
-        };
-        self.profiles.insert(
-            profile_id.into(),
-            ProfileQuota {
-                entry: QuotaEntry {
-                    agent: AgentId::Claude,
-                    profile_id: profile_id.into(),
-                    status,
-                    windows: sample.windows,
-                    session_cost_usd: (!costs.is_empty()).then_some(costs),
-                    tokens: None,
-                    source: QuotaSource::ClaudeStatusline,
-                    observed_at: Some(at),
-                    unknown_reason: (status == QuotaStatus::Unknown)
-                        .then(|| "Claude reported no rate-limit windows".into()),
-                    plan_type: None,
-                },
-                notify_at: Some(
-                    previous
-                        .and_then(|p| p.notify_at)
-                        .unwrap_or(at + NOTIFY_INTERVAL_MS),
-                ),
+        entry.session_cost_usd = (!costs.is_empty()).then_some(costs);
+        let limit = (entry.status == QuotaStatus::Limit).then(|| LimitHit {
+            resets_at: entry
+                .windows
+                .iter()
+                .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
+                .and_then(|window| window.resets_at),
+        });
+        let notify_at = previous.and_then(|p| p.notify_at).or(Some(
+            at + if entry.source == QuotaSource::ClaudeStatusline {
+                NOTIFY_INTERVAL_MS
+            } else {
+                0
             },
-        );
+        ));
+        self.profiles.insert(key, ProfileQuota { entry, notify_at });
+        limit
     }
 
     pub(crate) fn entries(&self) -> impl Iterator<Item = &QuotaEntry> {
@@ -170,5 +175,26 @@ impl ClaudeQuota {
             }
         }
         entries
+    }
+}
+
+pub(crate) struct LimitHit {
+    pub(crate) resets_at: Option<i64>,
+}
+
+pub(crate) fn status(windows: &[QuotaWindow], config: &QuotaConfig) -> QuotaStatus {
+    let Some(usage) = windows
+        .iter()
+        .map(|window| window.used_percent)
+        .reduce(f64::max)
+    else {
+        return QuotaStatus::Unknown;
+    };
+    if usage >= f64::from(config.handoff_percent) {
+        QuotaStatus::Limit
+    } else if usage >= f64::from(config.warn_percent) {
+        QuotaStatus::Warn
+    } else {
+        QuotaStatus::Ok
     }
 }

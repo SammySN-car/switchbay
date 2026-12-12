@@ -1,0 +1,86 @@
+<script lang="ts">
+  import type { Readable } from 'svelte/store';
+  import type { QuotaEntry, QuotaSource, SessionSummary } from '../protocol/generated';
+  import { AGENT_LABEL } from '../layout/quota';
+  import { now } from '../fleet/ticker';
+  import { agentProfileKey } from '../stores';
+
+  let { quota, sessions }: {
+    quota: Readable<Record<string, QuotaEntry>>; sessions: Readable<Record<string, SessionSummary>>;
+  } = $props();
+  const entries = $derived.by(() => {
+    const all = { ...$quota };
+    for (const session of Object.values($sessions)) {
+      if (!session.live) continue;
+      const { agent, profileId } = session;
+      all[agentProfileKey(agent, profileId)] ??= {
+        agent, profileId, status: 'unknown', windows: [], source: 'none',
+        unknownReason: unknownReason(session),
+      };
+    }
+    return Object.values(all).sort((a, b) => a.agent.localeCompare(b.agent) || a.profileId.localeCompare(b.profileId));
+  });
+  const source: Record<QuotaSource, string> = {
+    claude_statusline: 'Claude statusline', codex_app_server: 'Codex app-server',
+    agy_title: 'Antigravity title relay', agy_usage: 'Antigravity usage', none: 'No vendor source',
+  };
+  const windows: Record<string, string> = { five_hour: '5 h', seven_day: '7 d', spend_limit: 'Spend limit' };
+  const resetTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
+
+  function unknownReason(session: SessionSummary) {
+    switch (session.agent) {
+      case 'claude': return 'Waiting for a Claude statusline sample';
+      case 'codex': return session.capabilities.codexMode === 'tui' ? 'Codex quota requires app-server mode' : 'Waiting for a Codex app-server sample';
+      case 'agy': return 'Waiting for an Antigravity title relay sample';
+      case 'gemini': return 'Gemini CLI reports no usage in interactive mode';
+      case 'generic': return 'This CLI reports no quota through Switchbay';
+    }
+  }
+
+  function age(at: number | undefined, time: number) {
+    if (at === undefined) return '';
+    const seconds = Math.max(0, Math.floor((time - at) / 1000));
+    if (seconds === 0) return ' · just now';
+    return seconds < 60 ? ` · ${seconds} sec ago` : ` · ${Math.floor(seconds / 60)} min ago`;
+  }
+</script>
+
+<div class="quota-strip" role="status" aria-label="Quota">
+  {#if entries.length === 0}
+    <span class="muted">Quota: no data yet</span>
+  {:else}
+    {#each entries as entry (`${entry.agent}:${entry.profileId}`)}
+      <div class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}>
+        <strong>{AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` (${entry.profileId})`}</strong>
+        {#if entry.status === 'warn' || entry.status === 'limit'}
+          <span>{entry.status === 'warn' ? 'Near limit' : 'Limit'}</span>
+        {/if}
+        {#if entry.windows.length === 0}
+          <span>Quota unknown{entry.unknownReason ? ` · ${entry.unknownReason}` : ''}</span>
+        {/if}
+        {#each entry.windows as window (window.id)}
+          {@const label = windows[window.id] ?? window.id}
+          <span>{label} {Math.round(window.usedPercent)}%</span>
+          <meter min="0" max="100" value={window.usedPercent} aria-label={`${AGENT_LABEL[entry.agent]} ${label} used`}></meter>
+          {#if window.resetsAt !== undefined && Number.isFinite(window.resetsAt) && Math.abs(window.resetsAt) <= 8.64e15}
+            <span title="Reset time">↻{resetTime.format(window.resetsAt)}</span>
+          {/if}
+        {/each}
+        {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
+          <span>{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
+        {/each}
+        {#if entry.source !== 'none'}
+          <small>{source[entry.source]}{age(entry.observedAt, $now)}</small>
+        {/if}
+      </div>
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .quota-strip { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.25rem 0.875rem; }
+  .quota-strip > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+  .quota-strip meter { inline-size: 3rem; }
+  .warn, .limit { border-block-end: 2px solid currentColor; }
+</style>

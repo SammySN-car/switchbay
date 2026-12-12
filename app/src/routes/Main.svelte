@@ -8,7 +8,7 @@
   import { daemonStatus, type DaemonStatus } from '../lib/layout/status';
   import type { Readable } from 'svelte/store';
   import TitleBar from '../lib/layout/TitleBar.svelte';
-  import QuotaStrip from '../lib/layout/QuotaStrip.svelte';
+  import QuotaStrip from '../lib/quota/Strip.svelte';
   import Sidebar from '../lib/layout/Sidebar.svelte';
   import Workspace from '../lib/layout/Workspace.svelte';
   import StatusBar from '../lib/layout/StatusBar.svelte';
@@ -46,6 +46,7 @@
 
   let notices = $derived(stores.notices);
   let sessions = $derived(stores.sessions);
+  let quota = $derived(stores.quota);
   let showLaunch = $state(false);
   let showPalette = $state(false);
   let timelineId = $state<string>();
@@ -84,6 +85,8 @@
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     .map((session) => session.repoRoot ?? session.cwd))].slice(0, 12));
   let consumerNotice = $derived($notices.filter((notice) => notice.code === 'gemini_consumer_login').at(-1));
+  const quotaOffers = $derived($notices.filter((notice) => notice.code === 'handoff_limit_hit'
+    && notice.sessionId !== undefined && $sessions[notice.sessionId]));
 
   function dismissConsumerNotice() {
     notices.update((current) => current.filter((notice) => notice.code !== 'gemini_consumer_login'));
@@ -218,11 +221,20 @@
 <div class="app-shell">
   <span class="visually-hidden" aria-live="polite">{liveAnnouncement}</span>
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
-  <QuotaStrip quota={stores.quota} />
+  <QuotaStrip quota={stores.quota} {sessions} />
+  {#each quotaOffers as notice (notice.seq)}
+    <aside class="session-notice" aria-label="Quota handoff offer">
+      <span aria-live="polite">{notice.message}</span>
+      <button type="button" onclick={(event) => {
+        if (event.isTrusted && notice.sessionId) handoff(notice.sessionId, 'limit_hit');
+      }}>Hand off…</button>
+      <button type="button" onclick={() => notices.update((current) => current.filter((entry) => entry.seq !== notice.seq))}>Dismiss</button>
+    </aside>
+  {/each}
   <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
   <UpdateBanner {sessions} {version} {daemonVersion} onresume={(session) => layout.focusSession(session.sessionId)} />
   {#if consumerNotice}
-    <aside class="consumer-notice" aria-label="Gemini CLI account notice">
+    <aside class="session-notice" aria-label="Gemini CLI account notice">
       <span aria-live="polite">{consumerNotice.message}</span>
       <button type="button" onclick={dismissConsumerNotice}>Dismiss</button>
     </aside>
@@ -261,13 +273,13 @@
 {/if}
 {#if handoffId && $sessions[handoffId]}
   {#key handoffId}
-    <HandoffDialog source={$sessions[handoffId]} reason={handoffReason} onclose={() => handoffId = undefined}
+    <HandoffDialog source={$sessions[handoffId]} reason={handoffReason} quota={$quota} onclose={() => handoffId = undefined}
       onlaunch={(session) => { sessionLaunched(session); handoffId = undefined; }} />
   {/key}
 {/if}
 
 <style>
-  .consumer-notice {
+  .session-notice {
     align-items: center;
     border-bottom: 1px solid currentColor;
     display: flex;

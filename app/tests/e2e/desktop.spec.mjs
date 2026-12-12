@@ -249,6 +249,51 @@ describe('Switchbay desktop journeys', () => {
     assert.equal(meta.source.sessionId, source.sessionId);
   });
 
+  it('Q-02 reports a fake agent limit and waits for a handoff click', async () => {
+    const name = 'Quota fixture';
+    await launch(name, 'claude');
+    const session = await sessionInfo(name);
+    assert.ok(session?.agentSessionId);
+    const hook = JSON.parse(await readFile(join(dataDir, 'run', 'sessions', session.sessionId, 'hook.json'), 'utf8'));
+    const endpoint = new URL(hook.endpoint);
+    assert.equal(endpoint.hostname, '127.0.0.1');
+    const response = await fetch(`${endpoint.href}/claude/statusline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: session.agentSessionId,
+        rate_limits: { five_hour: { used_percentage: 100, resets_at: Math.floor(Date.now() / 1000) + 3600 } },
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    await response.text();
+    const strip = $('[aria-label="Quota"]');
+    await browser.waitUntil(async () => (await strip.getText()).includes('100%'));
+    assert.match(await strip.getText(), /Claude statusline.*(?:just now|\d+ sec ago)/s);
+    const offer = $('[aria-label="Quota handoff offer"]');
+    await offer.waitForDisplayed();
+    const count = () => browser.execute(async () => {
+      const result = await window.__TAURI_INTERNALS__.invoke('rpc', { method: 'session.list', params: {} });
+      return result.sessions.length;
+    });
+    const before = await count();
+    assert.equal(await dialog().isExisting(), false);
+    const handoff = await offer.$('button=Hand off…');
+    await browser.execute((element) => element.click(), handoff);
+    assert.equal(await dialog().isExisting(), false);
+    assert.equal(await count(), before);
+    await handoff.click();
+    await dialog().waitForDisplayed();
+    assert.equal(await count(), before);
+    const cancel = await dialog().$('button=Cancel');
+    await browser.waitUntil(() => cancel.isEnabled());
+    await cancel.click();
+    await dialog().waitForDisplayed({ reverse: true });
+    await offer.$('button=Dismiss').click();
+    await endSession(name);
+  });
+
   it('E2E-07 keeps a session alive when the desktop process is killed', async () => {
     const recordPath = join(dataDir, 'run', 'daemon.json');
     const { pid } = JSON.parse(await readFile(recordPath, 'utf8'));

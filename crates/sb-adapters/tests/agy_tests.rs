@@ -55,6 +55,7 @@ fn vt11_agy_title_quota_and_alert_only_state() {
         "agent_state":"tool_use", "tool_confirmation_pending":true,
         "workspace":{"current_dir":r"C:\work"},
         "quota": {"daily":{"remaining_fraction":0.25,"reset_in_seconds":10},
+                  "remaining_only":{"remaining_amount":97},
                   "hidden":{"remaining_amount":20,"disabled":true}},
         "context_window":{"used_percentage":5.0},
         "cost":{"total_usd":0.01}

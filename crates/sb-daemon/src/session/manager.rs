@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::quota::ClaudeQuota;
+use crate::quota::{self, QuotaBook};
 use bytes::Bytes;
 use sb_adapters::generic::GenericAdapterError;
 use sb_adapters::generic::{
@@ -31,7 +31,7 @@ use sb_protocol::{
     SessionStopParams, SessionStopResult, SessionSummary, Source, StateClaimRecord, StateInfo,
     StateName, TermSize, TimelineEventKind, WorktreeCreatedBy, WorktreeInfo, WorktreeSpec,
 };
-use sb_protocol::{QuotaEntry, QuotaSource, QuotaStatus, SessionCostUsd, StatusCmdCapability};
+use sb_protocol::{QuotaEntry, QuotaSource, SessionCostUsd, StatusCmdCapability};
 use sb_pty::shim::NpmShimMode;
 use sb_pty::{ConsoleHost, HostSelection, JobDrainOutcome, JobHandle, OwnedHandle, PtySize};
 use sb_state::{ClaimInput, ParsedSignal, StateConfig, StateEngine, StateEvent};
@@ -277,8 +277,7 @@ pub struct SessionManager {
     shutting_down: AtomicBool,
     session_start_gate: RwLock<()>,
     agents_poll: Mutex<BTreeMap<(String, String), Instant>>,
-    agy_quota: Mutex<Option<QuotaEntry>>,
-    claude_quota: Mutex<ClaudeQuota>,
+    quota: Mutex<QuotaBook>,
     handoff_offers: Mutex<HashSet<(String, Option<i64>)>>,
 }
 
@@ -547,8 +546,7 @@ impl SessionManager {
             shutting_down: AtomicBool::new(false),
             session_start_gate: RwLock::new(()),
             agents_poll: Mutex::new(BTreeMap::new()),
-            agy_quota: Mutex::new(None),
-            claude_quota: Mutex::default(),
+            quota: Mutex::default(),
             handoff_offers: Mutex::new(HashSet::new()),
         });
         mgr.load_persisted();
@@ -1345,7 +1343,7 @@ impl SessionManager {
                     .as_deref()
                     .is_some_and(|expected| event.payload["session_id"].as_str() == Some(expected))
             {
-                lock(&self.claude_quota).observe(
+                let limit = lock(&self.quota).observe_claude(
                     &self.store,
                     &self.cfg.config.quota,
                     &entry.id,
@@ -1353,6 +1351,9 @@ impl SessionManager {
                     at,
                     &event.payload,
                 );
+                if let Some(limit) = limit {
+                    self.broadcast(self.handoff_limit_offer(session, limit.resets_at));
+                }
             }
             return;
         }
@@ -1384,6 +1385,7 @@ impl SessionManager {
             let is_agy = run.agy.is_some();
             let mut worktree_mismatch = false;
             let mut approval = None;
+            let mut quota_limit = None;
             let (mut claim, id, cwd, last_message, note) = if let Some(gemini) = &mut run.gemini {
                 let outcome = gemini_adapter::on_hook(&event.name, &event.payload);
                 if event.name == "AfterAgent" {
@@ -1416,29 +1418,24 @@ impl SessionManager {
                     if let Some(claim) = &title.claim {
                         agy.last_working = claim.state == StateName::Working;
                     }
-                    if !title.windows.is_empty() {
-                        *lock(&self.agy_quota) = Some(QuotaEntry {
-                            agent: AgentId::Agy,
-                            profile_id: profile_id.clone(),
-                            status: if title.windows.iter().any(|w| w.used_percent >= 100.0) {
-                                QuotaStatus::Limit
-                            } else {
-                                QuotaStatus::Ok
-                            },
-                            windows: title.windows,
-                            session_cost_usd: agy.list_price_usd.map(|usd| {
-                                vec![SessionCostUsd {
-                                    session_id: entry.id.clone(),
-                                    usd,
-                                }]
-                            }),
-                            tokens: None,
-                            source: QuotaSource::AgyTitle,
-                            observed_at: Some(at),
-                            unknown_reason: None,
-                            plan_type: None,
-                        });
-                    }
+                    let quota = QuotaEntry {
+                        agent: AgentId::Agy,
+                        profile_id: profile_id.clone(),
+                        status: quota::status(&title.windows, &self.cfg.config.quota),
+                        windows: title.windows,
+                        session_cost_usd: title.list_price_usd.map(|usd| {
+                            vec![SessionCostUsd {
+                                session_id: entry.id.clone(),
+                                usd,
+                            }]
+                        }),
+                        tokens: None,
+                        source: QuotaSource::AgyTitle,
+                        observed_at: Some(at),
+                        unknown_reason: Some("Antigravity reported no rate-limit fractions".into()),
+                        plan_type: None,
+                    };
+                    quota_limit = lock(&self.quota).record(quota, at);
                     (title.claim, title.conversation, title.cwd, None, None)
                 } else {
                     agy.hooks_seen = true;
@@ -1590,17 +1587,8 @@ impl SessionManager {
             if let Some(claim) = &claim {
                 outbox.extend(self.claim(&mut inner, claim, at));
             }
-            if is_agy
-                && event.name == "title"
-                && let Some(quota) = lock(&self.agy_quota).as_ref()
-                && quota.observed_at == Some(at)
-            {
-                outbox.push(("quota.updated", json!({"entry": quota})));
-                for window in &quota.windows {
-                    if window.used_percent >= f64::from(self.cfg.config.quota.handoff_percent) {
-                        outbox.extend(self.handoff_limit_offer(&inner.summary, window.resets_at));
-                    }
-                }
+            if let Some(limit) = quota_limit {
+                outbox.extend(self.handoff_limit_offer(&inner.summary, limit.resets_at));
             }
             if inner.summary.agent == AgentId::Claude
                 && event.name == "StopFailure"
@@ -1711,9 +1699,7 @@ impl SessionManager {
     }
 
     pub(crate) fn quota_entries(&self) -> Vec<QuotaEntry> {
-        let mut entries: Vec<_> = lock(&self.claude_quota).entries().cloned().collect();
-        entries.extend(lock(&self.agy_quota).iter().cloned());
-        entries
+        lock(&self.quota).entries().cloned().collect()
     }
 
     pub(crate) fn handle_approval(
@@ -1755,7 +1741,7 @@ impl SessionManager {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
         let now = Instant::now();
-        let quota = lock(&self.claude_quota).pending_notifications(at);
+        let quota = lock(&self.quota).pending_notifications(at);
         self.broadcast(
             quota
                 .into_iter()

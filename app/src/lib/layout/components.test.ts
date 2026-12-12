@@ -43,7 +43,7 @@ describe('main window (09 §2)', () => {
     expect(get(stores.notices).map((notice) => notice.code)).toEqual(['unrelated']);
   });
 
-  it('renders title bar, quota placeholder, sidebar groups and status bar', () => {
+  it('renders title bar, vendor quota, sidebar groups and status bar', () => {
     const { stores } = setup();
     const nav = screen.getByRole('navigation', { name: 'Screens' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual([
@@ -53,7 +53,7 @@ describe('main window (09 §2)', () => {
       'Inventory',
       'Profiles',
     ]);
-    expect(screen.getByRole('status', { name: 'Quota' }).textContent).toContain('no data yet');
+    expect(screen.getByRole('status', { name: 'Quota' }).textContent).toContain('Waiting for a Claude statusline sample');
 
     const sidebar = screen.getByRole('complementary', { name: 'Sessions' });
     const groups = within(sidebar).getAllByRole('button', { expanded: true });
@@ -75,15 +75,18 @@ describe('main window (09 §2)', () => {
       'claude:work': {
         agent: 'claude',
         profileId: 'work',
-        status: 'ok',
-        windows: [{ id: '5h', usedPercent: 78 }],
-        source: 'statusline',
-      } as never,
+        status: 'warn',
+        windows: [{ id: 'five_hour', usedPercent: 83 }],
+        source: 'claude_statusline',
+        observedAt: Date.now() - 125_000,
+      },
     });
     return Promise.resolve().then(() => {
-      expect(screen.getByRole('status', { name: 'Quota' }).textContent).toContain(
-        'Claude(work) 5h 78%',
-      );
+      const quota = screen.getByRole('status', { name: 'Quota' });
+      expect(quota.textContent).toContain('Claude (work)');
+      expect(quota.textContent).toContain('Near limit');
+      expect(quota.textContent).toContain('5 h 83%');
+      expect(quota.textContent).toContain('Claude statusline · 2 min ago');
     });
   });
 
