@@ -403,6 +403,14 @@ pub fn shutdown_for_uninstall(force: bool) -> i32 {
     if !metadata.is_file() {
         return 0;
     }
+    if let Ok(bytes) = std::fs::read(&metadata)
+        && let Ok(meta) = serde_json::from_slice::<daemon_client::DaemonMetadataFile>(&bytes)
+        && sb_ipc::security::running_process_images()
+            .is_ok_and(|processes| processes.iter().all(|(pid, _)| *pid != meta.pid))
+    {
+        // A crashed daemon can leave its metadata behind.
+        return 0;
+    }
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -411,6 +419,24 @@ pub fn shutdown_for_uninstall(force: bool) -> i32 {
     };
     runtime.block_on(async {
         let bridge = DaemonBridge::new(config);
+        if force {
+            let Ok(value) = bridge
+                .rpc("session.list", json!({ "filter": { "live": true } }))
+                .await
+            else {
+                return 1;
+            };
+            let Ok(live) = serde_json::from_value::<sb_protocol::SessionListResult>(value) else {
+                return 1;
+            };
+            // Give existing sessions the normal Ctrl+C grace period before forcing
+            // daemon shutdown. A run may finish while the list is being processed.
+            for session in live.sessions {
+                let _ = bridge
+                    .rpc("session.stop", json!({ "sessionId": session.session_id }))
+                    .await;
+            }
+        }
         match bridge
             .rpc(
                 "daemon.shutdown",

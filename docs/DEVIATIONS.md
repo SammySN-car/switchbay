@@ -337,3 +337,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - Tauri downloaded `nsis_tauri_utils` 0.6.1 from the Tauri project. SHA-256s are `fc918620b9b0cf5166bf2d341e961c60a10b27161f668225e6bff41e5371a8b9` for x86 Unicode, `f4987cf181a1b52dcdce0fc0ce5e1674bee9b6d10bda9bfd69e136b36d517014` for x86 ANSI and `5dc24f5ceb783d7e90bfbe62548cfbb059b1cb9ad7618cbdbfa28fa5d3b992d6` for amd64 Unicode.
 - Microsoft WebView2 bootstrapper 1.3.327.23 was approved separately. Its Microsoft signature is valid and its SHA-256 is `73a3c800e8f46029116bebd78e617a8036510fadb4d09f0285535b6b009ebcac`.
 - `fetch-conpty.ps1` rechecked the pinned 1.25.261109001 NuGet SHA-512, both Microsoft signatures and both extracted SHA-256s before staging.
+
+### P-05 — Silent uninstaller verification
+
+- `scripts/test-nsis-uninstall.ps1` checks the silent shutdown, opt-in purge, preserved daemon on update and success exit code in the active NSIS hooks. VT-14 silent execution stays deferred to a clean runner because running an install or uninstall here would modify the real user profile and registry.
