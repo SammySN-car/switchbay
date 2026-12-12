@@ -374,15 +374,24 @@ describe('Switchbay desktop journeys', () => {
   });
 
   it('E2E-09 offers native resume after a daemon crash and restart', async () => {
+    await launch('Second restore fixture');
     await stopDaemon();
     await startDaemon();
     await browser.reloadSession();
-    const resume = await $('[aria-label="Resume Build"]');
+    const resume = await $('button=Resume all');
     await resume.waitForDisplayed();
+    assert.equal((await sessionInfo('Build')).live, false);
+    assert.equal((await sessionInfo('Second restore fixture')).live, false);
+    await browser.execute((element) => element.click(), resume);
+    assert.equal((await sessionInfo('Build')).live, false);
+    assert.equal((await sessionInfo('Second restore fixture')).live, false);
     await resume.click();
     await focus('Build');
     await screenContains('switchbay resumed fixture');
-    await resume.waitForDisplayed({ reverse: true });
+    await browser.waitUntil(async () => (await sessionInfo('Second restore fixture')).live);
+    await $('[aria-label="Resume Build"]').waitForDisplayed({ reverse: true });
+    await $('[aria-label="Resume Second restore fixture"]').waitForDisplayed({ reverse: true });
+    await endSession('Second restore fixture');
   });
 
   it('E2E-11 focuses the session selected by the stubbed toast transport', async () => {
