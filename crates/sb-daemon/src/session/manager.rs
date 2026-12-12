@@ -391,6 +391,7 @@ fn run_capabilities(
             capabilities.handoff_last_message = HandoffLastMessageSource::AppServer;
             capabilities.codex_transport = Some(remote.server.kind());
             capabilities.status_sources.insert(0, Source::AppServer);
+            capabilities.quota = QuotaCapability::Vendor;
         }
     }
     if let Some(agy) = &started.run.agy {
@@ -3835,8 +3836,34 @@ impl SessionManager {
                     }),
                 ));
             }
-            Update::LimitHit { resets_at } => {
-                outbox.extend(self.handoff_limit_offer(&inner.summary, resets_at));
+            Update::Quota(limits) => {
+                let limit = lock(&self.quota).observe_codex_limits(
+                    &self.store,
+                    &self.cfg.config.quota,
+                    &entry.id,
+                    &inner.summary.profile_id,
+                    at,
+                    limits,
+                );
+                if let Some(limit) = limit {
+                    outbox.extend(self.handoff_limit_offer(&inner.summary, limit.resets_at));
+                }
+            }
+            Update::Tokens(params) => {
+                if inner
+                    .summary
+                    .agent_session_id
+                    .as_deref()
+                    .is_some_and(|thread| params["threadId"].as_str() == Some(thread))
+                    && let Some(tokens) = codex::quota::tokens(&params, &entry.id)
+                {
+                    lock(&self.quota).observe_codex_tokens(
+                        &self.store,
+                        &inner.summary.profile_id,
+                        at,
+                        tokens,
+                    );
+                }
             }
             Update::Subscribed => {
                 if self.codex_approval_available(&inner) {

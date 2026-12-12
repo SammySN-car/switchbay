@@ -13,6 +13,45 @@ const THREAD: &str = "01bf4e2c-c860-49ef-9eca-406754361cf5";
 const PROFILE: &str = "prf_01JF3Z8Q4W5N6P7R8S9T0V1W2X";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_quota_reads_windows_then_applies_notifications_and_tokens() {
+    let daemon = fixture(false, false).await;
+    let mut ui = daemon.client().await;
+    ui.rpc("daemon.subscribe", json!({"topics":["quota"]}))
+        .await;
+    let launched = ui
+        .rpc(
+            "session.launch",
+            json!({"agent":"codex", "cwd":daemon.work,
+        "size":{"cols":100,"rows":30}, "profileId":PROFILE}),
+        )
+        .await;
+    let session = &launched["session"]["sessionId"];
+    let initial = ui
+        .notification("quota.updated", Duration::from_secs(8), |p| {
+            p["entry"]["windows"][0]["usedPercent"].as_f64() == Some(12.0)
+        })
+        .await;
+    assert_eq!(initial["entry"]["planType"], "plus");
+    assert_eq!(
+        initial["entry"]["windows"][0]["resetsAt"],
+        1_800_000_000_000_i64
+    );
+    let updated = ui
+        .notification("quota.updated", Duration::from_secs(8), |p| {
+            p["entry"]["windows"][0]["usedPercent"].as_f64() == Some(96.0)
+                && p["entry"]["tokens"].is_array()
+        })
+        .await;
+    assert_eq!(updated["entry"]["status"], "limit");
+    assert_eq!(updated["entry"]["source"], "codex_app_server");
+    assert_eq!(updated["entry"]["profileId"], PROFILE);
+    assert_eq!(
+        updated["entry"]["tokens"],
+        json!([{"sessionId":session,"input":300,"cached":80,"output":123}])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vt09_it_cx_unix_proxy_and_detached_reattach() {
     cycle(false).await;
 }
@@ -77,6 +116,7 @@ async fn fixture(ws: bool, approvals: bool) -> Daemon {
         toml_lit(env!("CARGO_BIN_EXE_fake-codex-app-server")),
         toml_lit(&script.to_string_lossy()),
     );
+    config.push_str("SB_TESTKIT_CODEX_QUOTA_UPDATES = '1'\n");
     if approvals {
         use std::fmt::Write as _;
         write!(

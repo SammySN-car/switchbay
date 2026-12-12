@@ -142,6 +142,7 @@ impl Client {
 pub enum Request {
     Initialize,
     LoadedList,
+    RateLimitsRead,
     Resume,
     Unsubscribe,
     Interrupt,
@@ -153,6 +154,7 @@ impl Request {
         match self {
             Self::Initialize => "initialize",
             Self::LoadedList => "thread/loaded/list",
+            Self::RateLimitsRead => "account/rateLimits/read",
             Self::Resume => "thread/resume",
             Self::Unsubscribe => "thread/unsubscribe",
             Self::Interrupt => "turn/interrupt",

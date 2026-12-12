@@ -4,6 +4,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### X-04 — Codex quota bucket key
+
+- **Resolved (05 §3.5E / 11 §1).** Prefer the reported `limitId`, then the enclosing `rateLimitsByLimitId` key, then `codex` for an unnamed standalone snapshot. Each bucket retains separate primary and secondary windows. The app-server fake verifies the initial read, limit update, and thread token totals.
+
 ### X-03 — Codex approval confirmation UI
 
 - **Spec references.** [07 §4](07-approval-inbox.md#4-codex-flow), [16 §4](16-runtime-self-checks.md#4-codex).

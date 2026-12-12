@@ -14,7 +14,7 @@ use std::time::Duration;
 use sb_adapters::codex::{
     Plan, app_server, approvals as codex_approvals,
     lifecycle::{self, RETRY_INTERVAL, START_TIMEOUT},
-    ws::Client,
+    ws::{Client, Request},
 };
 use sb_protocol::CodexTransport;
 use sb_pty::{JobHandle, OwnedHandle, PtySize, SpawnRequest};
@@ -364,7 +364,8 @@ fn new_socket(data: &Path) -> Option<PathBuf> {
 
 pub(super) enum Update {
     Thread(lifecycle::Event),
-    LimitHit { resets_at: Option<i64> },
+    Quota(sb_adapters::codex::quota::Limits),
+    Tokens(Value),
     Approval(Offer),
     Alert { kind: sb_protocol::ApprovalKind },
     Resolved { thread: String, id: i64 },
@@ -793,18 +794,25 @@ async fn drive_connection(
         return false;
     };
     let mut subscribe_queue: std::collections::VecDeque<_> = ids.into();
+    let mut quota_read = None;
     loop {
         for v in pending.drain(..) {
             requests.event(&v, sender, &mut update);
-            if v["method"] == "account/rateLimits/updated" {
-                let limits = &v["params"]["rateLimits"];
-                if !limits["rateLimitReachedType"].is_null() {
-                    let resets_at = limits["primary"]["resetsAt"]
-                        .as_i64()
-                        .or_else(|| limits["secondary"]["resetsAt"].as_i64())
-                        .and_then(|seconds| seconds.checked_mul(1000));
-                    update(Update::LimitHit { resets_at });
-                }
+            if v["method"] == "account/rateLimits/updated"
+                && let Some(limits) = sb_adapters::codex::quota::Limits::parse(&v["params"], false)
+            {
+                update(Update::Quota(limits));
+            } else if quota_read.is_some_and(|id| v["id"].as_u64() == Some(id))
+                && v.get("method").is_none()
+                && let Some(limits) = sb_adapters::codex::quota::Limits::parse(&v["result"], true)
+            {
+                update(Update::Quota(limits));
+            } else if v["method"] == "thread/tokenUsage/updated"
+                && v["params"]["threadId"]
+                    .as_str()
+                    .is_some_and(|thread| requests.subscribed.contains(thread))
+            {
+                update(Update::Tokens(v["params"].clone()));
             }
             if v["method"] == "thread/started"
                 && let Some(id) = v["params"]["thread"]["id"].as_str()
@@ -821,6 +829,12 @@ async fn drive_connection(
             {
                 Ok(result) => {
                     requests.subscribed.insert(id.clone());
+                    if quota_read.is_none() {
+                        quota_read = client
+                            .request(Request::RateLimitsRead, json!({}))
+                            .await
+                            .ok();
+                    }
                     update(Update::Subscribed);
                     let status = &result["thread"]["status"];
                     let cwd = result["thread"]["cwd"]

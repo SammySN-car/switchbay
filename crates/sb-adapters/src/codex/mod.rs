@@ -3,6 +3,7 @@
 pub mod app_server;
 pub mod approvals;
 pub mod lifecycle;
+pub mod quota;
 pub mod ws;
 
 use std::sync::OnceLock;

@@ -295,6 +295,26 @@ async fn handle_method(
                     }
                 });
                 let _ = direct_tx.send(reply.to_string()).await;
+                #[cfg(debug_assertions)]
+                if std::env::var_os("SB_TESTKIT_CODEX_QUOTA_UPDATES").is_some() {
+                    let thread = config.threads.first().map(|thread| thread.id.clone());
+                    let notify = direct_tx.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                        let limit = json!({"method":"account/rateLimits/updated", "params":{"rateLimits":{
+                            "limitId":"codex", "primary":{"usedPercent":96,"windowDurationMins":300}, "planType":"plus",
+                        }}});
+                        let _ = notify.send(limit.to_string()).await;
+                        if let Some(thread) = thread {
+                            let usage = json!({"method":"thread/tokenUsage/updated", "params":{
+                                "threadId":thread, "turnId":"turn_1", "tokenUsage":{"total":{
+                                    "inputTokens":300,"cachedInputTokens":80,"outputTokens":123,
+                                }},
+                            }});
+                            let _ = notify.send(usage.to_string()).await;
+                        }
+                    });
+                }
             }
         }
         _ => {

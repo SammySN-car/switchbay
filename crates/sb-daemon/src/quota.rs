@@ -2,8 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use sb_adapters::codex::quota::Limits;
 use sb_config::QuotaConfig;
-use sb_protocol::{AgentId, QuotaEntry, QuotaSource, QuotaStatus, QuotaWindow, SessionCostUsd};
+use sb_protocol::{
+    AgentId, QuotaEntry, QuotaSource, QuotaStatus, QuotaWindow, SessionCostUsd, SessionTokens,
+};
 use sb_store::{Store, WriteOp};
 use serde_json::Value;
 
@@ -93,6 +96,99 @@ fn nonnegative(value: &Value) -> Option<f64> {
 }
 
 impl QuotaBook {
+    fn codex_entry(&self, profile_id: &str) -> QuotaEntry {
+        self.profiles
+            .get(&(AgentId::Codex, profile_id.into()))
+            .map_or_else(
+                || QuotaEntry {
+                    agent: AgentId::Codex,
+                    profile_id: profile_id.into(),
+                    status: QuotaStatus::Unknown,
+                    windows: Vec::new(),
+                    session_cost_usd: None,
+                    tokens: None,
+                    source: QuotaSource::CodexAppServer,
+                    observed_at: None,
+                    plan_type: None,
+                    unknown_reason: Some("Codex reported no rate-limit windows".into()),
+                },
+                |profile| profile.entry.clone(),
+            )
+    }
+
+    pub(crate) fn observe_codex_limits(
+        &mut self,
+        store: &Store,
+        config: &QuotaConfig,
+        session_id: &str,
+        profile_id: &str,
+        at: i64,
+        limits: Limits,
+    ) -> Option<LimitHit> {
+        let writer = store.writer();
+        for window in &limits.windows {
+            let _ = writer.try_send(WriteOp::InsertQuotaSample {
+                agent: "codex".into(),
+                profile_id: profile_id.into(),
+                session_id: Some(session_id.into()),
+                at,
+                source: "codex_app_server".into(),
+                window_id: window.id.clone(),
+                used_percent: Some(window.used_percent),
+                resets_at: window.resets_at,
+                window_minutes: window.window_minutes,
+                cost_usd: None,
+                tokens_json: None,
+            });
+        }
+        let mut entry = self.codex_entry(profile_id);
+        if limits.replaces_all {
+            entry.windows.clear();
+        } else {
+            entry.windows.retain(|window| {
+                window.id.split_once(':').is_none_or(|(bucket, _)| {
+                    !limits.buckets.iter().any(|updated| updated == bucket)
+                })
+            });
+        }
+        entry.windows.extend(limits.windows);
+        entry.status = if limits.reached {
+            QuotaStatus::Limit
+        } else {
+            status(&entry.windows, config)
+        };
+        entry.observed_at = Some(at);
+        entry.plan_type = limits.plan.or(entry.plan_type);
+        self.record(entry, at)
+    }
+
+    pub(crate) fn observe_codex_tokens(
+        &mut self,
+        store: &Store,
+        profile_id: &str,
+        at: i64,
+        tokens: SessionTokens,
+    ) {
+        let _ = store.writer().try_send(WriteOp::InsertQuotaSample {
+            agent: "codex".into(),
+            profile_id: profile_id.into(),
+            session_id: Some(tokens.session_id.clone()),
+            at,
+            source: "codex_app_server".into(),
+            window_id: "tokens".into(),
+            used_percent: None,
+            resets_at: None,
+            window_minutes: None,
+            cost_usd: None,
+            tokens_json: serde_json::to_string(&tokens).ok(),
+        });
+        let mut entry = self.codex_entry(profile_id);
+        let updated = entry.tokens.get_or_insert_with(Vec::new);
+        updated.retain(|current| current.session_id != tokens.session_id);
+        updated.push(tokens);
+        self.record(entry, at);
+    }
+
     pub(crate) fn observe_claude(
         &mut self,
         store: &Store,

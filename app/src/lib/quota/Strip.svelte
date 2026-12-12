@@ -27,6 +27,16 @@
   const windows: Record<string, string> = { five_hour: '5 h', seven_day: '7 d', spend_limit: 'Spend limit' };
   const resetTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
   const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
+  const count = new Intl.NumberFormat();
+
+  function windowLabel(id: string, minutes: number | undefined) {
+    if (windows[id]) return windows[id];
+    if (minutes === undefined) return id;
+    const duration = minutes % 1440 === 0 ? `${minutes / 1440} d`
+      : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
+    const entry = id.split(':')[0];
+    return entry === 'codex' ? duration : `${entry} ${duration}`;
+  }
 
   function unknownReason(session: SessionSummary) {
     switch (session.agent) {
@@ -60,7 +70,7 @@
           <span>Quota unknown{entry.unknownReason ? ` · ${entry.unknownReason}` : ''}</span>
         {/if}
         {#each entry.windows as window (window.id)}
-          {@const label = windows[window.id] ?? window.id}
+          {@const label = windowLabel(window.id, window.windowMinutes)}
           <span>{label} {Math.round(window.usedPercent)}%</span>
           <meter min="0" max="100" value={window.usedPercent} aria-label={`${AGENT_LABEL[entry.agent]} ${label} used`}></meter>
           {#if window.resetsAt !== undefined && Number.isFinite(window.resetsAt) && Math.abs(window.resetsAt) <= 8.64e15}
@@ -69,6 +79,9 @@
         {/each}
         {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
           <span>{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
+        {/each}
+        {#each entry.tokens ?? [] as tokens (tokens.sessionId)}
+          <span title={$sessions[tokens.sessionId]?.name}>{count.format(tokens.input)} input · {count.format(tokens.cached)} cached · {count.format(tokens.output)} output tokens</span>
         {/each}
         {#if entry.source !== 'none'}
           <small>{source[entry.source]}{age(entry.observedAt, $now)}</small>
