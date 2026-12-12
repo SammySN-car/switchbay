@@ -26,6 +26,7 @@
   import Settings from '../lib/settings/Settings.svelte';
   import Diagnostics from '../lib/settings/Diagnostics.svelte';
   import { STATE_LABEL } from '../lib/layout/states';
+  import RestoreBanner from '../lib/restore/Banner.svelte';
   import pkg from '../../package.json';
 
   let {
@@ -215,6 +216,7 @@
   <span class="visually-hidden" aria-live="polite">{liveAnnouncement}</span>
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} />
+  <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
   {#if consumerNotice}
     <aside class="consumer-notice" aria-label="Gemini CLI account notice">
       <span aria-live="polite">{consumerNotice.message}</span>

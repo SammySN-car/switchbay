@@ -314,4 +314,8 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - E2E-12 stays deferred until the E2E harness task. jsdom exercises named controls, navigation order, theme resolution and contrast token ratios. Fleet coverage now includes keyboard split selection and opening a session, resolving the thin U-06 component coverage.
 - xterm follows the selected visual theme and exposes a screen-reader control. Daemon OSC theme replies still use the daemon's terminal configuration.
+
+### U-15 — Restore banner
+
+- E2E-09's UI side stays deferred until the E2E harness task. The banner refreshes from the daemon's session snapshot and notifications. Resume is available per session through a trusted click. The UI remembers dismissals for the current window and run.
 - History applies agent, state and date filters to fetched pages. The existing daemon contract supports a session filter and a created-time paging cursor.

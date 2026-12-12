@@ -1,0 +1,69 @@
+<script lang="ts">
+  import type { Readable } from 'svelte/store';
+  import type { SessionLaunchResult, SessionSummary } from '../protocol/generated';
+  import { gestureAt } from '../inbox/gesture';
+  import { rpc } from '../rpc';
+
+  let { sessions, onresume, call = rpc }: {
+    sessions: Readable<Record<string, SessionSummary>>; onresume: (session: SessionSummary) => void; call?: typeof rpc;
+  } = $props();
+  let dismissed = $state<string[]>([]);
+  let resuming = $state<string>();
+  let error = $state('');
+  const key = (session: SessionSummary) => `${session.sessionId}:${session.currentRunId ?? session.exit?.at}`;
+  const lost = $derived(Object.values($sessions).filter((session) =>
+    !session.live && session.exit?.reason === 'daemon_lost' && !dismissed.includes(key(session))));
+
+  async function resume(event: MouseEvent, session: SessionSummary) {
+    const current = $sessions[session.sessionId];
+    if (event.type !== 'click' || gestureAt(event) === undefined || resuming || !current
+      || !current.resumable || current.live || current.exit?.reason !== 'daemon_lost'
+      || key(current) !== key(session)) return;
+    resuming = session.sessionId;
+    error = '';
+    try {
+      const result = await call<SessionLaunchResult>('session.resume', {
+        sessionId: session.sessionId, size: { cols: 120, rows: 30 },
+      });
+      dismissed = [...dismissed, key(session)];
+      onresume(result.session);
+    } catch {
+      error = `Could not resume ${session.name}.`;
+    } finally {
+      resuming = undefined;
+    }
+  }
+</script>
+
+{#if lost.length}
+  <section aria-labelledby="restore-heading">
+    <header>
+      <h2 id="restore-heading">Restore sessions</h2>
+      <button type="button" disabled={resuming !== undefined} onclick={() => dismissed = [...dismissed, ...lost.map(key)]}>Dismiss</button>
+    </header>
+    <p>{lost.length === 1 ? 'One session was' : `${lost.length} sessions were`} running when Switchbay stopped.</p>
+    <ul>
+      {#each lost as session (key(session))}
+        <li>
+          <span>{session.name}</span>
+          {#if session.resumable}
+            <button type="button" disabled={resuming !== undefined} aria-label={`Resume ${session.name}`}
+              onclick={(event) => resume(event, session)}>{resuming === session.sessionId ? 'Resuming…' : 'Resume'}</button>
+          {:else}
+            <span>Native resume unavailable</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    {#if error}<p role="alert">{error}</p>{/if}
+  </section>
+{/if}
+
+<style>
+  section { border-block-end: 1px solid var(--sb-muted, GrayText); padding: .6rem .8rem; }
+  header, li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  h2, p { margin: 0; }
+  h2 { font-size: 1.1rem; }
+  ul { list-style: none; padding: 0; margin: .4rem 0 0; }
+  li { padding-block: .18rem; }
+</style>
