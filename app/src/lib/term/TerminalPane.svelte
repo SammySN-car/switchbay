@@ -181,7 +181,14 @@
       const delivery = new TerminalDelivery({
         schedule: (run) => window.requestAnimationFrame(run),
         reset: () => terminal.reset(),
-        write: (bytes, done) => terminal.write(bytes, done),
+        write: (bytes, done, kind) => terminal.write(bytes, () => {
+          // V-01 / NFR-012: one mark per drawn snapshot batch, timed by tests/perf.
+          if (kind === 'snapshot') {
+            window.requestAnimationFrame(() =>
+              performance.mark('switchbay:snapshot-drawn', { detail: session.sessionId }));
+          }
+          done();
+        }),
         ack: (seq) => { void stream?.ack(seq).catch(() => { if (!stopped) error = true; }); },
       });
       const queued: TerminalFrame[] = [];
@@ -201,6 +208,7 @@
         focusTerminal = () => {};
       };
       try {
+        performance.mark('switchbay:attach', { detail: session.sessionId });
         const result = await attachTerminal({
           sessionId: session.sessionId, resize: focused && session.live,
           size: { cols: terminal.cols, rows: terminal.rows },

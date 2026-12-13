@@ -434,3 +434,18 @@ pub fn query_approvals(
     }
     Ok(result)
 }
+
+/// `ui.state.get` (`03 §6.25`): the stored JSON text for `key`, if any.
+///
+/// # Errors
+/// Returns [`StoreError`] on SQLite failure.
+pub fn ui_state(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
+    use rusqlite::OptionalExtension as _;
+    Ok(conn
+        .query_row(
+            "SELECT value_json FROM ui_state WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}

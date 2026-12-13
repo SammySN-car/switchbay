@@ -78,10 +78,22 @@ export async function prepareFixture() {
   await mkdir(skill, { recursive: true });
   await writeFile(join(skill, 'SKILL.md'), '---\nname: e2e-skill\ndescription: E2E fixture skill\n---\nFixture.\n');
   const command = JSON.stringify(join(bin, 'fake-agent.exe'));
+  const perf = [];
+  if (process.env.SB_E2E_PERF) {
+    // V-01: 10,000 lines of scrollback per session, then idle (NFR-003, NFR-012).
+    const lines = Array.from({ length: 10_000 }, (_, i) =>
+      `scrollback ${String(i).padStart(5, '0')} the quick brown fox jumps over the lazy dog`);
+    const file = join(root, 'scroll.txt');
+    await writeFile(file, `${lines.join('\r\n')}\r\nSCROLL_DONE\r\n`);
+    perf.push({ id: 'scroll', args: ['--script', await script('scroll', [
+      { type: 'print_file', path: file }, { type: 'sleep', ms: 600_000 },
+    ])], resume: [] });
+  }
   const presets = [
     { id: 'terminal', args: ['--script', terminal], resume: ['--script', resumed] },
     { id: 'waiting', args: ['--script', waiting], resume: ['--script', waiting] },
     { id: 'handoff', args: ['--script', terminal], resume: ['--script', resumed] },
+    ...perf,
   ].map(({ id, args, resume }) => `
 [[generic.presets]]
 id = "${id}"

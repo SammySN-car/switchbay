@@ -47,6 +47,7 @@ windows = { version = "0.101.0", features = [
   "Win32_System_Environment",
   "Win32_UI_Shell",
   "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_ProcessStatus",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
@@ -118,3 +119,12 @@ strip = true
 
 [profile.release.package.sb-hook]
 opt-level = "s"
+
+# V-01 performance suite (`tests/perf/run.ps1`): release code generation, but with debug
+# assertions so the test-only overrides (`SWITCHBAY_DATA_DIR`, …) stay compiled in. A plain
+# `--release` test daemon would ignore them and use the real `%LOCALAPPDATA%\Switchbay`.
+# Never used for shipped binaries.
+[profile.perf]
+inherits = "release"
+debug-assertions = true
+strip = false

@@ -207,6 +207,49 @@ struct DaemonRpcHandler {
     sessions: Arc<SessionManager>,
 }
 
+/// `ui.state` keys (`03 §6.25`).
+const UI_STATE_KEYS: [&str; 4] = ["layout", "fleet.sort", "fleet.filter", "windows"];
+/// Largest stored `ui.state` value (serialized JSON).
+const UI_STATE_MAX_BYTES: usize = 64 * 1024;
+
+impl DaemonRpcHandler {
+    /// `ui.state.get {key}` → `{value}`; `ui.state.set {key, value}` → `{}` (`03 §6.25`).
+    fn ui_state(&self, method: &str, params: &Value) -> Result<Value, JsonRpcError> {
+        let invalid = |m: String| rpc_error(RpcErrorKind::InvalidParams, m);
+        let internal =
+            |e: sb_store::StoreError| rpc_error(RpcErrorKind::InternalError, e.to_string());
+        let key = params
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("invalid params: key".into()))?;
+        if !UI_STATE_KEYS.contains(&key) {
+            return Err(invalid(format!("unknown ui.state key `{key}`")));
+        }
+        if method == "ui.state.get" {
+            let conn = self.store.read_conn().map_err(internal)?;
+            let text = sb_store::queries::ui_state(&conn, key).map_err(internal)?;
+            let value = text.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            return Ok(json!({ "value": value }));
+        }
+        let value = params
+            .get("value")
+            .ok_or_else(|| invalid("invalid params: value".into()))?;
+        let value_json = value.to_string();
+        if value_json.len() > UI_STATE_MAX_BYTES {
+            return Err(invalid("ui.state value is larger than 64 KiB".into()));
+        }
+        self.store
+            .writer()
+            .commit(sb_store::WriteOp::SetUiState {
+                key: key.to_owned(),
+                value_json,
+                updated_at: epoch_ms_now(),
+            })
+            .map_err(internal)?;
+        Ok(json!({}))
+    }
+}
+
 fn rpc_error(kind: RpcErrorKind, message: String) -> JsonRpcError {
     JsonRpcError {
         code: kind.code(),
@@ -237,6 +280,7 @@ impl RpcHandler for DaemonRpcHandler {
                     "checks": {"SC-H01": if open { "pass" } else { "fallback" }},
                 }))
             }
+            "ui.state.get" | "ui.state.set" => self.ui_state(method, &params),
             "daemon.ping" => Ok(json!({
                 "ok": true,
                 "version": self.version,
@@ -587,7 +631,9 @@ async fn monitor_idle_exit(
     shutdown_tx: watch::Sender<bool>,
 ) {
     let mut idle_since: Option<Instant> = None;
-    let poll = Duration::from_millis(25);
+    // NFR-004: a tenth of the idle timeout, so an idle daemon wakes about once a second
+    // instead of 40 times; short test overrides still exit promptly.
+    let poll = (idle_timeout / 10).clamp(Duration::from_millis(25), Duration::from_secs(1));
     loop {
         tokio::time::sleep(poll).await;
         if *shutdown_tx.borrow() {

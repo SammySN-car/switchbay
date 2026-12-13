@@ -12,7 +12,8 @@ export const config = {
   runner: 'local',
   framework: 'mocha',
   mochaOpts: { timeout: 65_000 },
-  specs: ['./desktop.spec.mjs'],
+  // tests/perf/run.ps1 -Ui sets SB_E2E_PERF and runs only the V-01 timings.
+  specs: [process.env.SB_E2E_PERF ? './perf.spec.mjs' : './desktop.spec.mjs'],
   maxInstances: 1,
   hostname: '127.0.0.1',
   port,

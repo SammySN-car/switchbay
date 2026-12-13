@@ -4155,8 +4155,12 @@ impl SessionManager {
             SelfCheckStatus::Fallback
         };
         let mut pipeline_cfg = PipelineConfig::new(plan.size.rows, plan.size.cols, host_kind);
-        pipeline_cfg.scrollback_lines =
-            usize::try_from(config.terminal.scrollback_lines).unwrap_or(10_000);
+        // V-01 / NFR-002: the mirror only needs the rows a snapshot replays (`03 §8.3`); the
+        // UI's xterm.js keeps the pane's own scrollback. A vt100 row costs 32 bytes per
+        // column, so 10,000 rows of a 100-column pane would be about 32 MB per session.
+        pipeline_cfg.scrollback_lines = usize::try_from(config.terminal.scrollback_lines)
+            .unwrap_or(10_000)
+            .min(usize::from(REPLAY_LINES));
         pipeline_cfg.raw_ring_bytes = config.terminal.raw_ring_bytes;
         pipeline_cfg.theme = match theme(config) {
             TerminalTheme::Dark => Theme::dark(),

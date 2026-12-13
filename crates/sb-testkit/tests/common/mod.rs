@@ -98,6 +98,17 @@ fn toml_list(items: &[&str]) -> String {
     format!("[{}]", inner.join(", "))
 }
 
+/// Refuses to start a test daemon from a build without debug assertions. Those builds compile
+/// out `SWITCHBAY_DATA_DIR`, so the daemon would use the real `%LOCALAPPDATA%\Switchbay`
+/// (AGENTS.md zero-footprint rule). Use the debug or `perf` profile, never `--release`.
+pub fn assert_test_overrides_compiled_in() {
+    #[cfg(not(debug_assertions))]
+    panic!(
+        "test daemons need debug assertions (debug or `--profile perf`): a release daemon \
+         ignores SWITCHBAY_DATA_DIR and would write to the real data folder"
+    );
+}
+
 /// A running daemon on a temp data directory.
 pub struct Daemon {
     pub host: Host,
@@ -106,6 +117,8 @@ pub struct Daemon {
     pub bin: PathBuf,
     child: Option<Child>,
     pub meta: DaemonMetadata,
+    /// Spawn → `daemon.json` written (the pipe is listening by then; NFR-007).
+    pub started_in: Duration,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
 
@@ -141,6 +154,7 @@ impl Daemon {
         extra_config: &str,
         env: &[(&str, &Path)],
     ) -> Self {
+        assert_test_overrides_compiled_in();
         let guard = DAEMON_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -187,6 +201,7 @@ impl Daemon {
         let paths = SwitchbayPaths::from_data_dir(data.path().to_path_buf());
         // A crashed daemon leaves its daemon.json behind.
         let _ = std::fs::remove_file(paths.daemon_json_path());
+        let spawned = Instant::now();
         let child = Command::new(bin.join("switchbayd.exe"))
             .env("SWITCHBAY_DATA_DIR", data.path())
             // The footprint and inventory scanners honour these; a developer's own value would
@@ -206,9 +221,11 @@ impl Daemon {
             if let Ok(meta) = paths.read_daemon_json() {
                 break meta;
             }
+            // NFR-007 timing: poll finely so the measurement is not the poll interval.
             assert!(Instant::now() < deadline, "daemon.json never appeared");
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(2));
         };
+        let started_in = spawned.elapsed();
         Self {
             host,
             data: Some(data),
@@ -216,6 +233,7 @@ impl Daemon {
             bin,
             child: Some(child),
             meta,
+            started_in,
             _guard: guard,
         }
     }

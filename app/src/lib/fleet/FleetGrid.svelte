@@ -28,6 +28,14 @@
   let stateFilter = $state('');
   let group = $state('none');
   const all = $derived(Object.values($sessions));
+  // V-01 / NFR-006: the first frame that shows session cards, timed by tests/perf.
+  let fleetMarked = false;
+  $effect(() => {
+    if (!fleetMarked && all.length > 0) {
+      fleetMarked = true;
+      window.requestAnimationFrame(() => performance.mark('switchbay:fleet-ready'));
+    }
+  });
 
   const agents = $derived([...new Set(all.map((session) => session.agent))].sort());
   const profiles = $derived([...new Set(all.map((session) => session.profileId))].sort());

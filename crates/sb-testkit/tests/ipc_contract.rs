@@ -454,3 +454,47 @@ async fn ipc_contract_sessions_subscription_sync() {
     drop(ui);
     drop(daemon);
 }
+
+/// `ui.state.get` / `ui.state.set` (03 §6.25): round trip, survives a daemon restart, unknown
+/// keys and oversized values are rejected, a missing key reads as `null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ipc_contract_ui_state_round_trip_and_restart() {
+    let daemon = Daemon::start(Host::Inbox, &[]);
+    let mut ui = daemon.client().await;
+    assert_eq!(
+        ui.rpc("ui.state.get", json!({ "key": "layout" })).await,
+        json!({ "value": null })
+    );
+    let layout = json!({ "mode": "split", "screen": "fleet", "focused": "ses_a", "split": ["ses_a", "ses_b"], "collapsed": [] });
+    assert_eq!(
+        ui.rpc("ui.state.set", json!({ "key": "layout", "value": layout }))
+            .await,
+        json!({})
+    );
+    assert_eq!(
+        ui.rpc("ui.state.get", json!({ "key": "layout" })).await["value"],
+        layout
+    );
+    ui.expect_code(
+        "ui.state.set",
+        json!({ "key": "secrets", "value": 1 }),
+        -32602,
+        "InvalidParams",
+    )
+    .await;
+    ui.expect_code(
+        "ui.state.set",
+        json!({ "key": "windows", "value": "x".repeat(70_000) }),
+        -32602,
+        "InvalidParams",
+    )
+    .await;
+    drop(ui);
+    let data = daemon.take_data();
+    let daemon = Daemon::start_in(data, Host::Inbox, &[]);
+    let mut ui = daemon.client().await;
+    assert_eq!(
+        ui.rpc("ui.state.get", json!({ "key": "layout" })).await["value"],
+        layout
+    );
+}

@@ -14,7 +14,7 @@ export function decodeFrame(message: ArrayBuffer | number[]): TerminalFrame | un
 
 interface DeliveryOptions {
   schedule(run: () => void): void;
-  write(data: Uint8Array, done: () => void): void;
+  write(data: Uint8Array, done: () => void, kind: TerminalFrame['kind']): void;
   reset(): void;
   ack(seq: number): void;
 }
@@ -82,6 +82,6 @@ export class TerminalDelivery {
       if (first.kind === 'output') this.options.ack(ack);
       this.busy = false;
       this.schedule();
-    });
+    }, first.kind);
   }
 }
