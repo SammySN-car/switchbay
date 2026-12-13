@@ -237,6 +237,9 @@ struct SessionInner {
     /// Whether `engine` holds this session's state (a run started in this daemon).
     engine_active: bool,
     transitions_seen: usize,
+    /// VT-16b: a Codex session that answers from the inbox waits briefly for the app-server
+    /// request before raising an alert-only card, so each prompt has one card.
+    deferred_alert: Option<DeferredAlert>,
     run: Option<RunHandle>,
     /// `SC-H05`: processes left in the job after the direct child exited.
     lingering_job: Option<Arc<JobHandle>>,
@@ -1028,6 +1031,7 @@ impl SessionManager {
                         engine: StateEngine::new(state_config(&self.cfg.config)),
                         engine_active: false,
                         transitions_seen: 0,
+                        deferred_alert: None,
                         run: None,
                         lingering_job: None,
                         detached_codex: None,
@@ -1385,6 +1389,7 @@ impl SessionManager {
         inner.summary.state = next.clone();
         if let Some(run_id) = inner.summary.current_run_id.as_deref() {
             if next.state != StateName::NeedsYou {
+                inner.deferred_alert = None;
                 self.approvals.clear_alert(run_id);
             } else if changed_kind && claim.is_some_and(|claim| claim.lock.is_none()) {
                 let kind = match next.needs_you_kind {
@@ -1393,14 +1398,23 @@ impl SessionManager {
                     _ => None,
                 };
                 if let Some(kind) = kind {
-                    self.approvals.alert(
-                        &inner.summary.session_id,
-                        run_id,
-                        inner.summary.agent,
-                        next.source,
-                        kind,
-                        next.detail.as_deref(),
-                    );
+                    if inner.summary.capabilities.codex_mode == Some(CodexMode::AppServer) {
+                        inner.deferred_alert = Some(DeferredAlert {
+                            kind,
+                            source: next.source,
+                            detail: next.detail.clone(),
+                            due: Instant::now() + CODEX_ALERT_GRACE,
+                        });
+                    } else {
+                        self.approvals.alert(
+                            &inner.summary.session_id,
+                            run_id,
+                            inner.summary.agent,
+                            next.source,
+                            kind,
+                            next.detail.as_deref(),
+                        );
+                    }
                 }
             }
         }
@@ -2279,6 +2293,7 @@ impl SessionManager {
                     outbox.extend(self.claim(&mut inner, &claim, at));
                 }
                 self.tick_gemini_screen(&mut inner, &mut outbox, at);
+                self.tick_deferred_alert(&mut inner, now);
                 Self::set_gemini_title_cap(&mut inner, &mut outbox);
                 let gemini_inactive = inner
                     .run
@@ -2388,6 +2403,41 @@ impl SessionManager {
 
     /// Gemini dialogs that only show on screen: folder trust, auth choice and the daily
     /// usage limit of an API-key sign-in (VT-16 follow-up).
+    /// Raises a held-back Codex alert once its grace has passed and no card is pending for
+    /// the run, if the session still needs the user.
+    fn tick_deferred_alert(&self, inner: &mut SessionInner, now: Instant) {
+        if inner
+            .deferred_alert
+            .as_ref()
+            .is_none_or(|alert| now < alert.due)
+        {
+            return;
+        }
+        let Some(mut alert) = inner.deferred_alert.take() else {
+            return;
+        };
+        let Some(run_id) = inner.summary.current_run_id.clone() else {
+            return;
+        };
+        if self.approvals.has_pending(&run_id) {
+            // Wait while a card is open; leaving Needs you drops the alert.
+            alert.due = now + CODEX_ALERT_GRACE;
+            inner.deferred_alert = Some(alert);
+            return;
+        }
+        if inner.summary.state.state != StateName::NeedsYou {
+            return;
+        }
+        self.approvals.alert(
+            &inner.summary.session_id,
+            &run_id,
+            inner.summary.agent,
+            alert.source,
+            alert.kind,
+            alert.detail.as_deref(),
+        );
+    }
+
     fn tick_gemini_screen(&self, inner: &mut SessionInner, outbox: &mut Outbox, at: i64) {
         use sb_adapters::gemini::screen::{self, Dialog};
         let last_output = inner.last_output_at;
@@ -3377,6 +3427,7 @@ impl SessionManager {
                 engine: StateEngine::new(state_config(&self.cfg.config)),
                 engine_active: false,
                 transitions_seen: 0,
+                deferred_alert: None,
                 run: None,
                 lingering_job: None,
                 detached_codex: None,
@@ -4650,6 +4701,7 @@ impl SessionManager {
                         Duration::from_secs(self.cfg.config.approvals.timeout_s),
                     );
                     if let Some(lock) = lock {
+                        inner.deferred_alert = None;
                         self.approvals.clear_alert(&run_id);
                         outbox.extend(self.claim(
                             &mut inner,
@@ -4670,14 +4722,14 @@ impl SessionManager {
                 }
             }
             Update::Alert { kind } => {
-                self.approvals.alert(
-                    &entry.id,
-                    &run_id,
-                    AgentId::Codex,
-                    Source::AppServer,
+                // VT-16b: Codex 0.177 sends a permissions request next to each answerable one;
+                // hold it back so the answerable card stands alone.
+                inner.deferred_alert = Some(DeferredAlert {
                     kind,
-                    None,
-                );
+                    source: Source::AppServer,
+                    detail: None,
+                    due: Instant::now() + CODEX_ALERT_GRACE,
+                });
             }
             Update::Resolved { thread, id } => {
                 self.approvals.codex_resolved(&run_id, &thread, id);
@@ -5787,6 +5839,17 @@ impl SessionManager {
             )),
         }
     }
+}
+
+/// How long a Codex Needs-you alert waits for the app-server's answerable request.
+const CODEX_ALERT_GRACE: Duration = Duration::from_secs(2);
+
+/// An alert-only card held back for [`CODEX_ALERT_GRACE`].
+struct DeferredAlert {
+    kind: ApprovalKind,
+    source: Source,
+    detail: Option<String>,
+    due: Instant,
 }
 
 /// Pause between a bracketed paste and the Enter that submits it.

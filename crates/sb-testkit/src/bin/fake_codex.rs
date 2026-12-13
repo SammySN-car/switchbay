@@ -50,7 +50,9 @@ fn main() -> anyhow::Result<()> {
         fake_server
             .args(&args[1..])
             .args(["--thread", "01bf4e2c-c860-49ef-9eca-406754361cf5"]);
-        if std::env::var_os("SB_TESTKIT_CODEX_APPROVAL_LOG").is_some() {
+        if std::env::var_os("SB_TESTKIT_CODEX_APPROVAL_LOG").is_some()
+            || std::env::var_os("SB_TESTKIT_CODEX_PERMISSIONS_ONLY").is_some()
+        {
             fake_server.arg("--emit-approval");
         }
         let status = fake_server.status()?;

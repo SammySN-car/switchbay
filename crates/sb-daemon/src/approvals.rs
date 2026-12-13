@@ -744,6 +744,14 @@ impl Broker {
             .any(|card| card.run_id == run && card.held.is_some())
     }
 
+    /// Whether `run` has any pending card.
+    pub fn has_pending(&self, run: &str) -> bool {
+        self.lock()
+            .cards
+            .values()
+            .any(|card| card.run_id == run && card.view.status == ApprovalStatus::Pending)
+    }
+
     pub fn clear_alert(&self, run: &str) {
         self.release_matching(
             &mut self.lock(),

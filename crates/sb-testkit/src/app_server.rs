@@ -427,6 +427,13 @@ async fn handle_thread_resume(
             }
         });
         let _ = direct_tx.send(status_note.to_string()).await;
+        if std::env::var_os("SB_TESTKIT_CODEX_PERMISSIONS_ONLY").is_some() {
+            // A lone permissions request: Switchbay can only point at the pane.
+            let permissions = json!({"id":req_id,"method":"item/permissions/requestApproval",
+                "params":{"threadId":thread.id, "turnId":"turn_1","itemId":"fake_permission"}});
+            let _ = direct_tx.send(permissions.to_string()).await;
+            return;
+        }
         let approval_req = json!({
             "id": req_id,
             "method": "item/commandExecution/requestApproval",

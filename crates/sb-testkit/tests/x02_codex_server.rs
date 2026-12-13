@@ -355,6 +355,51 @@ async fn codex_approval_cycle(ws: bool) {
             json!({"id":101,"decision":"accept"})
         ]
     );
+    // VT-16b: the Needs-you chip comes before the app-server request; it must not leave an
+    // alert-only twin ("answered in pane") next to each answerable card.
+    let history = ui
+        .rpc("approval.history", json!({"sessionId":session}))
+        .await;
+    let twins: Vec<_> = history["approvals"]
+        .as_array()
+        .expect("history")
+        .iter()
+        .filter(|card| card["channel"] == "alert_only")
+        .collect();
+    assert!(twins.is_empty(), "alert-only twins: {twins:?}");
+    ui.rpc("session.kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_lone_permissions_request_keeps_its_alert_after_the_grace() {
+    let daemon = fixture_with(true, false, "SB_TESTKIT_CODEX_PERMISSIONS_ONLY = '1'\n").await;
+    let mut ui = daemon.client().await;
+    let launched = ui.rpc("session.launch", json!({
+        "agent":"codex", "cwd":daemon.work, "size":{"cols":100,"rows":30}, "profileId":PROFILE,
+    })).await;
+    let session = launched["session"]["sessionId"].as_str().expect("session");
+    let started = tokio::time::Instant::now();
+    let end = started + Duration::from_secs(10);
+    let card = loop {
+        let pending = ui.rpc("approval.list", json!({"sessionId":session})).await;
+        if let Some(card) = pending["approvals"]
+            .as_array()
+            .expect("cards")
+            .iter()
+            .find(|card| card["channel"] == "alert_only")
+        {
+            break card.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < end,
+            "the permissions prompt must still raise an alert"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(card["kind"], "permissions", "{card}");
+    assert_eq!(card["options"], json!(["answer_in_pane"]), "{card}");
+    let state = ui.rpc("session.get", json!({"sessionId":session})).await;
+    assert_eq!(state["session"]["state"]["state"], "needsYou", "{state}");
     ui.rpc("session.kill", json!({"sessionId":session})).await;
 }
 
