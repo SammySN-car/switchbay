@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use sb_adapters::detect::{
-    DetectOutcome, DetectedExe, VersionCache, VersionProbe, detect, probe_version,
+    DetectOutcome, DetectedExe, VERSION_PROBE_TIMEOUT, VersionCache, VersionProbe, detect,
+    probe_version,
 };
 use sb_config::{GenericPreset, SwitchbayConfig};
 use sb_protocol::{AgentId, AgentInfo, AgentSupport, LaunchMode};
@@ -134,7 +135,10 @@ pub(super) fn agents(
             _ => None,
         };
         let version = exe.filter(|_| vendor.enabled).and_then(|exe| {
-            let probe = || probe_version(vendor.id, exe, None, Duration::from_millis(1500));
+            // `04 §2` step 8: 10 s, like every other probe. Node-based CLIs need ~1.5 s on a
+            // normal machine (Gemini CLI 0.55: 1.55 s), so a shorter limit marked them degraded.
+            // The result is cached per executable until the file changes.
+            let probe = || probe_version(vendor.id, exe, None, VERSION_PROBE_TIMEOUT);
             let result = if refresh {
                 probe()
             } else {
