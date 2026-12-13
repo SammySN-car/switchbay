@@ -544,3 +544,19 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Found in VT-16:** `claude --worktree` in a folder Claude has never trusted exits at once with "Error creating worktree: Workspace trust not yet accepted". Switchbay showed only `Exited`.
 - **Fix 1 (prevent):** a Claude launch that asks for a **new** worktree in a folder the profile's `.claude.json` does not trust is refused with `-32013 LaunchFailed`: "Claude Code creates a worktree only in a folder it trusts. Start a Claude session in this folder once, accept its trust prompt, then create the worktree." Test: `c13_claude::claude_new_worktree_needs_a_trusted_folder`.
 - **Fix 2 (explain):** when any session exits within 15 s of starting (not a retryable or detached exit), the last non-empty screen line (redacted, at most 200 characters) becomes `exit.detail` ("Exited at start: …") and a timeline note, which the fleet card shows. Test: `c13_claude::early_exit_keeps_the_last_screen_line`.
+
+## X-01: Codex re-pinned from 0.174.0 to 0.177.1 (2026-12-13)
+- **Why:** VT-16 ran Codex 0.177.1, which the 0.174.0 pin put in TUI-only mode: no inbox Allow/Deny and no quota for Codex.
+- **What we did:**
+  - Generated the schema with the installed `codex app-server generate-json-schema` and a throwaway `CODEX_HOME`.
+  - Copied it into `crates/sb-codex-proto/schema/`.
+  - Set `PINNED_VERSION` / `CODEX_PROTO_VERSION` to 0.177.1. The SC-X01 self-check now uses the constant instead of a literal.
+  - Updated the fakes and tests to report 0.177.1. The minimum supported Codex version (TUI mode) stays 0.174.0.
+- **What changed between the versions (all additive):**
+  - New plan types.
+  - A spend-control `unit`, and `limit` may be `"unlimited"`, with `remainingPercent` 100 "for compatibility". Switchbay reads only the primary/secondary windows, so this does not show as a full quota.
+  - A new `thread/sample/textDelta` notification. It is added to the `initialize` opt-out list with the other delta streams.
+  - Number-format annotations dropped in `ServerRequest`.
+- **Not changed:** the command-execution and file-change approval schemas are identical. Every flag Switchbay passes still exists (`app-server --listen`, `--ws-auth capability-token`, `--ws-token-sha256`, `app-server proxy --sock`, `--remote`, `--no-daemon`, `-c`).
+- **Still to do:** a real-agent pass of Codex in app-server mode (inbox Allow/Deny, quota) before release, per the checklist §4.2.
+- Doc examples in 03 and 09 that show `0.174.0` are illustrations and were left as they are.

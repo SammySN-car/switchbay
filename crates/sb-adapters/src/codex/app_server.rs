@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::Plan;
 
-pub const PINNED_VERSION: &str = "0.174.0";
+pub const PINNED_VERSION: &str = "0.177.1";
 pub const WS_TOKEN_ENV: &str = "SWITCHBAY_CODEX_WS_TOKEN";
 
 #[must_use]

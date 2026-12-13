@@ -72,7 +72,7 @@ async fn codex_tui_launches_a_real_cmd_shim_and_captures_exit_id() {
     })).await;
     let session = &launched["session"];
     let sid = session["sessionId"].as_str().expect("session id");
-    assert_eq!(session["agentVersion"], "0.174.0");
+    assert_eq!(session["agentVersion"], "0.177.1");
     assert_eq!(session["capabilities"]["codexMode"], "tui");
     assert_eq!(session["capabilities"]["launchMode"], "cmd");
     let finished = ui

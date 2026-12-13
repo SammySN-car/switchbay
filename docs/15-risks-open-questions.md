@@ -8,7 +8,7 @@ Evidence notes live in [`research_notes/Unknowns resolution/`](../research_notes
 
 | ID | Risk | Likelihood | Impact | Mitigation | Owner/Trigger |
 |---|---|---|---|---|---|
-| R-01 | Codex app-server is experimental; methods or semantics change between releases | High | Medium | Pin 0.174.0 types, generate per release, nightly drift probe (VT-17); unpinned versions run in `tui` mode (SC-X01); every attach step has a self-check and falls back to `tui` (ADR-021) | nightly-agents issue |
+| R-01 | Codex app-server is experimental; methods or semantics change between releases | High | Medium | Pin 0.177.1 types (0.174.0 until 2026-12-13), generate per release, nightly drift probe (VT-17); unpinned versions run in `tui` mode (SC-X01); every attach step has a self-check and falls back to `tui` (ADR-021) | nightly-agents issue |
 | R-02 | Second-client approvals stop working in a later Codex release | Low | Medium | Routing/apply self-checks SC-X06/SC-X07 switch to alert-only automatically; fake app-server IT VT-09 | VT-09, SC-X06 |
 | R-03 | A console host drops or reorders OSC/queries | Low | High | OpenConsole primary with passthrough (ADR-019), inbox fallback with measured behaviour; VT-01/VT-02 run on every PR | VT-02 failure → keep previous pin |
 | R-04 | npm shim launching fragile (quoting, Ctrl+C, orphans) | Low | High | node-direct default, validated cmd-mode fallback, Job Objects with suspended start (ADR-020); VT-04/VT-05 | VT-04 |

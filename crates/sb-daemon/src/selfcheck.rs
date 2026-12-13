@@ -518,7 +518,7 @@ fn populate_codex_caps(
 ) {
     let approval_broken = cache.flag(SelfCheckScope::Codex, ver, "approvalRouting");
     let unix_broken = cache.flag(SelfCheckScope::Codex, ver, "unixSocket");
-    let app_server_status = if ver == "0.174.0" {
+    let app_server_status = if ver == sb_adapters::codex::app_server::PINNED_VERSION {
         if unix_broken == Some(true) {
             CapabilityStatus::Degraded
         } else {

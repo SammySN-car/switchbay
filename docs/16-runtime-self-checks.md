@@ -49,7 +49,7 @@ Every behaviour that the research could not prove for every machine, agent versi
 
 | ID | What is probed | When | Pass condition | Automatic fallback | Capability-table text |
 |---|---|---|---|---|---|
-| SC-X01 | App-server version gate | Every launch | `codex --version` == `0.174.0`, or `agents.codex.allow_unpinned_app_server = true` | `tui` mode (alert-only, `--no-daemon`) | `Codex mode: app-server (pinned 0.174.0)` / `Codex mode: TUI only (version <v> not pinned)` |
+| SC-X01 | App-server version gate | Every launch | `codex --version` == `0.177.1`, or `agents.codex.allow_unpinned_app_server = true` | `tui` mode (alert-only, `--no-daemon`) | `Codex mode: app-server (pinned 0.177.1)` / `Codex mode: TUI only (version <v> not pinned)` |
 | SC-X02 | Unix-socket server readiness ([05 §3.5](05-agent-adapters.md#35-app-server-client)) | Every `app_server` launch | Socket path ≤ 100 bytes UTF-8 and the WebSocket handshake + `initialize` succeed within 15 s (probe every 100 ms) | If the server exits with text containing `socket`, `AF_UNIX`, `not private` or `AddrInUse`, or 15 s pass: ws loopback fallback; cache `unixSocket=broken` for version + OS build (ws first next time) | `Codex transport: unix socket` / `Codex transport: ws loopback (token)` |
 | SC-X03 | ws loopback fallback | When SC-X02 fails | `--listen ws://127.0.0.1:P` binds (≤ 3 ports tried) and the authenticated handshake succeeds within 15 s | `tui` mode for the session | `Codex transport: none; TUI only` |
 | SC-X04 | `initialize` result | Each attach | `platformOs == "windows"` and `codexHome` equals the profile's `CODEX_HOME` (case-insensitive, normalised) | Kill the server, relaunch the pane in `tui` mode | (as SC-X03) |

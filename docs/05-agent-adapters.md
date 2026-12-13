@@ -847,7 +847,7 @@ No approvals (alert-only via heuristic/OSC), no quota, inventory = instruction-f
 
 Generated at runtime from `compat()` + the runtime self-checks ([16 §9](16-runtime-self-checks.md#9-how-the-capability-table-is-built)) and shown in **About → Agent capabilities** (FR-1105), and in the README at release time.
 
-| | Claude Code ≥ 2.1.295 | Codex 0.174 (`app_server`, default) | Codex (`tui` fallback) | Antigravity CLI ≥ 1.5.9 | Gemini CLI ≥ 0.55 (API key / Code Assist) | Generic |
+| | Claude Code ≥ 2.1.295 | Codex 0.177.1 (`app_server`, default) | Codex (`tui` fallback) | Antigravity CLI ≥ 1.5.9 | Gemini CLI ≥ 0.55 (API key / Code Assist) | Generic |
 |---|---|---|---|---|---|---|
 | Native TUI pane | yes (`claude.exe`) | yes (TUI `--remote`) | yes (`--no-daemon`) | yes (`agy.exe`, no shim) | yes | yes |
 | Status: structured | hooks, `sessions/<pid>.json`, `agents --json` | app-server | — | title-command relay (`status_cmd`); hooks opt-in | hooks (trusted folders) + window title | — |

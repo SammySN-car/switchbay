@@ -217,7 +217,7 @@ fn fake_persona_binaries_accept_adapter_flags_and_record_argv_env() {
         .arg("--version")
         .output()
         .expect("run fake-codex --version");
-    assert!(String::from_utf8_lossy(&codex_ver.stdout).contains("0.174.0"));
+    assert!(String::from_utf8_lossy(&codex_ver.stdout).contains("0.177.1"));
     let codex_rec = run_fake_cli_record(
         fake_codex,
         &[

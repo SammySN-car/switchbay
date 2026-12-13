@@ -45,7 +45,7 @@ fn vt09_codex_server_path_and_remote_options_are_scoped() {
 #[test]
 fn vt09_codex_unpinned_and_unsafe_remote_launches_use_tui() {
     assert!(!app_server::eligible(Some("0.175.0"), false));
-    assert!(app_server::eligible(Some("0.174.0"), false));
+    assert!(app_server::eligible(Some("0.177.1"), false));
     assert!(app_server::eligible(Some("0.175.0"), true));
 
     let extras = ["--add-dir".into(), r"C:\other".into()];

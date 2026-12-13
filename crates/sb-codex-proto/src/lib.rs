@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Generated/pinned Codex app-server protocol types for `codex-cli` 0.174.0.
+//! Generated/pinned Codex app-server protocol types for `codex-cli` 0.177.1.
 //!
-//! Envelopes intentionally omit the `"jsonrpc"` field per the Codex 0.174.0
+//! Envelopes intentionally omit the `"jsonrpc"` field per the Codex 0.177.1
 //! app-server WebSocket protocol ([05 §3.5](../../docs/05-agent-adapters.md#35-app-server-client)).
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Exact pinned Codex CLI version matching the schemas under `schema/`.
-pub const CODEX_PROTO_VERSION: &str = "0.174.0";
+pub const CODEX_PROTO_VERSION: &str = "0.177.1";
 
 /// Notification methods suppressed on `initialize` for Switchbay's second-client connection.
 pub const DEFAULT_OPT_OUT_NOTIFICATIONS: &[&str] = &[
@@ -25,6 +25,7 @@ pub const DEFAULT_OPT_OUT_NOTIFICATIONS: &[&str] = &[
     "thread/realtime/item/transcript/delta",
     "thread/realtime/outputAudio/delta",
     "thread/realtime/transcript/delta",
+    "thread/sample/textDelta",
 ];
 
 /// JSON-RPC request/response ID (integer or string, echoed verbatim).

@@ -31,7 +31,7 @@ switchbay/
 │  ├─ sb-vt/                     VT pipeline: vt100 mirror, OSC router, query responder, ring buffer
 │  ├─ sb-hookd/                  per-run loopback HTTP receiver (axum)
 │  ├─ sb-adapters/               AgentAdapter + claude/codex/gemini/agy/generic, injection templates, Codex WS client
-│  ├─ sb-codex-proto/            generated Codex app-server types for 0.174.0 (typify from JSON Schema)
+│  ├─ sb-codex-proto/            generated Codex app-server types for 0.177.1 (typify from JSON Schema)
 │  ├─ sb-state/                  pure state engine + golden tests
 │  ├─ sb-store/                  rusqlite, migrations, redaction
 │  ├─ sb-config/                 config.toml schema, load/validate/write

@@ -251,7 +251,7 @@ async fn handle_method(
                 let reply = json!({
                     "id": id,
                     "result": {
-                        "userAgent": "fake-codex/0.174.0",
+                        "userAgent": "fake-codex/0.177.1",
                         "codexHome": std::env::var("CODEX_HOME").unwrap_or_else(|_| "C:\\temp\\codex".to_string()),
                         "platformFamily": "windows",
                         "platformOs": "windows"

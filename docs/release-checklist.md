@@ -128,7 +128,7 @@ Findings (details in DEVIATIONS.md, "VT-16 run 2026-12-13"):
 3. **Fixed (C-13):** Claude `--worktree` before the folder is trusted exited with "Workspace trust not yet accepted" and Switchbay showed only `Exited`. The launch is now refused with a clear message, and any early exit keeps its last screen line.
 4. **Fixed (C-16):** Gemini's folder-trust question showed as `Done · title`; Gemini's on-screen dialogs (trust, auth, daily usage limit) now set the chip.
 5. **Fixed (C-04):** the 1.5 s vendor version probe timed out for Gemini (about 1.55 s); now 10 s.
-6. **Open (X-01):** re-pin Codex to the installed 0.177.x so app-server mode (inbox Allow/Deny, quota) can be tested.
+6. **Re-pinned (X-01):** Codex is pinned to 0.177.1 now; app-server mode (inbox Allow/Deny, quota) still needs a real-agent pass.
 7. **Fixed earlier (P-01, C-04):** installer output path; vendor detection.
 
 ### 4.3 Capability table texts ([16](16-runtime-self-checks.md))
@@ -152,7 +152,7 @@ Open **About** (title bar; the *About / Diagnostics* screen, section *Detected a
 | SC-C09 / C10 | `Quota: Claude statusline`; `Statusline chain: …` | |
 | SC-C11 | `Shift+Enter: newline (Ctrl+J)` | |
 | SC-C12 | `Login storage: in this profile (file)` / `OS credential store` | |
-| SC-X01 | `Codex mode: app-server (pinned 0.174.0)` or `TUI only (version <v> not pinned)` | |
+| SC-X01 | `Codex mode: app-server (pinned 0.177.1)` or `TUI only (version <v> not pinned)` | |
 | SC-X02 / X03 | `Codex transport: unix socket` / `ws loopback (token)` | |
 | SC-X06 | `Codex approvals: answer from inbox` | |
 | SC-X11 | `Codex status: OSC 7501 + OSC 9` | |
@@ -171,7 +171,7 @@ Open **About** (title bar; the *About / Diagnostics* screen, section *Detected a
 
 ### 4.4 Codex pin
 
-- [ ] `codex --version` equals the pinned app-server version, or the release notes say which Codex versions run in TUI-only mode. (2026-12-13: installed 0.177.1, pinned 0.174.0, so TUI-only; the schema diff touched 39 files, re-pin deferred to X-01.)
+- [ ] `codex --version` equals the pinned app-server version, or the release notes say which Codex versions run in TUI-only mode. (2026-12-13: the run used 0.177.1 against the 0.174.0 pin, so TUI-only. Re-pinned to 0.177.1 the same day (X-01); app-server mode still needs a real-agent pass.)
 
 ### 4.5 Keyboard and screen reader (NFR-017, V-02)
 

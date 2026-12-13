@@ -141,7 +141,7 @@ fn diag_bundle_redacts_all_sensitive_surfaces_in_both_encodings() {
     std::fs::write(
         paths.cache_dir().join("codex-caps.json"),
         json!({
-            "0.174.0": {"approvalRouting":true, "checkedAt": 0, (DIAG_SECRETS[0]):true},
+            "0.177.1": {"approvalRouting":true, "checkedAt": 0, (DIAG_SECRETS[0]):true},
             (DIAG_SECRETS[1]): {"checkedAt":0},
         })
         .to_string(),

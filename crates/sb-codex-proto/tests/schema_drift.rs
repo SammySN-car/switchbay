@@ -99,7 +99,7 @@ fn typed_messages_match_required_schema_fields_without_jsonrpc_envelope() {
     assert_eq!(env_val["id"], 1);
 
     let init_resp: InitializeResponse = serde_json::from_value(json!({
-        "userAgent": "codex-cli 0.174.0",
+        "userAgent": "codex-cli 0.177.1",
         "codexHome": "C:\\Users\\test\\.codex",
         "platformFamily": "windows",
         "platformOs": "windows"

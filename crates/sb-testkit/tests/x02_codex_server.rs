@@ -75,7 +75,7 @@ async fn fixture(ws: bool, approvals: bool) -> Daemon {
         let key = format!("unixSocket:{build}");
         std::fs::write(
             paths.cache_dir().join("codex-caps.json"),
-            json!({"0.174.0":{(key):false, "checkedAt":0}}).to_string(),
+            json!({"0.177.1":{(key):false, "checkedAt":0}}).to_string(),
         )
         .expect("cached AF_UNIX failure");
     }
