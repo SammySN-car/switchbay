@@ -24,7 +24,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMzMTU4MzE1QThBOURFN0MKUldSODNxbW9GWU1WdzdSK2M1VmZpN1JLdTFCczJWVXlHelprMExFdTNzenNsWGVaY1IzUHJvdDEK",
       "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"

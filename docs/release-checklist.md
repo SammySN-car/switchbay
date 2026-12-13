@@ -49,7 +49,7 @@ Waivers (`pnpm audit`, advisories): ___
 
 ## 3. Artifacts and signing ([13 §9](13-repo-build-release.md#9-signing))
 
-- [ ] `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json` is the real release key, not `SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER`. The private key and its password live only in the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets, never in the repo or on a shared drive.
+- [x] (2026-12-13, key id C3158315A8A9DE7C; both Actions secrets set by the maintainer) `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json` is the real release key, not `SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER`. The private key and its password live only in the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets, never in the repo or on a shared drive.
 - [ ] The release ran on GitHub-hosted runners with no cache.
 - [ ] The draft release has: NSIS `.exe`, MSI (once P-04 lands), `latest.json`, the `.sig`, `SHA256SUMS`, provenance attestation.
 - [ ] `Get-FileHash <installer> -Algorithm SHA256` matches the `SHA256SUMS` line.
@@ -209,16 +209,18 @@ Search "Switchbay" (and "Switch bay") in classes 9 and 42. The automated search 
 
 | Register | URL | Date | Checked by | Result (marks found, classes, status) |
 |---|---|---|---|---|
-| USPTO Trademark Search | https://tmsearch.uspto.gov/ | | | |
-| WIPO Global Brand Database | https://branddb.wipo.int/ | | | |
-| EUIPO eSearch plus | https://euipo.europa.eu/eSearch/ | | | |
+| USPTO Trademark Search | https://tmsearch.uspto.gov/ | 2026-12-13 | Claude (browser, typed into the site's search box) | `switchbay`: no results. `switch bay`: the site matches each word on its own (10,645 SWITCH… hits), no SWITCH BAY mark seen. Control `switchbase`: 2 hits, so the search works. **SWITCHBASE is now LIVE/REGISTERED** (serials 99231710 and 99231717, reg. 8535364 and 8535365 on 2026-11-03, classes 9 and 42, Switchbase, Inc.). |
+| WIPO Global Brand Database | https://branddb.wipo.int/ | 2026-12-13 | Claude (browser) | Brand name `switchbay`: no results. `switch bay`: matches each word on its own (31,557 hits); the top relevance-sorted results have no SWITCH BAY. Control `switchbase`: 3 hits (the two US registrations and an expired UK mark from 2010). |
+| EUIPO eSearch plus | https://euipo.europa.eu/eSearch/ | 2026-12-13 | Claude (browser) | `switchbay` and `switch bay`: 0 trade marks, 0 owners. Control `switchbot`: 11 trade marks, so the search works. |
 
 Automated re-check, 2026-12-13 (web search; the three registers above need JavaScript and must still be searched by hand):
 - No "Switchbay" filing found in USPTO, UKIPO, WIPO or EUIPO results. Nearest marks in classes 9/42: **SWITCHBASE** (USPTO serials 99231710 and 99231717, Switchbase, Inc., filed June 2025, published for opposition 2025-12-09), SwitchBee, SwitchBot, SmartSwitch and SwitchGenius (UK).
 - **Unregistered prior use:** SwitchBay B.V. (Amsterdam, KvK 66586836; "SecondPlayer, dba SwitchBay") runs switchbay.com, a marketplace for second-hand electronics. It is a different field (retail, class 35), but it is the same name, and the company holds the `.com` domain and the `@SwitchBay` X handle. Mention this to counsel if the decision is not clear-cut.
 - "Switchbay" is also a generic switchgear term (for example in ABB REF542plus manuals).
 
-Decision (go / rename / ask counsel): ___
+Summary of the hand search (2026-12-13; not legal advice): no "Switchbay" or "Switch bay" mark in any of the three registers. The closest live mark in classes 9/42 is SWITCHBASE (US, registered 2026-11-03). Two other things to weigh: the unregistered prior use by SwitchBay B.V. (switchbay.com), and the generic switchgear meaning.
+
+Decision (go / rename / ask counsel): ___ (maintainer)
 
 ### 5.2 Name reservation
 
