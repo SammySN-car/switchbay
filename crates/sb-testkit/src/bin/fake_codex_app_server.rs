@@ -87,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
         }],
         emit_approval_on_resume: emit_approval,
         emit_rate_limits_on_read: true,
+        rollout_after_turn: std::env::var_os("SB_TESTKIT_CODEX_ROLLOUT_AFTER_TURN").is_some(),
     };
 
     serve(cfg, Some(ready_tx)).await?;

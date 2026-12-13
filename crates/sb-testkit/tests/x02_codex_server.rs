@@ -51,6 +51,36 @@ async fn codex_quota_reads_windows_then_applies_notifications_and_tokens() {
     );
 }
 
+/// VT-16b: Codex 0.177 cannot resume (subscribe to) a thread before its first turn ("no rollout
+/// found"). Switchbay retried twice at once and gave up, so the session never got quota or
+/// inbox approvals. It must subscribe again when the thread's first turn starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_subscribes_again_when_the_first_turn_starts() {
+    let daemon = fixture_with(false, false, "SB_TESTKIT_CODEX_ROLLOUT_AFTER_TURN = '1'\n").await;
+    let mut ui = daemon.client().await;
+    ui.rpc("daemon.subscribe", json!({"topics":["quota"]}))
+        .await;
+    let launched = ui
+        .rpc(
+            "session.launch",
+            json!({"agent":"codex", "cwd":daemon.work,
+        "size":{"cols":100,"rows":30}, "profileId":PROFILE}),
+        )
+        .await;
+    let sid = launched["session"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_owned();
+    ui.notification("quota.updated", Duration::from_secs(20), |p| {
+        p["entry"]["windows"][0]["usedPercent"].as_f64() == Some(12.0)
+    })
+    .await;
+    let session = ui.rpc("session.get", json!({"sessionId": sid})).await;
+    let caps = &session["session"]["capabilities"];
+    assert_eq!(caps["approvals"], "answer", "{session}");
+    assert_eq!(caps["selfChecks"]["SC-X05"], "pass", "{session}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vt09_it_cx_unix_proxy_and_detached_reattach() {
     cycle(false).await;
@@ -62,6 +92,11 @@ async fn vt09_it_cx_loopback_auth_and_detached_reattach() {
 }
 
 async fn fixture(ws: bool, approvals: bool) -> Daemon {
+    fixture_with(ws, approvals, "").await
+}
+
+/// `fixture`, plus extra `[agents.codex.env]` lines; a non-empty `extra` keeps the TUI 30 s.
+async fn fixture_with(ws: bool, approvals: bool, extra: &str) -> Daemon {
     let temp = tempfile::Builder::new()
         .prefix("sb-x02-")
         .tempdir()
@@ -105,7 +140,7 @@ async fn fixture(ws: bool, approvals: bool) -> Daemon {
         &script,
         json!([
             {"osc7501": {"state":"idle", "app":"codex"}},
-            {"sleep": if approvals { 45_000 } else { 5000 }}
+            {"sleep": if approvals { 45_000 } else if extra.is_empty() { 5000 } else { 30_000 }}
         ])
         .to_string(),
     )
@@ -117,6 +152,7 @@ async fn fixture(ws: bool, approvals: bool) -> Daemon {
         toml_lit(&script.to_string_lossy()),
     );
     config.push_str("SB_TESTKIT_CODEX_QUOTA_UPDATES = '1'\n");
+    config.push_str(extra);
     if approvals {
         use std::fmt::Write as _;
         write!(

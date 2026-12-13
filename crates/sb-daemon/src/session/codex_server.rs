@@ -794,6 +794,9 @@ async fn drive_connection(
         return false;
     };
     let mut subscribe_queue: std::collections::VecDeque<_> = ids.into();
+    // VT-16b: Codex 0.177 cannot resume a thread before its first turn ("no rollout found").
+    // A failed thread is subscribed again when one of its turns starts (at most 3 times).
+    let mut retry_on_turn: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
     let mut quota_read = None;
     loop {
         for v in pending.drain(..) {
@@ -814,6 +817,13 @@ async fn drive_connection(
             {
                 update(Update::Tokens(v["params"].clone()));
             }
+            if v["method"] == "turn/started"
+                && let Some(id) = v["params"]["threadId"].as_str()
+                && retry_on_turn.get(id).is_some_and(|tries| *tries < 3)
+                && !subscribe_queue.iter().any(|queued| queued == id)
+            {
+                subscribe_queue.push_back(id.to_owned());
+            }
             if v["method"] == "thread/started"
                 && let Some(id) = v["params"]["thread"]["id"].as_str()
                 && sb_adapters::claude::is_session_id(id)
@@ -825,26 +835,30 @@ async fn drive_connection(
             }
         }
         if let Some(id) = subscribe_queue.pop_front() {
-            match lifecycle::subscribe(&mut client, &id, |event| pending.push(event.clone())).await
+            if let Ok(result) =
+                lifecycle::subscribe(&mut client, &id, |event| pending.push(event.clone())).await
             {
-                Ok(result) => {
-                    requests.subscribed.insert(id.clone());
-                    if quota_read.is_none() {
-                        quota_read = client
-                            .request(Request::RateLimitsRead, json!({}))
-                            .await
-                            .ok();
-                    }
-                    update(Update::Subscribed);
-                    let status = &result["thread"]["status"];
-                    let cwd = result["thread"]["cwd"]
-                        .as_str()
-                        .or_else(|| result["cwd"].as_str());
-                    if let Some(event) = threads.status(&id, status, cwd) {
-                        update(Update::Thread(event));
-                    }
+                retry_on_turn.remove(&id);
+                requests.subscribed.insert(id.clone());
+                if quota_read.is_none() {
+                    quota_read = client
+                        .request(Request::RateLimitsRead, json!({}))
+                        .await
+                        .ok();
                 }
-                Err(_) => update(Update::SubscribeFailed),
+                update(Update::Subscribed);
+                let status = &result["thread"]["status"];
+                let cwd = result["thread"]["cwd"]
+                    .as_str()
+                    .or_else(|| result["cwd"].as_str());
+                if let Some(event) = threads.status(&id, status, cwd) {
+                    update(Update::Thread(event));
+                }
+            } else {
+                if retry_on_turn.len() < 32 {
+                    *retry_on_turn.entry(id).or_default() += 1;
+                }
+                update(Update::SubscribeFailed);
             }
         } else {
             tokio::select! {

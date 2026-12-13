@@ -296,6 +296,7 @@ fn fake_codex_app_server_ws_replays_approvals_and_first_answer_wins() {
         }],
         emit_approval_on_resume: true,
         emit_rate_limits_on_read: true,
+        rollout_after_turn: false,
     };
 
     rt.spawn(async move {
@@ -479,6 +480,7 @@ fn fake_codex_app_server_unix_and_proxy_stdio_bridge() {
             }],
             emit_approval_on_resume: false,
             emit_rate_limits_on_read: true,
+            rollout_after_turn: false,
         };
         let _ = sb_testkit::app_server::serve(cfg, Some(u_ready_tx)).await;
     });

@@ -47,6 +47,9 @@ pub struct AppServerConfig {
     pub emit_approval_on_resume: bool,
     /// Reply with rate limits on `account/rateLimits/read`.
     pub emit_rate_limits_on_read: bool,
+    /// Codex 0.177: `thread/resume` fails with "no rollout found" until the thread's first
+    /// turn, which the fake starts 6 s after the first failed resume (`turn/started`).
+    pub rollout_after_turn: bool,
 }
 
 #[derive(Default)]
@@ -55,6 +58,8 @@ struct ServerState {
     pending_requests: HashMap<i64, String>,
     resolved_requests: HashSet<i64>,
     threads: HashMap<String, FakeThread>,
+    rolled_out: HashSet<String>,
+    turn_scheduled: HashSet<String>,
 }
 
 /// Starts the fake Codex app-server and serves clients until shutdown.
@@ -74,6 +79,8 @@ pub async fn serve(
         pending_requests: HashMap::new(),
         resolved_requests: HashSet::new(),
         threads,
+        rolled_out: HashSet::new(),
+        turn_scheduled: HashSet::new(),
     }));
     let (bcast_tx, _) = broadcast::channel::<String>(64);
 
@@ -351,6 +358,33 @@ async fn handle_thread_resume(
                 cwd: "C:\\repo".to_string(),
             })
     };
+    if config.rollout_after_turn {
+        let mut guard = state.lock().await;
+        if !guard.rolled_out.contains(&thread.id) {
+            if guard.turn_scheduled.insert(thread.id.clone()) {
+                let state = Arc::clone(state);
+                let bcast = bcast_tx.clone();
+                let thread_id = thread.id.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    state.lock().await.rolled_out.insert(thread_id.clone());
+                    let started = json!({"method":"turn/started", "params":{
+                        "threadId": thread_id, "turn": {"id":"turn_1", "status":"inProgress"},
+                    }});
+                    let _ = bcast.send(started.to_string());
+                });
+            }
+            drop(guard);
+            if let Some(id) = id {
+                let reply = json!({"id": id, "error": {
+                    "code": -32600,
+                    "message": format!("no rollout found for thread id {}", thread.id),
+                }});
+                let _ = direct_tx.send(reply.to_string()).await;
+            }
+            return;
+        }
+    }
     if let Some(id) = id {
         let reply = json!({
             "id": id,
