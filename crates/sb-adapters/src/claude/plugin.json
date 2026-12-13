@@ -3,5 +3,5 @@
   "version": "0.1.0",
   "description": "Switchbay per-session bridge. Loaded only with --plugin-dir for a session Switchbay launched; posts hook events to the local Switchbay daemon on 127.0.0.1. Never installed.",
   "author": { "name": "Switchbay", "url": "https://github.com/switchbay-app/switchbay" },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

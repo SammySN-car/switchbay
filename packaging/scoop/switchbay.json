@@ -2,7 +2,7 @@
     "version": "${VERSION}",
     "description": "Monitor and connector for the coding-agent CLIs you already have installed.",
     "homepage": "https://github.com/${REPOSITORY}",
-    "license": "MIT",
+    "license": "Apache-2.0",
     "architecture": {
         "64bit": {
             "url": "${INSTALLER_URL}#/setup.exe",

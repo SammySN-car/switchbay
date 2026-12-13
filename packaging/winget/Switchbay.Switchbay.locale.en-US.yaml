@@ -6,7 +6,7 @@ Publisher: Switchbay contributors
 PublisherUrl: https://github.com/${REPOSITORY}
 PackageName: Switchbay
 PackageUrl: https://github.com/${REPOSITORY}
-License: MIT
+License: Apache-2.0
 LicenseUrl: https://github.com/${REPOSITORY}/blob/main/LICENSE
 ShortDescription: Monitor and connector for the coding-agent CLIs you already have installed.
 Description: |-

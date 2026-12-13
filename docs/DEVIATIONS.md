@@ -494,3 +494,12 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## D-02: names and trademark
 - **What we did:** re-checked name availability and searched the web for trademarks (2026-12-13), and recorded both in `docs/release-checklist.md` §5. No placeholder packages were published. The crates.io usage policy prohibits name-squatting with empty crates, and a published crate cannot be deleted. The user chose to check only. The manual searches of the USPTO, WIPO and EUIPO registers (JavaScript-only sites) and the go/rename decision stay with the maintainer. The web search found unregistered prior use of the same name by SwitchBay B.V. (NL, second-hand electronics marketplace).
+
+## License: Apache-2.0 instead of MIT (maintainer decision, 2026-12-13)
+- **Spec reference:** [DECISIONS.md D3](../DECISIONS.md), [15 ADR-016](15-risks-open-questions.md), [13 §2](13-repo-build-release.md), the [12 §7.2](12-security-privacy.md) disclaimer.
+- **What changed:** the maintainer chose the Apache License 2.0.
+  - `LICENSE` now holds the canonical Apache-2.0 text, and a new `NOTICE` file was added.
+  - Changed to Apache-2.0: the workspace `license` (every crate inherits it), `app/package.json`, the fuzz crate, the Claude plugin manifest (`plugin.json`, and its copy in 05), and the winget and Scoop manifests.
+  - Updated the README (including the 12 §7.2 disclaimer, which the policy test checks word for word against spec 12) and the license wording in AGENTS.md, DECISIONS.md and docs 00, 01, 13 and 15.
+  - Mentions of the MIT-licensed OpenConsole/ConPTY package are unchanged.
+- **Why:** owner's choice. It is still free and permissive with no paid tier (D3 unchanged otherwise). Apache-2.0 adds an explicit patent grant. Every dependency licence allowed by `deny.toml` is compatible with it.

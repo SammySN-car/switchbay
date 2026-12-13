@@ -2,7 +2,7 @@
 
 Status: **v1.1 of the spec**, written 2026-12-08, updated 2026-12-09 with the resolved unknowns ([15 §3](15-risks-open-questions.md#3-resolved-unknowns)). Binding inputs: [`../DECISIONS.md`](../DECISIONS.md) (D1 to D8) and [`../reports/Multi agent connector final brief.md`](../reports/Multi%20agent%20connector%20final%20brief.md). Where this spec and DECISIONS.md disagree, DECISIONS.md wins and the spec is a bug.
 
-Switchbay is a free (MIT), telemetry-free, Windows-11-first **monitor and connector** for coding-agent CLIs (Claude Code, Codex, Antigravity CLI, Gemini CLI and others). It runs each agent's real TUI in a ConPTY pane hosted by a background Rust daemon, learns state only through each agent's official mechanisms, answers approvals through the agent's own approval API, shows vendor quota numbers, and manages file-based handoffs between agents. It adds no agent features of its own.
+Switchbay is a free (Apache-2.0), telemetry-free, Windows-11-first **monitor and connector** for coding-agent CLIs (Claude Code, Codex, Antigravity CLI, Gemini CLI and others). It runs each agent's real TUI in a ConPTY pane hosted by a background Rust daemon, learns state only through each agent's official mechanisms, answers approvals through the agent's own approval API, shows vendor quota numbers, and manages file-based handoffs between agents. It adds no agent features of its own.
 
 ## 1. Documents and reading order
 

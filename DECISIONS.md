@@ -17,7 +17,7 @@ It adds **no agent features of its own**. Every capability comes from each agent
 - **Repository home:** GitHub organisation `switchbay-app` (the `switchbay` organisation belongs to an unrelated owner). Reserve the crates `switchbay*` and the npm name `switchbay` before announcement; do a manual trademark check (USPTO, WIPO, EUIPO; classes 9 and 42) before publicity (2026-12-09).
 
 ## D3. Free forever
-- **License: MIT.** No paid tier, no "Pro" features, no account, no cloud, no license keys.
+- **License: Apache-2.0** (changed from MIT on 2026-12-13 by the maintainer). No paid tier, no "Pro" features, no account, no cloud, no license keys.
 - **Telemetry: none.** Not even opt-out telemetry. Crash reports are opt-in and copied manually.
 - **Funding:** GitHub Sponsors only, optional, and it never gates features.
 - **Signing:** ship unsigned releases with `SHA256SUMS`, GitHub build attestations, the Tauri updater signature and the README SmartScreen text. Apply to SignPath Foundation (free code signing for open source) after v0.2 (≥ 2 releases, ≥ 2 independent mentions), meeting its rules (GitHub-hosted runners, no cache in the release workflow, code-signing policy page, MFA, roles). Paid fallbacks (Microsoft Artifact Signing, Certum Open Source) only if SignPath declines. Release order: build exes → sign → `tauri bundle --no-binary-patching` → sign installers → updater `.sig` + `SHA256SUMS`. The uninstaller is fully silent under `/S` (winget). (Updated 2026-12-09, ADR-025.)
@@ -79,5 +79,5 @@ Later (v0.6+): ACP structured mode for more agents, WSL sessions, an opt-in loca
 ## D8. Biggest risks we accept and track
 - The Codex app-server is labelled experimental. Pin the version (0.174.0), generate types per release, run a nightly drift probe, and fall back automatically to the plain TUI plus OSC.
 - Vendor terms: we only launch the user's own, unmodified CLI with documented flags, never read credentials, never rotate accounts, and require a human for every approval (normative rules in `docs/12-security-privacy.md` §7).
-- Herdr or Microsoft could copy features. Our edges are zero footprint, honest Unknown status, Windows-first, and being free with MIT.
+- Herdr or Microsoft could copy features. Our edges are zero footprint, honest Unknown status, Windows-first, and being free and Apache-2.0 licensed.
 - **Resolved (2026-12-09):** the three week-1 questions are answered: a second app-server client can answer Codex approvals (per-pane server, ADR-021); `GEMINI_CLI_HOME` isolates the Gemini login file (with `GEMINI_FORCE_FILE_STORAGE` for keychain items); npm `.cmd` shims launch correctly (node-direct, ADR-020). Every remaining machine- or version-dependent behaviour has a runtime self-check with an automatic fallback (`docs/16-runtime-self-checks.md`) and a regression test (`docs/14-implementation-plan.md` §2).

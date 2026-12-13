@@ -1,7 +1,7 @@
 # AGENTS.md: standing instructions for any coding agent working in this repo
 
 ## What this project is
-Switchbay is a free (MIT), Windows-first desktop **monitor and connector** for coding-agent CLIs: Claude Code, Codex CLI, Antigravity CLI (`agy`), Gemini CLI and generic CLIs. It hosts the user's own installed CLIs in terminal panes (ConPTY), shows live status for each session, gathers approval prompts into one inbox, manages handoffs between agents, and shows quotas. It integrates **only** through each agent's official mechanisms: hooks, plugins, `--settings` files, documented env vars, and the Codex app-server. It never adds its own AI features, never calls vendor APIs and never handles credentials.
+Switchbay is a free (Apache-2.0), Windows-first desktop **monitor and connector** for coding-agent CLIs: Claude Code, Codex CLI, Antigravity CLI (`agy`), Gemini CLI and generic CLIs. It hosts the user's own installed CLIs in terminal panes (ConPTY), shows live status for each session, gathers approval prompts into one inbox, manages handoffs between agents, and shows quotas. It integrates **only** through each agent's official mechanisms: hooks, plugins, `--settings` files, documented env vars, and the Codex app-server. It never adds its own AI features, never calls vendor APIs and never handles credentials.
 
 Architecture: a Rust daemon `switchbayd.exe` (tokio, a custom DirectConptyBackend on ConPTY/OpenConsole, SQLite, named-pipe JSON-RPC), a Tauri 2 + Svelte + xterm.js UI `Switchbay.exe`, and the helpers `switchbay-hook.exe` and `switchbay-ctrl.exe`.
 

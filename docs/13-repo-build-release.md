@@ -22,7 +22,7 @@ switchbay/
 ├─ rust-toolchain.toml
 ├─ deny.toml                     cargo-deny config (licenses: MIT, Apache-2.0, BSD-*, ISC, Zlib, Unicode-3.0, MPL-2.0 allowed)
 ├─ package.json  pnpm-workspace.yaml  .npmrc
-├─ LICENSE (MIT)  THIRD_PARTY_NOTICES.md  README.md  SECURITY.md  CONTRIBUTING.md
+├─ LICENSE (Apache-2.0)  NOTICE  THIRD_PARTY_NOTICES.md  README.md  SECURITY.md  CONTRIBUTING.md
 ├─ docs/                         this specification (00–16)
 ├─ crates/
 │  ├─ sb-protocol/               IPC types (serde, schemars 1.2.3, ts-rs 12.0.1) → generated/

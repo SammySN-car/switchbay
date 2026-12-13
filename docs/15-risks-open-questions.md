@@ -113,7 +113,7 @@ Format: context → decision → consequences. Status: **Accepted** (2026-12-08)
 
 **ADR-015 Versioned bin dir upgrades.** Context: UI updates must not kill sessions; Windows locks running executables. Decision: daemon runs from `<data>\bin\<version>\`; UI supports protocol MAJOR and MAJOR-1; daemon restarts only when idle or by user choice. Consequences: payload copy + manifest verification; ≤ 3 versions kept, never one referenced by a live session.
 
-**ADR-016 MIT, no telemetry.** Context: D3. Decision: MIT license; no telemetry/analytics; manual diagnostics only; update check the only network use. Consequences: no usage data; rely on issues.
+**ADR-016 Apache-2.0 (was MIT), no telemetry.** Context: D3. Decision: Apache-2.0 license (changed from MIT by the maintainer on 2026-12-13); no telemetry/analytics; manual diagnostics only; update check the only network use. Consequences: no usage data; rely on issues.
 
 **ADR-017 npm shims via cmd.exe with strict quoting.** **Superseded by ADR-020.**
 

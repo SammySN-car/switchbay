@@ -15,7 +15,7 @@ Product principles (ordered; earlier wins on conflict):
 3. **Honest status.** Show the source of every state; say `Unknown` instead of guessing ([06](06-state-machine.md)).
 4. **Safe by default.** Never auto-approve; every timeout falls back to the agent's own prompt ([07](07-approval-inbox.md)).
 5. **Durable.** Agents keep running when the UI closes, crashes or updates.
-6. **Free and private.** MIT, no account, no cloud, no telemetry (D3).
+6. **Free and private.** Apache-2.0, no account, no cloud, no telemetry (D3).
 7. **Windows done right.** ConPTY with a bundled console host, `.cmd` shims launched without cmd.exe where possible, Job Objects, verifiable builds (checksums, attestations, signing once available), winget and Scoop.
 8. **A guest in the vendors' tools.** Follow each CLI's terms: unmodified binaries, documented mechanisms only, no credential access, a human behind every approval ([12 §7](12-security-privacy.md#7-vendor-terms-policy-normative)).
 
