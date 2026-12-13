@@ -6,6 +6,7 @@
   import { agentProfileKey } from '../stores';
   import { profilesById } from '../profiles/state';
   import { rpc } from '../rpc';
+  import { windowLabel } from './labels';
 
   let { quota, sessions }: {
     quota: Readable<Record<string, QuotaEntry>>; sessions: Readable<Record<string, SessionSummary>>;
@@ -27,7 +28,6 @@
     agy_title: 'Antigravity title relay', agy_usage: 'Antigravity usage',
     gemini_screen: 'Gemini usage-limit dialog', none: 'No vendor source',
   };
-  const windows: Record<string, string> = { five_hour: '5 h', seven_day: '7 d', spend_limit: 'Spend limit', daily: 'Daily' };
   const resetTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
   const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
   const count = new Intl.NumberFormat();
@@ -52,15 +52,6 @@
     } finally {
       refreshing = false;
     }
-  }
-
-  function windowLabel(id: string, minutes: number | undefined) {
-    if (windows[id]) return windows[id];
-    if (minutes === undefined) return id;
-    const duration = minutes % 1440 === 0 ? `${minutes / 1440} d`
-      : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
-    const entry = id.split(':')[0];
-    return entry === 'codex' ? duration : `${entry} ${duration}`;
   }
 
   function unknownReason(session: SessionSummary) {

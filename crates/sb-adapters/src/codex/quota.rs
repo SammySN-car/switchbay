@@ -75,6 +75,37 @@ impl Limits {
                 limit_usd: None,
             });
         }
+        self.push_individual(&snapshot["individualLimit"], bucket);
+    }
+
+    /// Codex 0.177 `individualLimit` (a spend control, "Monthly limit" in Codex's `/status`).
+    /// An `"unlimited"` cap reports 100 % remaining "for compatibility" and is skipped.
+    fn push_individual(&mut self, limit: &Value, bucket: &str) {
+        let Some(cap) = limit["limit"].as_str() else {
+            return;
+        };
+        let Some(remaining) = limit["remainingPercent"]
+            .as_f64()
+            .filter(|n| (0.0..=100.0).contains(n))
+        else {
+            return;
+        };
+        let Ok(cap_amount) = cap.trim().parse::<f64>() else {
+            return;
+        };
+        let usd = limit["unit"] == "usd";
+        let id = format!("{bucket}:individual");
+        self.windows.retain(|window| window.id != id);
+        self.windows.push(QuotaWindow {
+            id,
+            used_percent: 100.0 - remaining,
+            resets_at: limit["resetsAt"].as_i64().and_then(|s| s.checked_mul(1000)),
+            window_minutes: None,
+            used_usd: usd
+                .then(|| limit["used"].as_str().and_then(|v| v.trim().parse().ok()))
+                .flatten(),
+            limit_usd: usd.then_some(cap_amount),
+        });
     }
 }
 
@@ -113,5 +144,36 @@ mod tests {
         );
         let update = Limits::parse(&json!({"rateLimits":snapshot}), false).expect("notification");
         assert_eq!(update.windows[0].id, "codex:primary");
+    }
+    /// Codex 0.177 `individualLimit` (a spend control). Codex's own `/status` labels spend
+    /// limits "Monthly limit"; `primary`/`secondary` may be null alongside it.
+    #[test]
+    fn codex_individual_limit_becomes_a_window_unless_unlimited() {
+        let response = json!({"rateLimits":{
+            "primary":null, "secondary":null,
+            "individualLimit":{"limit":"25.00","used":"5.00","remainingPercent":80,
+                               "resetsAt":1_799_400_000_i64,"unit":"usd"},
+        }});
+        let limits = Limits::parse(&response, true).expect("read result");
+        assert_eq!(limits.windows.len(), 1);
+        let window = &limits.windows[0];
+        assert_eq!(window.id, "codex:individual");
+        assert!((window.used_percent - 20.0).abs() < f64::EPSILON);
+        assert_eq!(window.resets_at, Some(1_799_400_000_000));
+        assert_eq!(window.used_usd, Some(5.0));
+        assert_eq!(window.limit_usd, Some(25.0));
+
+        let credits = json!({"rateLimits":{"individualLimit":{
+            "limit":"1000","used":"0","remainingPercent":100,"resetsAt":1_799_400_000_i64}}});
+        let window = &Limits::parse(&credits, true).expect("credits").windows[0];
+        assert!(window.used_percent.abs() < f64::EPSILON);
+        assert_eq!((window.used_usd, window.limit_usd), (None, None));
+
+        let unlimited = json!({"rateLimits":{"individualLimit":{
+            "limit":"unlimited","used":"3","remainingPercent":100,"resetsAt":1_799_400_000_i64}}});
+        assert_eq!(
+            Limits::parse(&unlimited, true).expect("unlimited").windows,
+            Vec::new()
+        );
     }
 }
