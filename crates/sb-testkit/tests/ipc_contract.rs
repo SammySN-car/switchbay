@@ -212,6 +212,19 @@ async fn ipc_contract_session_methods() {
     let got = ui.rpc("session.get", json!({ "sessionId": id })).await;
     assert_eq!(got["session"]["sessionId"], id);
     assert!(got["stateHistory"].is_array());
+    // quota.refresh is Antigravity-only (03 §6.19): other agents get -32099 that says so,
+    // not the Antigravity version message (VT-16 finding).
+    let refresh = ui
+        .rpc_err("quota.refresh", json!({ "sessionId": id }))
+        .await;
+    assert_eq!(refresh.code, -32099);
+    assert!(
+        refresh
+            .message
+            .contains("only for Antigravity CLI sessions"),
+        "{}",
+        refresh.message
+    );
     assert_eq!(
         ui.rpc("session.list", json!({ "filter": { "live": true } }))
             .await["sessions"]

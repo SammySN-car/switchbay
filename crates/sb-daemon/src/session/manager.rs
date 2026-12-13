@@ -2138,6 +2138,13 @@ impl SessionManager {
                     json!({}),
                 )
             })?;
+            if inner.summary.agent != AgentId::Agy {
+                return Err(rpc_err(
+                    RpcErrorKind::Unavailable,
+                    "Quota refresh is available only for Antigravity CLI sessions",
+                    json!({}),
+                ));
+            }
             let usage = run
                 .agy
                 .as_ref()
