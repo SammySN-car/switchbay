@@ -81,7 +81,8 @@ fn availability(
     }
     if version.is_none_or(|v| {
         version_tuple(v) < version_tuple(vendor.min)
-            || (vendor.agent == AgentId::Codex && v != vendor.min)
+            || (vendor.agent == AgentId::Codex
+                && v != sb_adapters::codex::app_server::PINNED_VERSION)
     }) {
         AgentSupport::Degraded
     } else {
@@ -258,6 +259,36 @@ pub(super) fn agents(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// X-01: Codex is fully supported only at the pinned app-server version, which is newer
+    /// than the minimum (older versions still run in TUI mode).
+    #[test]
+    fn codex_is_supported_at_the_pin_and_degraded_elsewhere() {
+        let config = SwitchbayConfig::default();
+        let codex = vendors(&config)
+            .into_iter()
+            .find(|v| v.agent == AgentId::Codex)
+            .expect("codex vendor");
+        let exe = DetectedExe {
+            path: "codex.exe".into(),
+            kind: sb_protocol::AgentKind::Exe,
+            launch: sb_adapters::detect::ShimLaunch::Direct,
+            managed_by_ide: false,
+        };
+        let pin = sb_adapters::codex::app_server::PINNED_VERSION;
+        assert_eq!(
+            availability(&codex, Some(&exe), Some(pin)),
+            AgentSupport::Yes
+        );
+        assert_eq!(
+            availability(&codex, Some(&exe), Some(codex.min)),
+            AgentSupport::Degraded
+        );
+        assert_eq!(
+            availability(&codex, Some(&exe), None),
+            AgentSupport::Degraded
+        );
+    }
 
     fn preset(id: &str, command: &Path) -> GenericPreset {
         GenericPreset {

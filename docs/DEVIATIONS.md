@@ -560,3 +560,6 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Not changed:** the command-execution and file-change approval schemas are identical. Every flag Switchbay passes still exists (`app-server --listen`, `--ws-auth capability-token`, `--ws-token-sha256`, `app-server proxy --sock`, `--remote`, `--no-daemon`, `-c`).
 - **Still to do:** a real-agent pass of Codex in app-server mode (inbox Allow/Deny, quota) before release, per the checklist §4.2.
 - Doc examples in 03 and 09 that show `0.174.0` are illustrations and were left as they are.
+
+## X-01 follow-up: Codex "supported" checked the minimum, not the pin (2026-12-13)
+- Found while preparing the real-agent pass: after the re-pin, the installed Codex 0.177.1 was listed as `degraded`. `availability()` treated Codex as fully supported only when its version equalled `min` (0.174.0). It now compares with `PINNED_VERSION`. App-server eligibility was already correct, so only the label was wrong. Test: `choices::tests::codex_is_supported_at_the_pin_and_degraded_elsewhere`.
