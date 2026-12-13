@@ -125,8 +125,8 @@ Versions: Claude Code 2.1.346; Codex 0.177.1 (not the pinned 0.174.0, so **TUI-o
 Findings (details in DEVIATIONS.md, "VT-16 run 2026-12-13"):
 1. **Fixed (C-18):** an alert-only card was created only for the first prompt of a run, because resolved cards matched the duplicate check.
 2. **Fixed (C-26):** `quota.refresh` on a non-agy session returned the Antigravity version message.
-3. **Open:** Claude `--worktree` before the folder is trusted exits with "Workspace trust not yet accepted"; Switchbay shows only `Exited`.
-4. **Open:** Gemini's folder-trust question showed as `Done · title`, not `Needs you`.
+3. **Fixed (C-13):** Claude `--worktree` before the folder is trusted exited with "Workspace trust not yet accepted" and Switchbay showed only `Exited`. The launch is now refused with a clear message, and any early exit keeps its last screen line.
+4. **Fixed (C-16):** Gemini's folder-trust question showed as `Done · title`; Gemini's on-screen dialogs (trust, auth, daily usage limit) now set the chip.
 5. **Fixed (C-04):** the 1.5 s vendor version probe timed out for Gemini (about 1.55 s); now 10 s.
 6. **Open (X-01):** re-pin Codex to the installed 0.177.x so app-server mode (inbox Allow/Deny, quota) can be tested.
 7. **Fixed earlier (P-01, C-04):** installer output path; vendor detection.

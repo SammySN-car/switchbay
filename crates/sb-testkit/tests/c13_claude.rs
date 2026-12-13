@@ -584,3 +584,79 @@ async fn it_apr_05_raced_and_disconnected_emit_no_allow_on_wire() {
         .expect("HTTP response");
     assert_eq!(response.len(), 0);
 }
+
+/// VT-16: `claude --worktree` in a folder Claude has never trusted exits at once with
+/// "Workspace trust not yet accepted", and Switchbay only showed `Exited`. The launch is
+/// now refused up front with a message that says what to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_new_worktree_needs_a_trusted_folder() {
+    let (daemon, config_dir, profile) = daemon(false).await;
+    let mut ui = daemon.client().await;
+    let launch = json!({
+        "agent":"claude","cwd":daemon.work,"profileId":profile,
+        "size":{"cols":100,"rows":30},"worktree":{"mode":"new","name":"vt16-wt"},
+    });
+    let refused = ui.rpc_err("session.launch", launch.clone()).await;
+    assert_eq!(refused.code, -32013, "{refused:?}");
+    assert!(
+        refused.message.contains("trust"),
+        "the message must say the folder needs trust: {}",
+        refused.message
+    );
+    let key = daemon.work.to_string_lossy().into_owned();
+    std::fs::write(
+        config_dir.join(".claude.json"),
+        json!({"projects": {key: {"hasTrustDialogAccepted": true}}}).to_string(),
+    )
+    .expect("test trust record");
+    let launched = ui.rpc("session.launch", launch).await;
+    assert!(launched["session"]["sessionId"].is_string(), "{launched}");
+}
+
+/// VT-16: an agent that fails at start (for example Claude's "Error creating worktree")
+/// showed only `Exited`. The last line on screen is now kept as the exit detail and as a
+/// timeline note, which the fleet card shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn early_exit_keeps_the_last_screen_line() {
+    let (daemon, config_dir, profile) = daemon(false).await;
+    let script = config_dir.parent().expect("temp root").join("script.json");
+    std::fs::write(
+        &script,
+        r#"[{"print":"Error creating worktree: Workspace trust not yet accepted\r\n"},{"sleep":300},{"exit":1}]"#,
+    )
+    .expect("failing agent script");
+    let mut ui = daemon.client().await;
+    let launched = ui
+        .rpc(
+            "session.launch",
+            json!({"agent":"claude","cwd":daemon.work,"profileId":profile,"size":{"cols":100,"rows":30}}),
+        )
+        .await;
+    let sid = launched["session"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    let ended = ui
+        .wait_session(&sid, Duration::from_secs(10), |v| {
+            v["session"]["live"] == false
+        })
+        .await;
+    let detail = ended["session"]["exit"]["detail"].as_str().unwrap_or("");
+    assert!(
+        detail.contains("Workspace trust not yet accepted"),
+        "exit detail: {ended}"
+    );
+    let timeline = ui
+        .rpc("session.timeline", json!({"sessionId": sid, "limit": 5}))
+        .await;
+    assert!(
+        timeline["events"]
+            .as_array()
+            .expect("events")
+            .iter()
+            .any(|e| e["summary"]
+                .as_str()
+                .is_some_and(|s| s.contains("Workspace trust not yet accepted"))),
+        "{timeline}"
+    );
+}

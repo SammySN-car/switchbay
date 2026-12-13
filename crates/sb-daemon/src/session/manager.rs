@@ -3791,6 +3791,19 @@ impl SessionManager {
             .flatten();
         let mut policy = (agent == AgentId::Claude)
             .then(|| super::claude::Policy::read(&env, &plan.cwd, version));
+        // VT-16: `claude --worktree` exits at once in a folder Claude never trusted.
+        if policy.as_ref().is_some_and(|policy| !policy.trusted)
+            && plan
+                .vendor
+                .as_ref()
+                .is_some_and(|vendor| vendor.new_worktree && vendor.worktree.is_some())
+        {
+            return Err(rpc_err(
+                RpcErrorKind::LaunchFailed,
+                "Claude Code creates a worktree only in a folder it trusts. Start a Claude session in this folder once, accept its trust prompt, then create the worktree.",
+                json!({}),
+            ));
+        }
         if let (Some(policy), Some(version)) = (&mut policy, &agent_version)
             && policy.injection == claude::Injection::Plugin
             && (plan.vendor.as_ref().is_some_and(|v| v.retry_with_fallback)
@@ -5098,11 +5111,26 @@ impl SessionManager {
                         .ok();
                 }
             }
+            // VT-16: a CLI that fails at start shows why, not just `Exited`.
+            let early = (matches!(cause, EndCause::Exit)
+                && !retryable_exit
+                && !detached
+                && at - run.started_at < EARLY_EXIT_MS)
+                .then(|| last_screen_line(&run.terminal))
+                .flatten()
+                .map(|line| format!("Exited at start: {line}"));
+            if let Some(note) = &early {
+                self.timeline(session_id, Some(run_id), TimelineEventKind::Note, note);
+            }
             let exit = SessionExitInfo {
                 code,
                 reason,
                 at,
-                detail: detached.then(|| "Detached – running".into()),
+                detail: if detached {
+                    Some("Detached – running".into())
+                } else {
+                    early
+                },
             };
             inner.summary.live = false;
             inner.summary.exit = Some(exit.clone());
@@ -5750,6 +5778,27 @@ impl SessionManager {
             )),
         }
     }
+}
+
+/// Exits this soon after start keep the last screen line as their reason.
+const EARLY_EXIT_MS: i64 = 15_000;
+
+/// The last non-empty row on screen, redacted and cut to 200 characters.
+fn last_screen_line(terminal: &TerminalSession) -> Option<String> {
+    static REDACTOR: std::sync::OnceLock<sb_store::redact::Redactor> = std::sync::OnceLock::new();
+    let line = terminal.with_pipeline(|pipeline| {
+        let screen = pipeline.screen();
+        screen
+            .rows(0, screen.size().1.get())
+            .map(|row| row.trim().to_owned())
+            .filter(|row| !row.is_empty())
+            .last()
+    })?;
+    Some(
+        REDACTOR
+            .get_or_init(sb_store::redact::Redactor::default)
+            .redact_truncated(&line, 200),
+    )
 }
 
 fn terminal_has(terminal: &TerminalSession, marker: &str) -> bool {
