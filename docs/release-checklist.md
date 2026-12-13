@@ -67,6 +67,7 @@ These come from AGENTS.md and [12 §7.1](12-security-privacy.md#71-rules) and ar
 - Use a **clean Windows 11 VM** with test accounts where possible ([13 §11](13-repo-build-release.md#11-release-process) step 3). On a developer's own machine, Claude Code and Codex run **only** with throwaway `CLAUDE_CONFIG_DIR` and `CODEX_HOME` folders created for this run, and Gemini CLI with a throwaway `GEMINI_CLI_HOME` and an API key; agy cannot be pointed at another folder, so agy uses the tester's own account. Write down the throwaway folders here: ___
 - **The tester signs in** inside each vendor CLI. Switchbay, scripts and any assisting agent never type, read, copy or store passwords, API keys, tokens or login codes, and never open credential files.
 - **The tester clicks every Allow / Deny.** Nothing is auto-approved and no bypass flag (`--dangerously-skip-permissions`, `--yolo`, `--full-auto`, approval policy `never`, …) is passed.
+- Point the throwaway folders at Switchbay through a **profile** (`claudeConfigDir`, `codexHome`, `geminiCliHome`), not through environment variables on the Switchbay or daemon process. Sessions get a fresh user environment block (04 §4 step 1), so variables set on the launcher never reach the agent: in the 2026-12-13 run one Claude session started against the real `~/.claude` this way (idle, no prompt sent, stopped after about 4 minutes; footprint check: 0 Switchbay changes).
 - Take a footprint baseline of the default profile **before** the first agent launch (J6 step 1) and keep it until the end.
 - Use a scratch git repository (for example `C:\vt16\shop` with a few commits), never a real project.
 - Afterwards: delete the throwaway folders, the scratch repo and the test worktrees; the agy session history stays with the tester's account.
@@ -97,6 +98,38 @@ Tick a cell when the expected behaviour is seen; write the deviation otherwise. 
 | **J5** Quota strip shows one row per profile from that profile's sessions | [ ] statusline | [ ] app-server | [ ] title / `agy usage` | n/a (no quota source) |
 | **J6** Footprint **Check now** after all runs: "0 changes attributable to Switchbay" | [ ] | [ ] | [ ] (SC-A04) | [ ] |
 | **J6** Inventory lists MCP servers, plugins, skills, hooks and instruction files from the agent's own list commands | [ ] | [ ] | [ ] | [ ] |
+
+### 4.2.1 Run record: 2026-12-13 (v0.1.0, developer machine)
+
+Tester: the maintainer did sign-ins, trust prompts and every Allow/Deny click on Claude cards. An assisting agent drove launches, prompts and checks over the pipe protocol and answered Codex/agy pane prompts in the scratch repo only. Throwaway homes: `C:\vt16\claude-home`, `C:\vt16\codex-home` via profile `vt16`; scratch repo `C:\vt16\shop`. agy on the maintainer's account (default profile).
+
+Versions: Claude Code 2.1.346; Codex 0.177.1 (not the pinned 0.174.0, so **TUI-only**); agy 1.5.9; Gemini CLI 0.55.1 (**not tested**: Google sign-in for individuals now redirects to Antigravity, and the maintainer chose agy instead; API-key and Vertex users are still supported by the adapter).
+
+| Journey | Claude Code | Codex (TUI-only) | Antigravity CLI |
+|---|---|---|---|
+| J1.1 fleet row | ✓ | ✓ | ✓ |
+| J1.2 new worktree | ✓ `--worktree` (after folder trust; see finding 3) | ✓ (Codex's own worktree) | n/a in this run |
+| J1.3 Working | ✓ hook | ✓ OSC 7501 | ✓ OSC 7501 |
+| J1.4 Needs you · permission | ✓ hook | ✓ chip; **no inbox card** (finding 1, fixed) | ✓ chip; card only for the first prompt of a run (finding 1, fixed) |
+| J1.6 Done → Idle | ✓ (Idle via agents list about 17 s after Done) | ✓ | ✓ |
+| J1.7 UI killed and relaunched | ✓ sessions kept, panes reattached, same daemon pid | ✓ | ✓ |
+| J2 Allow once from inbox | ✓ resolved by inbox, edit applied | n/a (TUI-only) | n/a |
+| J2 Deny from inbox | ✓ resolved by inbox, Claude reported the denial | n/a (TUI-only) | n/a |
+| J2 card → pane after 20 s / on pane focus | ✓ both | n/a | n/a |
+| J2 alert-only card | n/a | ✓ startup trust card | ✓ setup and trust cards |
+| J3 handoff (partial: reason `manual`, no real limit) | source | ✓ Claude→Codex, read HANDOFF.md, restated task | ✓ Claude→agy (worktree), read HANDOFF.md |
+| J4 resume_back | ✓ same conversation, return package, chain Claude→Codex→Claude, manual mode kept | | |
+| J5 quota | ✓ statusline (5 h 46 %, 7 d 83 %) | none (TUI mode has no quota source) | refresh says "requires Antigravity CLI 1.5.22 or newer" ✓ |
+| J6 footprint | pass, 0 Switchbay changes (vt16 and default) | pass | pass |
+
+Findings (details in DEVIATIONS.md, "VT-16 run 2026-12-13"):
+1. **Fixed (C-18):** an alert-only card was created only for the first prompt of a run, because resolved cards matched the duplicate check.
+2. **Fixed (C-26):** `quota.refresh` on a non-agy session returned the Antigravity version message.
+3. **Open:** Claude `--worktree` before the folder is trusted exits with "Workspace trust not yet accepted"; Switchbay shows only `Exited`.
+4. **Open:** Gemini's folder-trust question showed as `Done · title`, not `Needs you`.
+5. **Fixed (C-04):** the 1.5 s vendor version probe timed out for Gemini (about 1.55 s); now 10 s.
+6. **Open (X-01):** re-pin Codex to the installed 0.177.x so app-server mode (inbox Allow/Deny, quota) can be tested.
+7. **Fixed earlier (P-01, C-04):** installer output path; vendor detection.
 
 ### 4.3 Capability table texts ([16](16-runtime-self-checks.md))
 
@@ -138,7 +171,7 @@ Open **About** (title bar; the *About / Diagnostics* screen, section *Detected a
 
 ### 4.4 Codex pin
 
-- [ ] `codex --version` equals the pinned app-server version, or the release notes say which Codex versions run in TUI-only mode.
+- [ ] `codex --version` equals the pinned app-server version, or the release notes say which Codex versions run in TUI-only mode. (2026-12-13: installed 0.177.1, pinned 0.174.0, so TUI-only; the schema diff touched 39 files, re-pin deferred to X-01.)
 
 ### 4.5 Keyboard and screen reader (NFR-017, V-02)
 
