@@ -17,6 +17,9 @@ use super::env::SessionEnv;
 use super::launch::{invalid_params, rpc_err};
 
 pub(super) const DEFAULTS: &str = "gemini-system-defaults.json";
+/// SC-G02 reason when Gemini printed that it skipped the injected defaults file (Gemini 0.73+
+/// loads system settings only from folders an administrator owns).
+pub(super) const HOOKS_SETTINGS_SKIPPED: &str = "Gemini status: title + OSC 9 (hooks inactive: this Gemini version ignores Switchbay's settings file)";
 pub(super) const ENV_REMOVE: &[&str] = &[
     "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
     "GEMINI_CLI_WORKTREE_HANDLED",

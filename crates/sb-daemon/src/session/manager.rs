@@ -2290,10 +2290,19 @@ impl SessionManager {
                                 .is_some_and(|first| now - first >= Duration::from_secs(20))
                     })
                     .map(|r| r.hooks_inactive_reason);
-                if let Some(message) = gemini_inactive
+                if let Some(mut message) = gemini_inactive
                     && inner.summary.capabilities.hooks == HooksCapability::Pending
                 {
+                    // VT-16b: Gemini 0.73 skips system settings files in folders an
+                    // administrator does not own, which includes Switchbay's per-session file.
+                    if inner.run.as_ref().is_some_and(|run| {
+                        terminal_has(&run.terminal, "skipping system defaults file")
+                    }) {
+                        message = super::gemini::HOOKS_SETTINGS_SKIPPED;
+                    }
                     inner.summary.capabilities.hooks = HooksCapability::Degraded;
+                    inner.summary.capabilities.handoff_last_message =
+                        HandoffLastMessageSource::None;
                     inner
                         .summary
                         .capabilities

@@ -7,16 +7,15 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Daemon, Host, toml_lit, write_script};
+use common::{Client, Daemon, Host, toml_lit, write_script};
 use sb_daemon::paths::SwitchbayPaths;
 use sb_store::{Store, WriteOp};
 use serde_json::json;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[allow(clippy::too_many_lines)]
-async fn gemini_screen_dialogs_drive_the_chip_and_the_daily_quota() {
+/// Starts a daemon whose Gemini is the testkit fake playing `steps`, on an API-key profile.
+async fn launch(steps: &serde_json::Value) -> (Daemon, Client, String, String, tempfile::TempDir) {
     let temp = tempfile::tempdir().expect("isolated data dir");
     let scratch = tempfile::tempdir().expect("shim directory");
     let home = temp.path().join("gemini-home");
@@ -35,22 +34,7 @@ async fn gemini_screen_dialogs_drive_the_chip_and_the_daily_quota() {
         ),
     )
     .expect("fake Gemini shim");
-    let clear = "\u{1b}[2J\u{1b}[H";
-    let script = write_script(
-        scratch.path(),
-        "gemini-screens.json",
-        &json!([
-            {"osc0": "\u{2726}  Updating (shop)"},
-            {"sleep": 300},
-            {"osc0": "\u{25c7}  Ready (shop)"},
-            {"print": " \u{256d}\u{2500}\u{2500}\u{256e}\r\n \u{2502} Do you trust the files in this folder? \u{2502}\r\n \u{2502} \u{25cf} 1. Trust folder (shop) \u{2502}\r\n"},
-            {"sleep": 4000},
-            {"print": format!("{clear}> Type your message\r\n")},
-            {"sleep": 4000},
-            {"print": format!("{clear}\u{2502} Usage limit reached for gemini-3-flash. \u{2502}\r\n\u{2502} Access resets at 5:30 AM GMT+5:30. \u{2502}\r\n\u{2502} /model to switch models. \u{2502}\r\n")},
-            {"sleep": 30000},
-        ]),
-    );
+    let script = write_script(scratch.path(), "gemini-screens.json", steps);
     let profile = "prf_01JF3Z8Q4W5N6P7R8S9T0V1W2Y";
     let paths = SwitchbayPaths::from_data_dir(temp.path().to_owned());
     {
@@ -90,6 +74,25 @@ async fn gemini_screen_dialogs_drive_the_chip_and_the_daily_quota() {
         .as_str()
         .expect("session id")
         .to_string();
+    (daemon, ui, sid, profile.to_owned(), scratch)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gemini_screen_dialogs_drive_the_chip_and_the_daily_quota() {
+    let clear = "\u{1b}[2J\u{1b}[H";
+    let steps = json!([
+            {"osc0": "\u{2726}  Updating (shop)"},
+            {"sleep": 300},
+            {"osc0": "\u{25c7}  Ready (shop)"},
+            {"print": " \u{256d}\u{2500}\u{2500}\u{256e}\r\n \u{2502} Do you trust the files in this folder? \u{2502}\r\n \u{2502} \u{25cf} 1. Trust folder (shop) \u{2502}\r\n"},
+            {"sleep": 4000},
+            {"print": format!("{clear}> Type your message\r\n")},
+            {"sleep": 4000},
+            {"print": format!("{clear}\u{2502} Usage limit reached for gemini-3-flash. \u{2502}\r\n\u{2502} Access resets at 5:30 AM GMT+5:30. \u{2502}\r\n\u{2502} /model to switch models. \u{2502}\r\n")},
+            {"sleep": 30000},
+    ]);
+    let (_daemon, mut ui, sid, profile, _scratch) = launch(&steps).await;
+    let profile = profile.as_str();
 
     // Folder trust: Needs you · permission, not Done, even though the title says Ready.
     let trust = ui
@@ -137,4 +140,34 @@ async fn gemini_screen_dialogs_drive_the_chip_and_the_daily_quota() {
         resets > observed && resets - observed <= 86_400_000,
         "reset within a day: {entry}"
     );
+}
+
+/// VT-16b: Gemini 0.73 skips Switchbay's per-session system defaults file because the folder
+/// is not owned by an administrator. SC-G02 must say so, and handoffs must not count on the
+/// `AfterAgent` hook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gemini_skipped_settings_file_is_named_as_the_hooks_reason() {
+    let steps = json!([
+        {"print": "\u{26a0}  Security Warning: Skipping system defaults file\r\n   'C:\\x\\gemini-system-defaults.json': Parent directory is insecure\r\n"},
+        {"osc0": "\u{25c7}  Ready (shop)"},
+        {"sleep": 40000},
+    ]);
+    let (_daemon, mut ui, sid, _profile, _scratch) = launch(&steps).await;
+    ui.rpc("daemon.subscribe", json!({"topics": ["notices"]}))
+        .await;
+    let notice = ui
+        .notification("daemon.notice", Duration::from_secs(30), |p| {
+            p["code"] == "gemini_hooks_inactive"
+        })
+        .await;
+    assert!(
+        notice["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("ignores Switchbay's settings file")),
+        "{notice}"
+    );
+    let session = ui.rpc("session.get", json!({"sessionId": sid})).await;
+    let caps = &session["session"]["capabilities"];
+    assert_eq!(caps["hooks"], "degraded", "{session}");
+    assert_eq!(caps["handoffLastMessage"], "none", "{session}");
 }
