@@ -518,3 +518,48 @@ fn vt18_version_cache_peek_never_probes_and_expires_on_change() {
     assert_eq!(cache.cached(&exe), None);
     assert_eq!(cache.cached(&fixture.path().join("missing.exe")), None);
 }
+
+/// The daemon's vendor lists name the file with its extension (`claude.exe`, `gemini.cmd`
+/// before `gemini.exe`, 04 §2). Such a name is matched as-is, in the listed order; appending
+/// another extension (`claude.exe.exe`) made every vendor agent "not installed" (VT-16 finding).
+#[test]
+fn names_with_an_extension_match_exactly_and_keep_their_listed_order() {
+    let fixture = temp_root("named-ext");
+    let dir = fixture.path().join("bin");
+    let env = env_with_path(vec![dir.clone()]);
+    touch(&dir.join("claude.exe"), "MZ");
+    let claude = found(detect("claude", &["claude.exe"], None, &env));
+    assert!(claude.path.ends_with("claude.exe"));
+    assert_eq!(claude.kind, AgentKind::Exe);
+
+    touch(&dir.join("gemini.exe"), "MZ");
+    touch(&dir.join("gemini.cmd"), NPM_NODE_SHIM);
+    assert!(
+        found(detect("gemini", &["gemini.cmd", "gemini.exe"], None, &env))
+            .path
+            .ends_with("gemini.cmd")
+    );
+    touch(&dir.join("codex.cmd"), NPM_NODE_SHIM);
+    assert!(
+        found(detect("codex", &["codex.exe", "codex.cmd"], None, &env))
+            .path
+            .ends_with("codex.cmd")
+    );
+    // An extension outside .exe/.cmd/.bat/.com is never launched, even when named.
+    touch(&dir.join("agy.ps1"), "Write-Output 1");
+    assert_eq!(
+        detect("agy", &["agy.ps1"], None, &env),
+        DetectOutcome::NotInstalled
+    );
+    // The well-known agy folder works with the daemon's `agy.exe` name too.
+    let profile = fixture.path().join("home");
+    touch(&profile.join(".gemini").join("bin").join("agy.exe"), "MZ");
+    let env = SearchEnv {
+        path_dirs: vec![dir],
+        user_profile: Some(profile),
+        ..SearchEnv::default()
+    };
+    let agy = found(detect("agy", &["agy.exe"], None, &env));
+    assert!(agy.path.ends_with("agy.exe"));
+    assert!(agy.managed_by_ide);
+}

@@ -210,6 +210,25 @@ fn is_copilot_shim(path: &Path) -> bool {
         .contains(COPILOT_SHIM_MARKER)
 }
 
+/// File names tried for `name` in `dir`. A name that already ends in one of
+/// [`EXTENSION_ORDER`] (the daemon's vendor lists: `claude.exe`, `gemini.cmd`, …) is tried
+/// as-is, so the listed order wins. Any other name (bare, or dotted like `agy.ps1`) gets each
+/// extension appended, so a `.ps1` or extensionless file is never a candidate.
+fn candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let has_ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSION_ORDER.contains(&e.to_ascii_lowercase().as_str()));
+    if has_ext {
+        vec![dir.join(name)]
+    } else {
+        EXTENSION_ORDER
+            .iter()
+            .map(|ext| dir.join(format!("{name}.{ext}")))
+            .collect()
+    }
+}
+
 /// Detects `names` for `agent_id` (`04 §2` steps 1–7). `configured` is `agents.<id>.path`.
 #[must_use]
 pub fn detect(
@@ -241,8 +260,7 @@ pub fn detect(
     let mut excluded: Option<PathBuf> = None;
     for sd in env.search_dirs(agent_id) {
         for name in names {
-            for ext in EXTENSION_ORDER {
-                let candidate = sd.dir.join(format!("{name}.{ext}"));
+            for candidate in candidates(&sd.dir, name) {
                 if !candidate.is_file() {
                     continue;
                 }

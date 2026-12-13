@@ -510,3 +510,9 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - CI's silent install passes `/D=…` and never takes this branch. The install was aborted; it had written only that exe and an empty folder, which were removed. No registry values or shortcuts were created.
 - **Fix:** the hook now calls `SetOutPath $INSTDIR` after changing the folder. `scripts/test-nsis-bundle.ps1` checks for that.
 - **Still open:** the directory page shows Tauri's default (`%LOCALAPPDATA%\Switchbay`) until install time, because Tauri offers no hook before that page. An explicit choice of exactly that folder is also redirected to `Programs\Switchbay`, which keeps the install out of the data folder.
+
+## C-04 fix: vendor agents were never detected (VT-16 finding, 2026-12-13)
+- **Found in VT-16:** the installed release showed Claude Code, Codex, agy and Gemini as "not installed", although all four are on the user `PATH` (agy is in `~/.gemini/bin`). A generic preset (`aider`) in the same folder as `claude.exe` was found.
+  - Cause: the daemon's vendor lists name files with their extension (`claude.exe`, `codex.exe`/`codex.cmd`, `agy.exe`, `gemini.cmd`/`gemini.exe`), and `detect()` appended another (`claude.exe.exe`).
+  - The C-04 tests used bare names, and every integration and E2E test sets `agents.<id>.path` to a fake, so no test took the search path with a vendor list.
+- **Fix:** a name that already ends in `.exe`, `.cmd`, `.bat` or `.com` is tried as-is, in the listed order, so Gemini's `.cmd` still wins over `.exe`. Other names get each extension appended, as before. Test: `detect_tests::names_with_an_extension_match_exactly_and_keep_their_listed_order`.
