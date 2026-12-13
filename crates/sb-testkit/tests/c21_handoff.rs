@@ -156,12 +156,19 @@ async fn it_hof_03_every_adapter_receives_the_prompt_without_storing_it() {
         )
     {
         if let Ok(bytes) = std::fs::read(&path) {
+            // On a leak, show what surrounds it (the prompt is synthetic): a 1-in-25 leak to
+            // the WAL was seen once in a full Git Bash run and has not been reproduced.
+            let leak = bytes
+                .windows(PROMPT.len())
+                .position(|data| data == PROMPT.as_bytes());
             assert!(
-                !bytes
-                    .windows(PROMPT.len())
-                    .any(|data| data == PROMPT.as_bytes()),
-                "prompt leaked to {}",
-                path.display()
+                leak.is_none(),
+                "prompt leaked to {}: {}",
+                path.display(),
+                leak.map_or_else(String::new, |at| {
+                    let context = &bytes[at.saturating_sub(600)..(at + 300).min(bytes.len())];
+                    String::from_utf8_lossy(context).replace(char::is_control, ".")
+                })
             );
         }
     }
