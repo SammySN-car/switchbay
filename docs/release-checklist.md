@@ -131,6 +131,26 @@ Findings (details in DEVIATIONS.md, "VT-16 run 2026-12-13"):
 6. **Re-pinned (X-01):** Codex is pinned to 0.177.1 now; app-server mode (inbox Allow/Deny, quota) still needs a real-agent pass.
 7. **Fixed earlier (P-01, C-04):** installer output path; vendor detection.
 
+### 4.2.2 Run record: 2026-12-13, second pass (Codex app-server, Gemini API key)
+
+Versions: Codex 0.177.1 (pinned, app-server over loopback ws), Gemini CLI 0.73.0 (API key). Throwaway profile `VT-16b throwaway`: `CODEX_HOME=C:\vt16\codex-home`, `GEMINI_CLI_HOME=C:\vt16\gemini-home`, scratch repo `C:\vt16\shop`. The tester signed in and clicked every approval. Footprint: `~/.gemini` unchanged; `~/.codex` changed only through the tester's own Codex processes (CLI since 11 Dec, app-server daemons 0.177.4), not through Switchbay's sessions.
+
+Seen working on the real CLIs (after the fixes below):
+- **Codex:** `Idle`, `Working`, `Done` and `Needs you · permission` from `app_server`. Codex's update offer showed as `Needs you · question` ("Codex update prompt"). Quota row `codex:primary` 0 % of 43 200 min, plan `free`, the same as Codex's `/status`. `approvals: answer` with SC-X05 and SC-X09 passing. A command approval answered **Allow** from the inbox (resolved by `inbox`, channel `codex_app_server`), and Codex ran the command. After the fixes, a rerun with the new daemon: a command approval answered **Deny** from the inbox (resolved `denied` by `inbox`, channel `codex_app_server`). Codex reported that the command was rejected, and there was no alert-only twin. Two earlier cards had expired after the 120 s window before the click reached them; the pane fallback worked both times.
+- **Gemini:** the sign-in screen showed as `Needs you` ("choose Use Gemini API Key"). Idle → Working → Needs you · permission → Done, all from the title. The real daily limit showed as `Error · rate limit` ("… for all Pro models; resets at 13:30"), with a Daily quota row at 100 %, resetting at midnight Pacific.
+
+Findings, all fixed the same day with tests:
+1. Codex was listed as `degraded` at the pinned version (X-01).
+2. `session.sendText` submit left the text unsent in Codex and Gemini; handoffs were affected too (C-09).
+3. Gemini 0.73 ignores the injected system defaults file, so its hooks are off. Now named as the SC-G02 reason, and `handoffLastMessage` is `none` (C-16).
+4. Codex 0.177 cannot resume a thread before its first turn, so there was no subscription, no quota and no inbox answering. Fixed with a retry on `thread/status/changed`; an empty second thread no longer undoes it (C-15).
+5. Parsing for Codex 0.177's `individualLimit` was added (C-15). It turned out not to be the cause of finding 4.
+6. Each Codex inbox card came with an alert-only twin, built from the `waitingOnApproval` status, that closed at once as answered in the pane. Alerts are now held back for 2 s in app-server mode (C-15).
+7. Codex 0.177 may default eligible sessions to `auto_review`. Switchbay now always passes `approvals_reviewer=user` (C-15).
+
+Open:
+- Gemini handoff summaries need a source other than the AfterAgent hook on 0.73+.
+
 ### 4.3 Capability table texts ([16](16-runtime-self-checks.md))
 
 Open **About** (title bar; the *About / Diagnostics* screen, section *Detected agents*) and copy the capability text shown for each agent, after at least one run of it. A fallback text is not a failure by itself; write the reason and check that the fallback behaviour matches 16.
