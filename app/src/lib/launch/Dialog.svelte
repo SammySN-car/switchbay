@@ -154,7 +154,7 @@
     </label>
     {#if agentLoadError && !$agents.length}<p role="status">Agent detection is unavailable.</p>{/if}
     {#if selected?.agent === 'gemini'}
-      <aside>Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a paid API key or a Code Assist Standard/Enterprise licence.</aside>
+      <aside>Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a Gemini API key (pick Use Gemini API Key in the pane) or a Code Assist Standard/Enterprise licence. Free API keys have a daily limit that resets at midnight Pacific time.</aside>
     {/if}
     <div class="folder">
       <label>Folder

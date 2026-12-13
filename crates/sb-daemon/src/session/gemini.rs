@@ -212,6 +212,10 @@ pub(super) struct Run {
     pub tree: Option<Worktree>,
     pub notices: Vec<(&'static str, &'static str)>,
     pub title: TitleTracker,
+    /// A Gemini dialog visible on screen (folder trust, auth choice, usage limit).
+    pub dialog: Option<sb_adapters::gemini::screen::Dialog>,
+    /// `last_output_at` when the screen was last scanned for dialogs.
+    pub scanned_output_at: Option<i64>,
 }
 
 impl Run {
@@ -242,6 +246,8 @@ impl Run {
             tree,
             notices,
             title: TitleTracker::new(),
+            dialog: None,
+            scanned_output_at: None,
         }
     }
 }
@@ -250,6 +256,7 @@ pub(super) struct TitleTracker {
     pub signal: TitleSignalCapability,
     started: Instant,
     ready_at: Option<Instant>,
+    last: Option<String>,
 }
 
 pub(super) enum TitleUpdate {
@@ -264,6 +271,7 @@ impl TitleTracker {
             signal: TitleSignalCapability::Pending,
             started: Instant::now(),
             ready_at: None,
+            last: None,
         }
     }
 
@@ -272,6 +280,7 @@ impl TitleTracker {
         if self.signal == TitleSignalCapability::Unavailable {
             return TitleUpdate::None;
         }
+        self.last = Some(title.to_owned());
         let title = parse(title);
         match title {
             Title::Static => {
@@ -317,6 +326,67 @@ impl TitleTracker {
         self.ready_at = None;
     }
 
+    /// Drops a pending `Ready` → `Done` while a dialog is on screen.
+    pub fn hold(&mut self) {
+        self.ready_at = None;
+    }
+
+    /// The claim the last title stands for, restated after a dialog closes.
+    pub fn restate(&self) -> Option<ClaimInput> {
+        use sb_adapters::gemini::title::{Title, parse};
+        if self.signal != TitleSignalCapability::Active {
+            return None;
+        }
+        match parse(self.last.as_deref()?) {
+            Title::Ready => Some(title_claim(StateName::Idle, None, None)),
+            Title::Working(detail) => Some(title_claim(
+                StateName::Working,
+                None,
+                (!detail.is_empty()).then_some(detail),
+            )),
+            Title::Permission => Some(title_claim(
+                StateName::NeedsYou,
+                Some(NeedsYouKind::Permission),
+                None,
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// The title-channel claim for a Gemini dialog read from the screen (the title itself
+/// still says Ready or Working while these dialogs are open).
+pub(super) fn dialog_claim(
+    dialog: &sb_adapters::gemini::screen::Dialog,
+    reset: Option<&str>,
+) -> ClaimInput {
+    use sb_adapters::gemini::screen::Dialog;
+    match dialog {
+        Dialog::FolderTrust => title_claim(
+            StateName::NeedsYou,
+            Some(NeedsYouKind::Permission),
+            Some("On screen: Gemini asks to trust this folder → Jump to pane"),
+        ),
+        Dialog::AuthChoice => title_claim(
+            StateName::NeedsYou,
+            Some(NeedsYouKind::Auth),
+            Some("On screen: Gemini asks how to sign in → choose Use Gemini API Key"),
+        ),
+        Dialog::UsageLimit { model, .. } => {
+            let text = match reset {
+                Some(at) => {
+                    format!("On screen: daily usage limit reached for {model}; resets {at}")
+                }
+                None => format!("On screen: daily usage limit reached for {model}"),
+            };
+            let mut claim = title_claim(StateName::Error, None, Some(&text));
+            claim.error_kind = Some(sb_protocol::ErrorKind::RateLimit);
+            claim
+        }
+    }
+}
+
+impl TitleTracker {
     pub fn tick(&mut self, now: Instant) -> Option<ClaimInput> {
         if self.signal == TitleSignalCapability::Pending
             && now - self.started >= Duration::from_secs(20)

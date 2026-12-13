@@ -138,7 +138,7 @@ Priority: **M** = MVP (v0.1 to v0.5, see [14](14-implementation-plan.md)), **L**
 | ID | Requirement | Mechanism | Pri |
 |---|---|---|---|
 | FR-501 | The strip MUST show, per (agent, profile): vendor-reported window usage and reset time, session cost where the vendor reports it, and the source + age of each number. | Claude statusline JSON; Codex `account/rateLimits/*`, `thread/tokenUsage/updated`; agy title JSON `quota`, `agy usage --json` | M |
-| FR-502 | Where no vendor number exists the strip MUST show `unknown` with the reason ("Gemini reports no usage in interactive mode"). Switchbay MUST NOT estimate cost by re-tokenizing transcripts. | — | M |
+| FR-502 | Where no vendor number exists the strip MUST show `unknown` with the reason ("Gemini CLI shows usage only when its daily limit is reached"). Switchbay MUST NOT estimate cost by re-tokenizing transcripts. | — | M |
 | FR-503 | Crossing `quota.warn_percent` (default 80) MUST show a warning; crossing `quota.handoff_percent` (default 95) or a rate-limit stop MUST offer a handoff. | — | M |
 | FR-504 | The Claude statusline relay MUST chain the user's own `statusLine` command so its output is unchanged ([11 §2](11-quota-inventory-profiles.md#2-claude-statusline-relay-and-chaining)). | Claude `statusLine` via `--settings` | M |
 

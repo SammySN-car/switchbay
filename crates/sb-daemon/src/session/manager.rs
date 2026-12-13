@@ -1612,8 +1612,14 @@ impl SessionManager {
         let gemini = run.gemini.as_mut()?;
         gemini.first_title.get_or_insert(now);
         let effect = gemini.title.observe(title, previous, now);
+        let dialog_open = gemini.dialog.is_some();
+        if dialog_open {
+            gemini.title.hold();
+        }
         Self::set_gemini_title_cap(inner, outbox);
         match effect {
+            // A dialog on screen outranks what the title says until it closes.
+            TitleUpdate::Claim(_) if dialog_open => None,
             TitleUpdate::Claim(claim) => Some(claim),
             TitleUpdate::Cleared => {
                 self.timeline(
@@ -2241,7 +2247,11 @@ impl SessionManager {
         let entries: Vec<_> = lock(&self.sessions).values().cloned().collect();
         let at = now_ms();
         let now = Instant::now();
-        let quota = lock(&self.quota).pending_notifications(at);
+        let quota = {
+            let mut book = lock(&self.quota);
+            book.expire_gemini(at);
+            book.pending_notifications(at)
+        };
         self.broadcast(
             quota
                 .into_iter()
@@ -2268,6 +2278,7 @@ impl SessionManager {
                 {
                     outbox.extend(self.claim(&mut inner, &claim, at));
                 }
+                self.tick_gemini_screen(&mut inner, &mut outbox, at);
                 Self::set_gemini_title_cap(&mut inner, &mut outbox);
                 let gemini_inactive = inner
                     .run
@@ -2363,6 +2374,71 @@ impl SessionManager {
                 outbox
             };
             self.broadcast(outbox);
+        }
+    }
+
+    /// Gemini dialogs that only show on screen: folder trust, auth choice and the daily
+    /// usage limit of an API-key sign-in (VT-16 follow-up).
+    fn tick_gemini_screen(&self, inner: &mut SessionInner, outbox: &mut Outbox, at: i64) {
+        use sb_adapters::gemini::screen::{self, Dialog};
+        let last_output = inner.last_output_at;
+        let Some(run) = inner.run.as_mut() else {
+            return;
+        };
+        let Some(gemini) = run.gemini.as_mut() else {
+            return;
+        };
+        if gemini.scanned_output_at == last_output {
+            return;
+        }
+        gemini.scanned_output_at = last_output;
+        let rows: Vec<String> = run.terminal.with_pipeline(|p| {
+            let screen = p.screen();
+            let cols = screen.size().1.get();
+            screen.rows(0, cols).collect()
+        });
+        let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let dialog = screen::scan(&refs);
+        if gemini.dialog == dialog {
+            return;
+        }
+        let closed = gemini.dialog.is_some() && dialog.is_none();
+        gemini.dialog.clone_from(&dialog);
+        let claim = match &dialog {
+            Some(found) => {
+                gemini.title.hold();
+                let reset = match found {
+                    Dialog::UsageLimit { resets, .. } => {
+                        let offset = sb_pty::winenv::local_clock(at)
+                            .map_or(0, |clock| screen::local_offset_min(at, clock));
+                        Some(screen::reset_at_ms(at, offset, *resets))
+                    }
+                    _ => None,
+                };
+                let label = reset.and_then(|ms| {
+                    sb_pty::winenv::local_clock(ms)
+                        .map(|[_, _, _, hour, minute, _]| format!("at {hour:02}:{minute:02}"))
+                });
+                if let Some(resets_at) = reset {
+                    let session = inner.summary.clone();
+                    let limit = lock(&self.quota).observe_gemini_limit(
+                        &self.store,
+                        &session.session_id,
+                        &session.profile_id,
+                        at,
+                        resets_at,
+                    );
+                    if let Some(limit) = limit {
+                        outbox.extend(self.handoff_limit_offer(&session, limit.resets_at));
+                    }
+                }
+                Some(super::gemini::dialog_claim(found, label.as_deref()))
+            }
+            None if closed => gemini.title.restate(),
+            None => None,
+        };
+        if let Some(claim) = claim {
+            outbox.extend(self.claim(inner, &claim, at));
         }
     }
 

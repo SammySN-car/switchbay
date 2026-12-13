@@ -529,6 +529,8 @@ pub enum QuotaSource {
     CodexAppServer,
     AgyTitle,
     AgyUsage,
+    /// Gemini CLI's daily usage-limit dialog read from the screen (API-key sign-in).
+    GeminiScreen,
     None,
 }
 

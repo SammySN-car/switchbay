@@ -10,9 +10,10 @@ use serde_json::Value;
 pub mod defaults;
 pub mod inventory;
 pub mod osc9;
+pub mod screen;
 pub mod title;
 
-pub const CONSUMER_BANNER: &str = "Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a paid API key or a Code Assist Standard/Enterprise licence.";
+pub const CONSUMER_BANNER: &str = "Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a Gemini API key (pick Use Gemini API Key in the pane) or a Code Assist Standard/Enterprise licence. Free API keys have a daily limit that resets at midnight Pacific time.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeMode {

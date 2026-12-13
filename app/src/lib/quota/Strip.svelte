@@ -24,9 +24,10 @@
   });
   const source: Record<QuotaSource, string> = {
     claude_statusline: 'Claude statusline', codex_app_server: 'Codex app-server',
-    agy_title: 'Antigravity title relay', agy_usage: 'Antigravity usage', none: 'No vendor source',
+    agy_title: 'Antigravity title relay', agy_usage: 'Antigravity usage',
+    gemini_screen: 'Gemini usage-limit dialog', none: 'No vendor source',
   };
-  const windows: Record<string, string> = { five_hour: '5 h', seven_day: '7 d', spend_limit: 'Spend limit' };
+  const windows: Record<string, string> = { five_hour: '5 h', seven_day: '7 d', spend_limit: 'Spend limit', daily: 'Daily' };
   const resetTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
   const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
   const count = new Intl.NumberFormat();
@@ -67,7 +68,7 @@
       case 'claude': return 'Waiting for a Claude statusline sample';
       case 'codex': return session.capabilities.codexMode === 'tui' ? 'Codex quota requires app-server mode' : 'Waiting for a Codex app-server sample';
       case 'agy': return 'Waiting for an Antigravity title relay sample';
-      case 'gemini': return 'Gemini CLI reports no usage in interactive mode';
+      case 'gemini': return 'Gemini CLI shows usage only when its daily limit is reached';
       case 'generic': return 'This CLI reports no quota through Switchbay';
     }
   }

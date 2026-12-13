@@ -220,6 +220,76 @@ impl QuotaBook {
         self.record(entry, at)
     }
 
+    /// Gemini CLI's daily usage-limit dialog (API-key sign-in): the daily window is full
+    /// until `resets_at`. Gemini reports no usage below the limit.
+    pub(crate) fn observe_gemini_limit(
+        &mut self,
+        store: &Store,
+        session_id: &str,
+        profile_id: &str,
+        at: i64,
+        resets_at: i64,
+    ) -> Option<LimitHit> {
+        let _ = store.writer().try_send(WriteOp::InsertQuotaSample {
+            agent: "gemini".into(),
+            profile_id: profile_id.into(),
+            session_id: Some(session_id.into()),
+            at,
+            source: "gemini_screen".into(),
+            window_id: "daily".into(),
+            used_percent: Some(100.0),
+            resets_at: Some(resets_at),
+            window_minutes: Some(1440),
+            cost_usd: None,
+            tokens_json: None,
+        });
+        self.record(
+            QuotaEntry {
+                agent: AgentId::Gemini,
+                profile_id: profile_id.into(),
+                status: QuotaStatus::Limit,
+                windows: vec![QuotaWindow {
+                    id: "daily".into(),
+                    used_percent: 100.0,
+                    resets_at: Some(resets_at),
+                    window_minutes: Some(1440),
+                    used_usd: None,
+                    limit_usd: None,
+                }],
+                session_cost_usd: None,
+                tokens: None,
+                source: QuotaSource::GeminiScreen,
+                observed_at: Some(at),
+                unknown_reason: None,
+                plan_type: None,
+            },
+            at,
+        )
+    }
+
+    /// After a Gemini daily limit resets, the row goes back to unknown.
+    pub(crate) fn expire_gemini(&mut self, at: i64) {
+        for profile in self.profiles.values_mut() {
+            let entry = &mut profile.entry;
+            if entry.source == QuotaSource::GeminiScreen
+                && !entry.windows.is_empty()
+                && entry
+                    .windows
+                    .iter()
+                    .all(|w| w.resets_at.is_some_and(|reset| reset <= at))
+            {
+                entry.windows.clear();
+                entry.status = QuotaStatus::Unknown;
+                entry.observed_at = Some(at);
+                entry.unknown_reason = Some(
+                    "Gemini's daily quota has reset; Gemini CLI reports usage only when it hits the limit"
+                        .into(),
+                );
+                profile.notify_at = Some(at);
+            }
+        }
+    }
+
     pub(crate) fn record(&mut self, mut entry: QuotaEntry, at: i64) -> Option<LimitHit> {
         let key = (entry.agent, entry.profile_id.clone());
         let previous = self.profiles.get(&key);

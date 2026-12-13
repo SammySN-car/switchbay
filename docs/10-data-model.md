@@ -173,7 +173,7 @@ CREATE TABLE quota_samples (
   profile_id        TEXT NOT NULL REFERENCES profiles(profile_id) ON DELETE CASCADE,
   session_id        TEXT REFERENCES sessions(session_id) ON DELETE SET NULL,
   at                INTEGER NOT NULL,
-  source            TEXT NOT NULL CHECK (source IN ('claude_statusline','codex_app_server','agy_title','agy_usage')),
+  source            TEXT NOT NULL CHECK (source IN ('claude_statusline','codex_app_server','agy_title','agy_usage','gemini_screen')),  -- gemini_screen added in 0003
   window_id         TEXT NOT NULL,                    -- five_hour | seven_day | spend_limit | codex:<limitId>:primary|secondary | agy:<bucket id>
   used_percent      REAL,
   resets_at         INTEGER,

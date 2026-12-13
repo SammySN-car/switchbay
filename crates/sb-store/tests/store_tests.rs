@@ -325,3 +325,49 @@ async fn query_sessions_returns_latest_run_and_honours_remove() {
         .expect("count");
     assert_eq!(kept, 1, "soft-removed row stays; purged row is deleted");
 }
+
+/// Gemini's daily usage-limit dialog is stored as a `gemini_screen` quota sample (VT-16
+/// follow-up); the 0001 CHECK constraint did not allow that source.
+#[tokio::test]
+async fn gemini_screen_quota_samples_are_stored() {
+    let dir = DatabaseTempDir::new("sb-store-gemini-quota-");
+    let path = dir.path().join("switchbay.db");
+    let store = Store::open(&path).expect("open store");
+    let writer = store.writer();
+    seed_session(&writer, "ses_01").await;
+    writer
+        .send(WriteOp::InsertQuotaSample {
+            agent: "gemini".to_string(),
+            profile_id: "prf_default".to_string(),
+            session_id: Some("ses_01".to_string()),
+            at: 1_000,
+            source: "gemini_screen".to_string(),
+            window_id: "daily".to_string(),
+            used_percent: Some(100.0),
+            resets_at: Some(86_400_000),
+            window_minutes: Some(1440),
+            cost_usd: None,
+            tokens_json: None,
+        })
+        .await
+        .expect("enqueue quota");
+    writer.flush().await.expect("flush");
+    let ro = store.read_conn().expect("read conn");
+    let row: (String, String, f64) = ro
+        .query_row(
+            "SELECT source, window_id, used_percent FROM quota_samples WHERE agent = 'gemini'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("gemini sample stored");
+    assert_eq!(row, ("gemini_screen".into(), "daily".into(), 100.0));
+    let indexed: i64 = ro
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'quota_latest'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("index lookup");
+    assert_eq!(indexed, 1);
+    writer.shutdown().await.expect("shutdown writer");
+}

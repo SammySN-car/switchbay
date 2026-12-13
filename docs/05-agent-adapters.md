@@ -501,7 +501,7 @@ Display name: **"Gemini CLI (API key / Code Assist Standard & Enterprise)"**. Si
 
 - Executable: `gemini.cmd` npm shim (`%APPDATA%\npm\gemini.cmd`, node template → node-direct). Version: `gemini --version` → `0.55.1`.
 - Minimum supported: **0.55.0** (hooks with `Notification`, `--session-id`, `--worktree`, window-title status). Lower: Degraded (title/OSC/heuristic only).
-- **Consumer-account banner** (SC-G07): read `security.auth.selectedType` from `<GEMINI_CLI_HOME or %USERPROFILE%>\.gemini\settings.json` (a settings file, not a credential file). If it is `oauth-personal` (or absent while `oauth_creds.json` **exists**, existence check only), show a dismissible banner on launch: "Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a paid API key or a Code Assist Standard/Enterprise licence." The launch stays allowed. A turn that fails with an auth/eligibility error under a personal account maps to `Error{billing}` with the same hint and offers a handoff to agy.
+- **Consumer-account banner** (SC-G07): read `security.auth.selectedType` from `<GEMINI_CLI_HOME or %USERPROFILE%>\.gemini\settings.json` (a settings file, not a credential file). If it is `oauth-personal` (or absent while `oauth_creds.json` **exists**, existence check only), show a dismissible banner on launch: "Google stopped serving Gemini CLI for personal Google accounts on 18 June 2026. Use Antigravity CLI, or sign Gemini CLI in with a Gemini API key (pick Use Gemini API Key in the pane) or a Code Assist Standard/Enterprise licence. Free API keys have a daily limit that resets at midnight Pacific time." The launch stays allowed. A turn that fails with an auth/eligibility error under a personal account maps to `Error{billing}` with the same hint and offers a handoff to agy.
 
 ### 4.2 Injection mechanism (no `--settings` flag)
 
@@ -592,6 +592,18 @@ Precedence for Gemini: hooks (authoritative for `session_id`, prompt and respons
 4. Anything else starting with `Gemini CLI` → `NeedsYou{question}` at osc priority.
 5. OSC 777 (only if the user forced `osc777`): payload `notify;<title>;<rest>`; split `rest` on the first `" | "` → subtitle, body; same rules (`;` arrives as `:`).
 
+#### 4.4.3 On-screen dialogs (normative)
+
+Gemini's folder-trust question, its auth choice and its daily usage-limit dialog send no hook and no OSC 9, and the title keeps saying `◇  Ready` (or `✦ …`). Whenever new output arrives, Switchbay matches the visible rows (box borders stripped, text at the start of a row, so a quoted phrase in an answer does not count):
+
+| Row starts with | Claim (title channel, detail prefixed `On screen:`) |
+|---|---|
+| `Do you trust the files in this folder?` / `Do you trust this folder?` | `NeedsYou{permission}` |
+| `How would you like to authenticate` | `NeedsYou{auth}`: "choose Use Gemini API Key" |
+| `Usage limit reached for <model>` (+ optional `Access resets at <h:mm AM/PM> <zone>`) | `Error{rate_limit}` and the §4.7 quota row |
+
+While a dialog is visible, title claims are ignored and a pending Ready → Done is dropped. When it closes, the claim the current title stands for is restated. Reset time: the shown clock is Gemini's local time, so it is the next occurrence of that clock; if no clock is shown, the next midnight US Pacific time (when Gemini API per-day quotas reset).
+
 ### 4.5 Injected files
 
 `<ses>\gemini-system-defaults.json` (normative template; `<RELAY>` and `<CFG>` absolute; JSON escaping doubles each backslash; inside the PowerShell single-quoted literal each `'` is doubled):
@@ -622,7 +634,7 @@ Alert-only in native panes (FR-406): no Gemini hook can allow a tool (`Notificat
 
 ### 4.7 Quota and cost source
 
-None in interactive mode: `unknown (Gemini CLI reports no usage in interactive mode)`.
+Gemini CLI reports no usage below the limit, so the row is `unknown ("Gemini CLI shows usage only when its daily limit is reached")`. When the daily usage-limit dialog appears (§4.4.3), Switchbay records `QuotaSource::gemini_screen`: one `daily` window, `usedPercent` 100, `windowMinutes` 1440, `resetsAt` from the dialog. This is status `limit`, so the **Hand off…** offer appears (J3). Once `resetsAt` passes, the row goes back to `unknown`. Switchbay never calls the Gemini API and never sees the key.
 
 ### 4.8 Inventory commands
 
@@ -842,7 +854,7 @@ Generated at runtime from `compat()` + the runtime self-checks ([16 §9](16-runt
 | Status: OSC 7501 | with OpenConsole host (SC-H03) | yes | yes | yes (forced on if needed, SC-A03) | no | if emitted |
 | Status: OSC 9/777 | — | yes | yes | only if the user enabled `notifications` | yes (unfocused) | if emitted |
 | Answer approvals | yes | **yes** | alert-only | alert-only (ACP later) | alert-only | alert-only |
-| Quota | statusline | app-server | unknown | title relay `quota`; `agy usage --json` on demand | unknown | unknown |
+| Quota | statusline | app-server | unknown | title relay `quota`; `agy usage --json` on demand | daily limit from the usage-limit dialog (§4.4.3) | unknown |
 | Last message for handoff | Stop hook | app-server | none | none | AfterAgent hook | none |
 | Native resume | `--resume <uuid>` | `resume <threadId>` | `resume <id>` (exit text / rollout) | `--conversation <id>`; fallback `--continue` | `--resume <uuid>` | preset |
 | New worktree | `--worktree <name>` | Switchbay-created | `--worktree` (detached) | — (existing only) | `--worktree <name>` (Mode B fallback) | — |

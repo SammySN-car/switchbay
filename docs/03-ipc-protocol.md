@@ -210,7 +210,7 @@ interface QuotaEntry {
   windows: QuotaWindow[];
   sessionCostUsd?: { sessionId: string; usd: number }[];   // Claude cost.total_cost_usd per live session
   tokens?: { sessionId: string; input: number; output: number; cached: number }[];
-  source: "claude_statusline" | "codex_app_server" | "agy_title" | "agy_usage" | "none";
+  source: "claude_statusline" | "codex_app_server" | "agy_title" | "agy_usage" | "gemini_screen" | "none";
   observedAt?: number;
   unknownReason?: string;
   planType?: string;            // Codex plan_type when reported

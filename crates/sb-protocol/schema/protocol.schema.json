@@ -2627,13 +2627,22 @@
       ]
     },
     "QuotaSource": {
-      "type": "string",
-      "enum": [
-        "claude_statusline",
-        "codex_app_server",
-        "agy_title",
-        "agy_usage",
-        "none"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "claude_statusline",
+            "codex_app_server",
+            "agy_title",
+            "agy_usage",
+            "none"
+          ]
+        },
+        {
+          "description": "Gemini CLI's daily usage-limit dialog read from the screen (API-key sign-in).",
+          "type": "string",
+          "const": "gemini_screen"
+        }
       ]
     },
     "QuotaStatus": {
