@@ -30,4 +30,11 @@ if (-not ($listing -contains '!define BUNDLEID "dev.switchbay.app"') -or
     -not ($shortcuts -match 'SetLnkAppUserModelId "\$SMPROGRAMS')) {
   throw 'The Start-menu shortcut is missing its Switchbay AppUserModelID'
 }
+# The pre-install hook moves the default install folder out of the data folder; the output path
+# must move with it, or Switchbay.exe is written to %LOCALAPPDATA%\Switchbay (VT-16 finding).
+$hooks = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\packaging\nsis\hooks.nsh')
+if ($hooks -notmatch '(?s)StrCpy \$INSTDIR "\$LOCALAPPDATA\\Programs\\Switchbay".*?\$\{EndIf\}\s*(;[^\r\n]*\s*)*SetOutPath \$INSTDIR') {
+  throw 'NSIS_HOOK_PREINSTALL must call SetOutPath $INSTDIR after changing the install folder'
+}
+if (-not ($listing -match '^\s*SetOutPath \$INSTDIR$')) { throw 'Expected SetOutPath $INSTDIR in the Install section' }
 Write-Output "$($installer.Name): $($installer.Length) bytes. Per-user install, AUMID and payload verified."

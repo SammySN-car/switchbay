@@ -503,3 +503,10 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - Updated the README (including the 12 §7.2 disclaimer, which the policy test checks word for word against spec 12) and the license wording in AGENTS.md, DECISIONS.md and docs 00, 01, 13 and 15.
   - Mentions of the MIT-licensed OpenConsole/ConPTY package are unchanged.
 - **Why:** owner's choice. It is still free and permissive with no paid tier (D3 unchanged otherwise). Apache-2.0 adds an explicit patent grant. Every dependency licence allowed by `deny.toml` is compatible with it.
+
+## P-01 fix: NSIS default install folder (VT-16 finding, 2026-12-13)
+- **Found in VT-16:** the first interactive install of the release NSIS installer put `Switchbay.exe` into `%LOCALAPPDATA%\Switchbay`, the data folder, then failed on `payload\OpenConsole.exe` ("Error opening file for writing").
+  - Cause: Tauri's Install section calls `SetOutPath $INSTDIR` before `NSIS_HOOK_PREINSTALL`. Our hook moved `$INSTDIR` to `%LOCALAPPDATA%\Programs\Switchbay` but not the output path, so files went to the old folder, and the payload folder was created in the new one.
+  - CI's silent install passes `/D=…` and never takes this branch. The install was aborted; it had written only that exe and an empty folder, which were removed. No registry values or shortcuts were created.
+- **Fix:** the hook now calls `SetOutPath $INSTDIR` after changing the folder. `scripts/test-nsis-bundle.ps1` checks for that.
+- **Still open:** the directory page shows Tauri's default (`%LOCALAPPDATA%\Switchbay`) until install time, because Tauri offers no hook before that page. An explicit choice of exactly that folder is also redirected to `Programs\Switchbay`, which keeps the install out of the data folder.
