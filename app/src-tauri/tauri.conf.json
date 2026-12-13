@@ -43,6 +43,10 @@
       "webviewInstallMode": {
         "type": "embedBootstrapper"
       },
+      "wix": {
+        "upgradeCode": "57c50a74-76aa-561a-8b5a-e229e4eacf63",
+        "language": "en-US"
+      },
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "../../packaging/nsis/hooks.nsh"

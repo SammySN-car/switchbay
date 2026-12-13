@@ -124,6 +124,7 @@ jobs:
           pnpm -C app tauri bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/test-nsis-bundle.ps1
+          ./scripts/test-msi-bundle.ps1
           $out = New-Item -ItemType Directory -Force target/release-artifacts
           $nsis = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe')
           $msi = @(Get-ChildItem target/release/bundle/msi -Filter '*.msi')
