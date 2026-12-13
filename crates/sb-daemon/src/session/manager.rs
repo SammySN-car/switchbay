@@ -5481,14 +5481,14 @@ impl SessionManager {
                 json!({ "reason": "app_server_unavailable" }),
             ));
         }
-        let mut bytes = Vec::with_capacity(p.text.len() + 13);
-        bytes.extend_from_slice(b"\x1b[200~");
-        bytes.extend_from_slice(p.text.as_bytes());
-        bytes.extend_from_slice(b"\x1b[201~");
-        if p.submit {
-            bytes.push(b'\r');
+        let (paste, enter) = paste_writes(&p.text, p.submit);
+        self.write_input(&p.session_id, &paste)?;
+        if let Some(enter) = enter {
+            // VT-16b: Codex 0.177 and Gemini 0.73 treat an Enter that arrives with the paste
+            // as part of it, so the text sat in the input box. Send Enter on its own, later.
+            blocking(|| std::thread::sleep(SUBMIT_AFTER_PASTE));
+            self.write_input(&p.session_id, &enter)?;
         }
-        self.write_input(&p.session_id, &bytes)?;
         Ok(SessionSendTextResult {
             via: SendTextVia::Pty,
         })
@@ -5789,6 +5789,19 @@ impl SessionManager {
     }
 }
 
+/// Pause between a bracketed paste and the Enter that submits it.
+const SUBMIT_AFTER_PASTE: Duration = Duration::from_millis(250);
+
+/// `session.sendText` over the PTY: the bracketed paste, then (when submitting) a lone Enter
+/// written separately after [`SUBMIT_AFTER_PASTE`].
+fn paste_writes(text: &str, submit: bool) -> (Vec<u8>, Option<Vec<u8>>) {
+    let mut paste = Vec::with_capacity(text.len() + 12);
+    paste.extend_from_slice(b"\x1b[200~");
+    paste.extend_from_slice(text.as_bytes());
+    paste.extend_from_slice(b"\x1b[201~");
+    (paste, submit.then(|| b"\r".to_vec()))
+}
+
 /// Exits this soon after start keep the last screen line as their reason.
 const EARLY_EXIT_MS: i64 = 15_000;
 
@@ -5852,5 +5865,23 @@ fn run_ctrl_helper(exe: &Path, pid: u32, event: &str) -> Result<i32, String> {
             return Err("timeout".to_string());
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// VT-16b: the Enter that submits a paste is a separate write, after a pause.
+    #[test]
+    fn send_text_writes_the_enter_apart_from_the_paste() {
+        let (paste, enter) = paste_writes("fix the cart", true);
+        assert_eq!(paste, b"\x1b[200~fix the cart\x1b[201~".to_vec());
+        assert_eq!(enter.as_deref(), Some(&b"\r"[..]));
+        assert!(SUBMIT_AFTER_PASTE >= Duration::from_millis(200));
+
+        let (paste, enter) = paste_writes("draft", false);
+        assert!(!paste.contains(&b'\r'));
+        assert_eq!(enter, None);
     }
 }
