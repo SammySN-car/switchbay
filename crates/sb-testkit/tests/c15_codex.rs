@@ -10,6 +10,7 @@ use sb_store::{Store, WriteOp};
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)]
 async fn codex_tui_launches_a_real_cmd_shim_and_captures_exit_id() {
     let temp = tempfile::tempdir().expect("test data");
     let home = temp.path().join("codex-home");
@@ -102,6 +103,8 @@ async fn codex_tui_launches_a_real_cmd_shim_and_captures_exit_id() {
             "tui.notification_condition=always",
             "-c",
             "tui.notifications=['approval-requested','plan-mode-prompt','async-question']",
+            "-c",
+            "approvals_reviewer=user",
             "existing shim",
         ]
     );

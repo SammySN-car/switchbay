@@ -40,7 +40,7 @@ pub fn remote_plan(plan: &Plan<'_>, address: &str, cwd: &Path, auth: bool) -> Op
         return None;
     }
     super::validate_extra(plan.extra).ok()?;
-    let mut server = Vec::new();
+    let mut server = super::HUMAN_REVIEW.map(str::to_owned).to_vec();
     let mut tui_extra = Vec::new();
     let mut args = plan.extra.iter();
     while let Some(arg) = args.next() {

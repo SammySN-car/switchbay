@@ -39,6 +39,13 @@ fn vt09_codex_server_path_and_remote_options_are_scoped() {
     assert!(remote.tui.contains(&"tui.some_setting=true".into()));
     assert!(!remote.tui.contains(&"--no-daemon".into()));
     assert!(remote.server.contains(&"model_reasoning_effort=low".into()));
+    // A human reviews approvals: Codex 0.177 may default eligible sessions to `auto_review`.
+    assert!(
+        remote
+            .server
+            .windows(2)
+            .any(|pair| pair == ["-c", "approvals_reviewer=user"])
+    );
     assert!(!remote.server.contains(&"tui.some_setting=true".into()));
 }
 

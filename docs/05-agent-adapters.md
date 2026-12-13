@@ -337,7 +337,10 @@ Common TUI notification overrides `<N>` (every launch, both modes; the TUI reads
 -c tui.notification_method=osc9
 -c tui.notification_condition=always
 -c tui.notifications=['approval-requested','plan-mode-prompt','async-question']
+-c approvals_reviewer=user
 ```
+
+`approvals_reviewer=user` is also passed to the app-server (`app_server` mode). Codex 0.177 may default eligible OpenAI sessions to `auto_review`, where a Codex subagent approves or denies; with this override a person always decides (00-README non-negotiable: approvals need a human). Measured: on 0.177.1, `-c approvals_reviewer=auto_review` changes `thread/start`'s `approvalsReviewer` to `auto_review`, and `=user` keeps it `user`. User `-c` values that mention `approval` are already refused (§3.3 extra-argument allowlist).
 
 `notification_condition=always` is **required** on Windows: the TUI disables focus reporting and believes it is always focused, so the default `unfocused` never emits. `agent-turn-complete` is deliberately absent: its body is model output (first ≤ 200 graphemes of the reply), unclassifiable and a text leak; "done" comes from OSC 7501 `done` or `turn/completed`. (`-c` values parse as TOML; `osc9`/`always` fall back to literal strings; the array uses TOML literal strings.)
 

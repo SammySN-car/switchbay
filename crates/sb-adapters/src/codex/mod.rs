@@ -21,6 +21,9 @@ const NOTIFICATIONS: [&str; 6] = [
     "-c",
     "tui.notifications=['approval-requested','plan-mode-prompt','async-question']",
 ];
+/// A human reviews every approval. Codex 0.177 may default eligible sessions to
+/// `auto_review` (a Codex subagent decides); Switchbay never lets anything but a person approve.
+pub const HUMAN_REVIEW: [&str; 2] = ["-c", "approvals_reviewer=user"];
 pub const ENV_REMOVE: &[&str] = &[
     "TMUX",
     "TMUX_PANE",
@@ -54,6 +57,7 @@ impl Plan<'_> {
             args.push("--worktree".into());
         }
         args.extend(NOTIFICATIONS.map(str::to_owned));
+        args.extend(HUMAN_REVIEW.map(str::to_owned));
         if self.resume {
             args.push("resume".into());
             if let Some(id) = self.thread.filter(|id| crate::claude::is_session_id(id)) {

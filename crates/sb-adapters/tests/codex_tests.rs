@@ -27,6 +27,8 @@ fn codex_tui_argv_goldens_are_cmd_safe() {
             "tui.notification_condition=always",
             "-c",
             "tui.notifications=['approval-requested','plan-mode-prompt','async-question']",
+            "-c",
+            "approvals_reviewer=user",
             "-m",
             "gpt-5",
             "-p",
@@ -41,12 +43,12 @@ fn codex_tui_argv_goldens_are_cmd_safe() {
     plan.resume = true;
     plan.thread = Some(ID);
     assert_eq!(
-        &plan.argv().expect("resume id")[7..],
+        &plan.argv().expect("resume id")[9..],
         ["resume", ID, "keep going"]
     );
     plan.thread = None;
     plan.prompt = None;
-    assert_eq!(&plan.argv().expect("resume picker")[7..], ["resume"]);
+    assert_eq!(&plan.argv().expect("resume picker")[9..], ["resume"]);
     for extra in [
         vec!["-a", "never"],
         vec!["-c", "approval_policy=never"],
