@@ -52,6 +52,7 @@
   let notices = $derived(stores.notices);
   let sessions = $derived(stores.sessions);
   let quota = $derived(stores.quota);
+  let pendingApprovals = $derived(stores.pendingApprovals);
   let showLaunch = $state(false);
   let showPalette = $state(false);
   let timelineId = $state<string>();
@@ -67,6 +68,18 @@
   const fleet = $derived(Object.values($sessions));
   const sidebar = $derived(sidebarOrder(groupSessions(fleet), new Set($layout.collapsed)));
   let liveAnnouncement = $state('');
+  // Clearing first lets screen readers repeat an identical message (09 §10).
+  function announce(message: string) {
+    liveAnnouncement = '';
+    window.setTimeout(() => { liveAnnouncement = message; }, 50);
+  }
+  // 09 §10: inbox count changes are announced on every screen, not only on the Inbox.
+  let knownPending = 0;
+  $effect(() => {
+    const pending = $pendingApprovals.length;
+    if (pending > knownPending) announce(`Inbox: ${pending} pending`);
+    knownPending = pending;
+  });
   let knownStates = new Map<string, string>();
   const announcedAt = new Map<string, number>();
   let announcements: number[] = [];
@@ -79,7 +92,7 @@
         && ['needsYou', 'error', 'done'].includes(current)
         && now - (announcedAt.get(session.sessionId) ?? -Infinity) >= 10_000
         && announcements.length < 5) {
-        liveAnnouncement = `${session.name} · ${STATE_LABEL[current]}`;
+        announce(`${session.name} · ${STATE_LABEL[current]}`);
         announcedAt.set(session.sessionId, now);
         announcements.push(now);
       }

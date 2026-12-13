@@ -31,7 +31,8 @@
         onclick={() => layout.setScreen(tab.screen)}
       >
         {tab.label}{#if tab.screen === 'inbox' && $pendingApprovals.length > 0}
-          <span class="count" aria-label="{$pendingApprovals.length} pending">{$pendingApprovals.length}</span>
+          <span class="count" aria-hidden="true">{$pendingApprovals.length}</span>
+          <span class="visually-hidden">, {$pendingApprovals.length} pending</span>
         {/if}
       </button>
     {/each}

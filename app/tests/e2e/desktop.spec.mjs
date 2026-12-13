@@ -530,8 +530,8 @@ describe('Switchbay desktop journeys', () => {
     await browser.waitUntil(async () => (await sidebarSession('Toast question').getAttribute('aria-current')) === 'true');
   });
 
-  it('E2E-12 audits the desktop views with axe in light and dark themes', async function () {
-    this.timeout(150_000);
+  it('E2E-12 audits the desktop views with axe in light, dark and high-contrast themes', async function () {
+    this.timeout(240_000);
     await launch('Accessibility restore fixture');
     await stopDaemon();
     await startDaemon();
@@ -571,12 +571,16 @@ describe('Switchbay desktop journeys', () => {
       for (const violation of result) violations.push({ theme, view, ...violation });
     };
 
-    for (const theme of ['light', 'dark']) {
+    for (const theme of ['light', 'dark', 'contrast']) {
       await $('.titlebar').$('button=Settings').click();
       const appearance = await $('//label[normalize-space(text()[1])="Appearance"]/select');
       await appearance.selectByAttribute('value', theme);
       await browser.waitUntil(() => browser.execute((value) => document.documentElement.dataset.theme === value, theme));
       await scan(theme, 'settings');
+
+      await $('.titlebar').$('button=About').click();
+      await $('#diagnostics-heading').waitForDisplayed();
+      await scan(theme, 'about and diagnostics');
 
       await $('.titlebar nav').$('button=Profiles').click();
       await $('section[aria-label="Profiles"] article[aria-label="Desktop fixtures"]').waitForDisplayed();
@@ -612,6 +616,8 @@ describe('Switchbay desktop journeys', () => {
       await dialog().$('button=Cancel').click();
 
       await focus('Accessibility handoff');
+      await $('[data-terminal-pane] .xterm').waitForDisplayed();
+      await scan(theme, 'focused session with terminal');
       await $('.pane-head').$('button=Hand off').click();
       await dialog().$('textarea[aria-label="Handoff preview"]').waitForDisplayed();
       await scan(theme, 'handoff dialog');
@@ -629,5 +635,21 @@ describe('Switchbay desktop journeys', () => {
       }
     }
     assert.deepEqual(violations, [], JSON.stringify(violations, null, 2));
+  });
+
+  it('NFR-017 app shortcuts leave a focused terminal (no keyboard trap)', async () => {
+    await launch('Keyboard escape');
+    await focus('Keyboard escape');
+    const textarea = await $('[data-terminal-pane] textarea.xterm-helper-textarea');
+    await textarea.waitForExist();
+    await browser.execute((element) => element.focus(), textarea);
+    assert.equal(await browser.execute(() => Boolean(document.activeElement?.closest('[data-terminal-pane]'))), true);
+    await browser.keys(['Control', 'k']);
+    await $('dialog[aria-label="Command palette"][open]').waitForDisplayed();
+    await browser.keys('Escape');
+    await $('dialog[aria-label="Command palette"]').waitForDisplayed({ reverse: true });
+    await browser.execute((element) => element.focus(), textarea);
+    await browser.keys(['Control', 'Shift', 'I']);
+    await browser.waitUntil(async () => (await $('.titlebar nav').$('button*=Inbox').getAttribute('aria-current')) === 'page');
   });
 });

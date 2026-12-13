@@ -142,6 +142,9 @@ Open **About** (title bar; the *About / Diagnostics* screen, section *Detected a
 
 - [ ] The tester completes J1 steps 2–5 and J2 Allow/Deny with the keyboard only.
 - [ ] With Narrator (or NVDA), the fleet chips, inbox cards and dialogs announce their state and controls; new waiting sessions are announced once.
+- [ ] With a terminal focused, Ctrl+K, Ctrl+Shift+I and Ctrl+Tab still work, so focus can leave the pane with the keyboard.
+- [ ] The Inbox count is announced when an approval arrives while another screen is open.
+- [ ] Windows contrast themes (forced colours) and 200 % display scaling: every control stays visible and usable, and the focus ring stays visible.
 
 ### 4.6 Install and uninstall (VT-14, P-05)
 

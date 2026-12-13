@@ -20,7 +20,11 @@ it('routes terminal chords locally and never routes inbox decision keys', () => 
   const terminal = document.createElement('textarea');
   terminal.dataset.terminalPane = 'true';
   const key = (value: string, options: KeyboardEventInit = {}) => new KeyboardEvent('keydown', { key: value, ...options });
-  expect(shortcut(key('J', { ctrlKey: true, shiftKey: true }), terminal)).toBeUndefined();
+  // App chords still work from a terminal (no keyboard trap), unless passed through.
+  expect(shortcut(key('J', { ctrlKey: true, shiftKey: true }), terminal)).toBe('waiting');
+  expect(shortcut(key('K', { ctrlKey: true }), terminal)).toBe('palette');
+  expect(shortcut(key('J', { ctrlKey: true, shiftKey: true }), terminal, ['Ctrl+Shift+J'])).toBeUndefined();
+  expect(shortcut(key('C', { ctrlKey: true }), terminal)).toBe('copy-or-interrupt');
   expect(shortcut(key('F', { ctrlKey: true }), terminal)).toBe('find');
   expect(shortcut(key('V', { ctrlKey: true, shiftKey: true }), terminal, ['Ctrl+Shift+V'])).toBeUndefined();
   expect(shortcut(key('J', { ctrlKey: true, shiftKey: true }), null)).toBe('waiting');

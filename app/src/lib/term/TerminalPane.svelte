@@ -9,6 +9,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { get } from 'svelte/store';
   import { chordOf, keyboard } from '../commands/preferences';
+  import { isTerminalAction, shortcut } from '../commands/commands';
   import { configState } from '../settings/config';
   import { activeTheme, screenReaderMode } from '../../styles/theme';
 
@@ -132,7 +133,12 @@
       pane?.addEventListener('switchbay:terminal-command', command);
       terminal.attachCustomKeyEventHandler((event) => {
         if (event.type !== 'keydown' || event.isComposing) return true;
-        if (get(keyboard).passthrough.some((chord) => chord.toLowerCase() === chordOf(event).toLowerCase())) return true;
+        const keys = get(keyboard);
+        if (keys.passthrough.some((chord) => chord.toLowerCase() === chordOf(event).toLowerCase())) return true;
+        // App chords (Ctrl+Shift+…, Ctrl+K, Ctrl+Tab) are not sent to the agent; they bubble to
+        // the window's shortcut handler so keyboard focus can leave the pane (NFR-017).
+        const action = shortcut(event, host, keys.passthrough, keys.bindings);
+        if (action && !isTerminalAction(action)) return false;
         const key = event.key.toLowerCase();
         if (event.ctrlKey && !event.altKey && key === 'c') {
           copy(!event.shiftKey);

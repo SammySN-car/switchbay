@@ -96,8 +96,9 @@ describe('main window (09 §2)', () => {
       a1: { approvalId: 'a1', sessionId: 'checkout', status: 'pending', createdAt: 1 } as never,
     });
     await Promise.resolve();
-    const inbox = screen.getByRole('button', { name: /Inbox/ });
-    expect(within(inbox).getByLabelText('1 pending').textContent).toBe('1');
+    // The visible digit is hidden from assistive tech; the accessible name carries the count.
+    const inbox = screen.getByRole('button', { name: /^Inbox\s*, 1 pending$/ });
+    expect(inbox.querySelector('.count[aria-hidden="true"]')?.textContent).toBe('1');
     await fireEvent.click(inbox);
     expect(get(layout).screen).toBe('inbox');
     expect(inbox.getAttribute('aria-current')).toBe('page');

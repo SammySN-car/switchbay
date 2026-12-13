@@ -68,7 +68,7 @@
 </script>
 
 {#if all.length > 0}
-  <div class="fleet-controls" aria-label="Fleet filters">
+  <div class="fleet-controls" role="group" aria-label="Fleet filters">
     <label>Sort
       <select bind:value={sort}>
         <option value="state">State priority</option>

@@ -31,14 +31,21 @@ const terminalKeys: Record<string, string> = {
   'Ctrl+=': 'font-increase', 'Ctrl++': 'font-increase', 'Ctrl+-': 'font-decrease', 'Ctrl+0': 'font-reset',
 };
 
+/** True for actions the terminal pane handles itself (copy, paste, find, font size). */
+export function isTerminalAction(action: string) {
+  return Object.values(terminalKeys).includes(action);
+}
+
 export function shortcut(event: KeyboardEvent, target: EventTarget | null, passthrough: string[] = [], bindings: Record<string, string> = {}) {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.metaKey) return;
   const terminal = target instanceof Element && target.closest('[data-terminal-pane]');
   const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
   const chord = chordOf(event);
   if (terminal && passthrough.some((item) => item.toLowerCase() === chord.toLowerCase())) return;
-  if (terminal) return terminalKeys[chord] ?? (chord === 'F11' ? 'fullscreen' : undefined);
-  if (target instanceof Element && target.closest('dialog')) return;
+  // In a terminal its own chords win; app chords still work (09 §8: Ctrl+Shift chords are
+  // reserved for the app), so focus can always leave the pane by keyboard (NFR-017).
+  if (terminal && terminalKeys[chord]) return terminalKeys[chord];
+  if (!terminal && target instanceof Element && target.closest('dialog')) return;
   const mapped = Object.entries(bindings).find(([, value]) => value === chord)?.[0];
   if (mapped && (Object.values(appKeys).includes(mapped) || /^session-[1-9]$/.test(mapped))) return mapped;
   if (/^Ctrl\+Shift\+[1-9]$/.test(chord) || (event.ctrlKey && event.shiftKey && /^Digit[1-9]$/.test(event.code))) {
