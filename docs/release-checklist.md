@@ -149,7 +149,7 @@ Findings, all fixed the same day with tests:
 7. Codex 0.177 may default eligible sessions to `auto_review`. Switchbay now always passes `approvals_reviewer=user` (C-15).
 
 Open:
-- Gemini handoff summaries need a source other than the AfterAgent hook on 0.73+.
+- Gemini 0.73+ runs without Switchbay's hooks, so its handoff last message is `none` (the same degraded state 05 defines for agy and Codex TUI mode). State still comes from the title. Measured in the Gemini bundle: Gemini loads system settings files only when the file and every ancestor folder are owned by an administrator or SYSTEM and not writable by ordinary users. No per-user location passes, and the user settings file is the user's own config (zero footprint). Restoring hooks needs a maintainer decision on an opt-in, admin-installed `C:\ProgramData\gemini-cli\settings.json` (one UAC prompt).
 
 ### 4.3 Capability table texts ([16](16-runtime-self-checks.md))
 
