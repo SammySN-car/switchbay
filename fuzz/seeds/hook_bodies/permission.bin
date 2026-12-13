@@ -1,0 +1,1 @@
+{"session_id":"0b5f2b8e-1c55-4f7a-9d55-0d6d0a1c2e33","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls -la","description":"list"},"cwd":"C:\\repo"}

@@ -1,0 +1,51 @@
+name: Fuzz
+
+# V-03 (14 §V-03, 12 §6): libFuzzer + AddressSanitizer over the frame codec, the VT/OSC
+# parser, hook bodies and title JSON. Weekly and on demand; the release gate is a 3600 s
+# run per target (dispatch with seconds=3600). No uploads except crash artifacts.
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds per target"
+        default: "900"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame_codec, osc_parser, hook_bodies, title_json]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Put the MSVC ASan runtime on PATH
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dll = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll" | Select-Object -First 1
+          Split-Path $dll.FullName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Fuzz ${{ matrix.target }}
+        shell: pwsh
+        working-directory: fuzz
+        run: |
+          $seconds = if ('${{ github.event.inputs.seconds }}') { '${{ github.event.inputs.seconds }}' } else { '900' }
+          $seeds = if (Test-Path 'seeds/${{ matrix.target }}') { 'seeds/${{ matrix.target }}' } else { $null }
+          New-Item -ItemType Directory -Force 'corpus/${{ matrix.target }}' | Out-Null
+          cargo fuzz run ${{ matrix.target }} 'corpus/${{ matrix.target }}' $seeds -- "-max_total_time=$seconds" -rss_limit_mb=2048 -print_final_stats=1
+      - name: Keep crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/
+          retention-days: 14
