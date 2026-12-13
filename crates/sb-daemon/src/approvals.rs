@@ -560,11 +560,13 @@ impl Broker {
         reason: Option<&str>,
     ) {
         let mut state = self.lock();
-        if state
-            .cards
-            .values()
-            .any(|card| card.run_id == run && card.view.channel == ApprovalChannel::AlertOnly)
-        {
+        // Only a pending alert suppresses a new one: resolved cards stay in `cards`, and
+        // matching them dropped every later prompt in the run (VT-16).
+        if state.cards.values().any(|card| {
+            card.run_id == run
+                && card.view.channel == ApprovalChannel::AlertOnly
+                && card.view.status == ApprovalStatus::Pending
+        }) {
             return;
         }
         let id = format!("apr_{}", new_ulid());
