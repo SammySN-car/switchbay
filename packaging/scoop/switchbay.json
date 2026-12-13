@@ -1,0 +1,36 @@
+{
+    "version": "${VERSION}",
+    "description": "Monitor and connector for the coding-agent CLIs you already have installed.",
+    "homepage": "https://github.com/${REPOSITORY}",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "${INSTALLER_URL}#/setup.exe",
+            "hash": "${INSTALLER_SHA256}"
+        }
+    },
+    "installer": {
+        "script": [
+            "$proc = Start-Process -FilePath \"$dir\\setup.exe\" -ArgumentList '/S', \"/D=$dir\\app\" -Wait -PassThru",
+            "if ($proc.ExitCode -ne 0) { throw \"Switchbay installer exited with $($proc.ExitCode)\" }",
+            "Remove-Item \"$dir\\setup.exe\""
+        ]
+    },
+    "uninstaller": {
+        "script": [
+            "$uninstaller = \"$dir\\app\\uninstall.exe\"",
+            "if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }"
+        ]
+    },
+    "shortcuts": [],
+    "checkver": {
+        "github": "https://github.com/${REPOSITORY}"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/${REPOSITORY}/releases/download/v$version/Switchbay_$version_x64-setup.exe#/setup.exe"
+            }
+        }
+    }
+}

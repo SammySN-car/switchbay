@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: Switchbay.Switchbay
+PackageVersion: ${VERSION}
+PackageLocale: en-US
+Publisher: Switchbay contributors
+PublisherUrl: https://github.com/${REPOSITORY}
+PackageName: Switchbay
+PackageUrl: https://github.com/${REPOSITORY}
+License: MIT
+LicenseUrl: https://github.com/${REPOSITORY}/blob/main/LICENSE
+ShortDescription: Monitor and connector for the coding-agent CLIs you already have installed.
+Description: |-
+  Switchbay hosts your own installed coding-agent CLIs in terminal panes, shows live status for
+  each session, gathers approval prompts into one inbox, manages handoffs and shows quotas. It
+  uses only each agent's official hooks, settings files and documented interfaces; it adds no AI
+  features, never calls vendor APIs and never handles credentials.
+Tags:
+  - terminal
+  - developer-tools
+  - monitor
+ReleaseNotesUrl: https://github.com/${REPOSITORY}/releases/tag/v${VERSION}
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

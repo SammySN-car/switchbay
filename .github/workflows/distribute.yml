@@ -1,0 +1,75 @@
+name: Distribute
+
+# D-01 (13 §8): after a release is published, render and validate the winget and Scoop
+# manifests for its NSIS installer. Submitting them is opt-in per channel:
+#   - winget: repository variable WINGET_SUBMIT=true and secret WINGET_TOKEN (a classic PAT
+#     with public_repo for the fork of microsoft/winget-pkgs), via vedantmgoyal9/winget-releaser.
+#   - Scoop: repository variable SCOOP_BUCKET=owner/scoop-bucket and secret SCOOP_BUCKET_TOKEN.
+# Both stores need the release assets to be downloadable, so the repository must be public.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the NSIS installer
+        id: asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$') { throw "Not a release tag: $env:TAG" }
+          $version = $Matches[1]
+          New-Item -ItemType Directory -Force target/asset | Out-Null
+          gh release download $env:TAG --pattern '*-setup.exe' --dir target/asset
+          $installer = @(Get-ChildItem target/asset -Filter '*-setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer on the release' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "installer=$($installer[0].FullName)" >> $env:GITHUB_OUTPUT
+          "tag=$env:TAG" >> $env:GITHUB_OUTPUT
+      - name: Render and validate the manifests
+        shell: pwsh
+        run: >
+          ./scripts/render-distribution.ps1 -Version '${{ steps.asset.outputs.version }}'
+          -Installer '${{ steps.asset.outputs.installer }}' -Repository '${{ github.repository }}'
+          -OutDir target/distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-manifests
+          path: target/distribution/
+          if-no-files-found: error
+      - name: Submit to winget-pkgs
+        if: vars.WINGET_SUBMIT == 'true' && !contains(steps.asset.outputs.version, '-')
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Switchbay.Switchbay
+          version: ${{ steps.asset.outputs.version }}
+          release-tag: ${{ steps.asset.outputs.tag }}
+          installers-regex: '-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+      - name: Update the Scoop bucket
+        if: vars.SCOOP_BUCKET != '' && !contains(steps.asset.outputs.version, '-')
+        env:
+          GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          BUCKET: ${{ vars.SCOOP_BUCKET }}
+          VERSION: ${{ steps.asset.outputs.version }}
+        shell: pwsh
+        run: |
+          gh repo clone $env:BUCKET target/bucket -- --depth 1
+          New-Item -ItemType Directory -Force target/bucket/bucket | Out-Null
+          Copy-Item target/distribution/scoop/switchbay.json target/bucket/bucket/switchbay.json
+          git -C target/bucket add bucket/switchbay.json
+          git -C target/bucket -c user.name='switchbay-release' -c user.email='switchbay-release@users.noreply.github.com' commit -m "switchbay $env:VERSION"
+          git -C target/bucket push
