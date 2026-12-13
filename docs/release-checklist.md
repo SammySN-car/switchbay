@@ -21,12 +21,13 @@ Run on the tagged commit. Paste the totals.
 - [ ] `cargo test --workspace --offline --no-fail-fast -- --test-threads=1` from **PowerShell**: ___ passed / ___ failed / ___ ignored
 - [ ] The same from **Git Bash**: ___ / ___ / ___
 - [ ] `pnpm -C app test` (vitest): ___ passed; `pnpm -C app check`: 0 errors; `pnpm -C app lint`: clean
-- [ ] `pnpm -C app e2e` (E2E-01 … E2E-12, including the axe audit): ___ / ___
+- [ ] `pnpm -C app e2e` (E2E-01 … E2E-12 and the NFR-017 keyboard test, including the axe audit): ___ / ___
 - [ ] `./scripts/policy-lint.ps1`: `policy-lint: ok` (VT-15)
 - [ ] `cargo test -p sb-daemon policy`: 6 passed (VT-15)
 - [ ] CI run on the tag is green, including `pnpm audit --prod` (or each finding waived below with a reason)
 - [ ] `release.yml` dry run (VT-14) produced the NSIS installer, `SHA256SUMS` and attestations; `python scripts/test-release-workflow.py` passes
 - [ ] Performance suite `tests/perf` meets NFR-001 … NFR-012 (V-01); paste the report path
+- [ ] Fuzzing (V-03): `fuzz/run-all.ps1 -Seconds 3600` (or the Fuzz workflow dispatched with `seconds=3600`): no crashes in one hour per target
 - [ ] No new temp folders (`sb-*`, `switchbay-*`) and no stray `switchbayd`, `OpenConsole` or fake-agent processes after the runs
 
 Waivers (`pnpm audit`, advisories): ___
@@ -41,6 +42,7 @@ Waivers (`pnpm audit`, advisories): ___
 | Pipe: bad token, no hello, oversized frame, second-instance squat | `crates/sb-ipc/tests/ipc_conformance.rs` IPC-01, IPC-02, IPC-05 | [ ] |
 | Footprint test with fake agents | `crates/sb-testkit/tests/z01_footprint.rs` (VT-12) | [ ] |
 | No outbound connections with updates off (NFR-016) | `crates/sb-testkit/tests/v03_network.rs`, plus the manual check in section 4.8 | [ ] |
+| Parsers fuzzed: frame codec, OSC/VT, hook bodies, title JSON | `fuzz/` (V-03), section 1 | [ ] |
 | Log field allowlist | `sb-daemon/src/logging.rs` `allowlist_drops_forbidden_fields_and_keeps_allowed_ids` | [ ] |
 | Release artifacts signed: updater signature always, Authenticode when available; `SHA256SUMS` and attestations published | section 3 | [ ] |
 | Vendor-terms policy (VT-15) passes; README disclaimer present (12 §7.2) | section 1 and `policy_ui_login_wording_and_readme_disclaimer` | [ ] |
@@ -178,6 +180,11 @@ Search "Switchbay" (and "Switch bay") in classes 9 and 42. The automated search 
 | WIPO Global Brand Database | https://branddb.wipo.int/ | | | |
 | EUIPO eSearch plus | https://euipo.europa.eu/eSearch/ | | | |
 
+Automated re-check, 2026-12-13 (web search; the three registers above need JavaScript and must still be searched by hand):
+- No "Switchbay" filing found in USPTO, UKIPO, WIPO or EUIPO results. Nearest marks in classes 9/42: **SWITCHBASE** (USPTO serials 99231710 and 99231717, Switchbase, Inc., filed June 2025, published for opposition 2025-12-09), SwitchBee, SwitchBot, SmartSwitch and SwitchGenius (UK).
+- **Unregistered prior use:** SwitchBay B.V. (Amsterdam, KvK 66586836; "SecondPlayer, dba SwitchBay") runs switchbay.com, a marketplace for second-hand electronics. It is a different field (retail, class 35), but it is the same name, and the company holds the `.com` domain and the `@SwitchBay` X handle. Mention this to counsel if the decision is not clear-cut.
+- "Switchbay" is also a generic switchgear term (for example in ABB REF542plus manuals).
+
 Decision (go / rename / ask counsel): ___
 
 ### 5.2 Name reservation
@@ -191,6 +198,8 @@ Decision (go / rename / ask counsel): ___
 | `switchbay-app` | GitHub organisation | — | | [ ] |
 
 The workspace crates are `publish = false`; the placeholders are separate, empty packages published by a maintainer by hand.
+
+Availability re-checked 2026-12-13: crates.io `switchbay`, `switchbay-daemon`, `switchbay-hook` → 404 (free); npm `switchbay` → 404 (free); GitHub organisation `switchbay-app` → free; GitHub `switchbay` → an organisation created 2026-11-30 with no public repositories, not owned by this project's account. Note: the crates.io usage policy prohibits reserving names with empty placeholders, so publish a crate under a name only when it has real content (for example `switchbay-hook` once it is useful on its own). Until then this row stays open. A published crate can be yanked but never deleted.
 
 ## 6. Distribution (from v0.2, D-01)
 

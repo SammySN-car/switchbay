@@ -422,7 +422,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Screen goldens are hand-written.** 05 §5 asks for recorded screens per preset. Tests never run third-party CLIs, so the screens in `sb-adapters/tests/fixtures/screens/<preset>/` are hand-written shapes (prompt in the bottom six rows, prompt just above them, trailing spaces, idle input box), listed with their expected claims in `goldens.json` (test `g01_screen_goldens`; it fails if a screen is unlisted or a built-in preset has none). Built-in presets ship no prompt patterns, so on their own they never claim `NeedsYou`.
 - **VT-18.** The three VT-18 tests already existed in `tests/detect_tests.rs` (see C-04 above). G-01 adds `vt18_version_cache_peek_never_probes_and_expires_on_change` there and `g01_preset_version_and_installed_broken` in `sb-daemon/src/session/choices.rs`, which checks that `agents.list` never runs a preset and `agents.refresh` runs it once.
 
-## V-03: security checklist (12 §6), without fuzzing (v0.5)
+## V-03: security checklist (12 §6)
 - **VT-15 placement.** 14 names `cargo test -p sb-daemon policy`. The tests live in the unit module `sb-daemon/src/policy_tests.rs` (all named `policy_*`), because the denylist they check (`footprint::denied`) is crate-private. They cover: credential-store names appear in shipped Rust only inside `fn denied` and in `Path::is_file` existence checks (`profiles.rs`, `session/gemini.rs`; the test also fails if it stops seeing those); the denylist covers every 12 §7.1 rule 2 name in any case; the exact per-agent env diff of a non-default and the default profile; adapters add only `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` and `AGY_CLI_OSC7501`; every 05 §1 forbidden argument (including the value pairs) is rejected by all five adapters; no "Sign in with"/"Log in with" wording in the UI; and the README carries the 12 §7.2 disclaimer verbatim (read from the spec, not copied).
 - **`scripts/policy-lint.ps1`.** The grep half of VT-15, run in CI after cargo deny. It checks credential-store names, bypass flags outside the forbidden lists (`sb-config` and the launch dialog's mirror in `app/src/lib/launch/validation.ts`), sign-in wording, vendor names in product and package names (NFR-026), and the nightly vendor probe (no uploads or caches, only `--help`/`--version` and the Codex schema generator, no login or secrets: NFR-027).
 - **`publish = false`.** Every workspace crate and the Tauri crate now say `publish = false`, so none can be published by mistake; the D-02 name reservations are separate placeholder crates. Unpublished crates (for example the internal `sb-codex-proto`) are outside the NFR-026 package-name rule.
@@ -464,3 +464,33 @@ Each entry records the task ID, normative spec reference, what was done instead,
   - **ARIA fixes:** the Inbox tab's count badge was a `span` with `aria-label`, which screen readers ignore on a generic element. The digit is now `aria-hidden`, with a visually hidden ", N pending" in the button name. The fleet filter bar has `role="group"`, so its label is exposed.
 - **Automated coverage.** E2E-12 now runs axe 4.14.1 in the high-contrast theme as well as light and dark. It also covers About / Diagnostics and the focused-session view with a live terminal. It fails on serious and critical violations.
 - **Left to the release checklist:** a screen-reader pass with NVDA and Narrator, keyboard-only use, Windows forced colours and 200 % zoom are manual steps in `docs/release-checklist.md`; they need a person.
+
+## V-03 (fuzzing): cargo-fuzz targets
+- **Spec reference:** [14 V-03](14-implementation-plan.md) ("frame codec, OSC parser, hook bodies, title JSON (`cargo fuzz` on nightly) … no crashes in 1 h per target").
+- **What we did:**
+  - `fuzz/` is a standalone cargo-fuzz crate (excluded from the workspace, so the pinned stable toolchain, clippy and cargo deny are unaffected). It has four targets:
+    - `frame_codec`: decode arbitrary bytes; every decoded frame round-trips.
+    - `osc_parser`: the VT scanner, `parse_7501` and the whole `VtPipeline` on both hosts, input split at a chosen point.
+    - `hook_bodies`: the Claude and Gemini hook mappers for every event name.
+    - `title_json`: agy title-relay JSON, Gemini titles, OSC 9 and OSC 777.
+  - `fuzz/run-all.ps1` runs the targets in parallel. libFuzzer runs with AddressSanitizer through the MSVC ASan runtime.
+  - `.github/workflows/fuzz.yml` runs weekly for 900 s per target; dispatch it with `seconds=3600` for the release gate. The release checklist has the gate.
+- **Why not 1 h weekly in CI:** on a private repository, Windows runner minutes count double. A weekly 4 × 1 h run would use most of the free monthly allowance. The 1 h acceptance run is a release gate (local or dispatched).
+- **Hook bodies are fuzzed at the adapter mappers, not through HTTP.** The receiver's HTTP checks (nonce, Origin, Host, size, non-JSON) are covered by `sb-hookd` tests; after them the body goes to `serde_json` and then to these mappers.
+
+## P-04: MSI bundle
+- **What we did:**
+  - `bundle.windows.wix` pins `upgradeCode` 57c50a74-76aa-561a-8b5a-e229e4eacf63 (a UUIDv5 of `dev.switchbay.app.msi`), so future MSIs upgrade in place, and sets `language` en-US.
+  - `scripts/build-msi.ps1` builds the MSI with the same staged payload as NSIS. `scripts/test-msi-bundle.ps1` opens the MSI database read-only. It checks all payload files, the per-machine scope (`ALLUSERS=1`), the upgrade code and the Start-menu shortcut's AppUserModelID. `release.yml` runs that check after bundling.
+  - The MSI was never installed.
+- **Differences from the NSIS installer:** the MSI has no silent-uninstall daemon stop and no "Start daemon at login" checkbox (P-05 and 13 §7 describe NSIS hooks; WiX custom actions are not written). Uninstalling the MSI while the daemon runs leaves the daemon running until its idle exit; Windows Installer reports files in use and asks for a restart. 13 §7 makes NSIS the primary installer and the MSI the one for managed machines.
+
+## D-01: winget and Scoop
+- **What we did:**
+  - Manifest templates: `packaging/winget/` (manifest 1.10.0, `Switchbay.Switchbay`, nullsoft, user scope, `/S`) and `packaging/scoop/switchbay.json` (runs the NSIS installer silently into the Scoop app folder, with a silent uninstall and an autoupdate block).
+  - `scripts/render-distribution.ps1` fills them from a release installer (hashed, never run) and runs `winget validate`. Validated locally on 2026-12-13.
+  - `.github/workflows/distribute.yml` runs when a release is published. It renders and validates the manifests and uploads them as an artifact. It submits to winget-pkgs (`vedantmgoyal9/winget-releaser`) only when `vars.WINGET_SUBMIT == 'true'` and `secrets.WINGET_TOKEN` exist. It updates a Scoop bucket only when `vars.SCOOP_BUCKET` and `secrets.SCOOP_BUCKET_TOKEN` exist. Pre-releases are not submitted.
+- **Why opt-in:** the repository is currently private (`SammySN-car/switchbay`), so release assets are not downloadable by winget or Scoop users. The spec's `switchbay-app` organisation and `switchbay-app/scoop-bucket` repository do not exist yet. The workflow uses `github.repository`, so it works unchanged after a move.
+
+## D-02: names and trademark
+- **What we did:** re-checked name availability and searched the web for trademarks (2026-12-13), and recorded both in `docs/release-checklist.md` §5. No placeholder packages were published. The crates.io usage policy prohibits name-squatting with empty crates, and a published crate cannot be deleted. The user chose to check only. The manual searches of the USPTO, WIPO and EUIPO registers (JavaScript-only sites) and the go/rename decision stay with the maintainer. The web search found unregistered prior use of the same name by SwitchBay B.V. (NL, second-hand electronics marketplace).
