@@ -362,7 +362,9 @@ async fn handle_thread_resume(
     if config.rollout_after_turn {
         let mut guard = state.lock().await;
         if !guard.rolled_out.contains(&thread.id) {
-            if guard.turn_scheduled.insert(thread.id.clone()) {
+            if guard.threads.contains_key(&thread.id)
+                && guard.turn_scheduled.insert(thread.id.clone())
+            {
                 let state = Arc::clone(state);
                 let bcast = bcast_tx.clone();
                 let thread_id = thread.id.clone();
@@ -375,6 +377,13 @@ async fn handle_thread_resume(
                         "threadId": thread_id, "status": {"type":"active", "activeFlags":[]},
                     }});
                     let _ = bcast.send(started.to_string());
+                    // A second thread with no turn: its subscription keeps failing, which
+                    // must not undo the working one.
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let empty = json!({"method":"thread/started", "params":{"thread":{
+                        "id": "01bf4e2c-c860-49ef-9eca-406754361cf6", "cwd": "C:\\repo",
+                    }}});
+                    let _ = bcast.send(empty.to_string());
                 });
             }
             drop(guard);

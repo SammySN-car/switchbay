@@ -75,6 +75,8 @@ async fn codex_subscribes_again_when_the_first_turn_starts() {
         p["entry"]["windows"][0]["usedPercent"].as_f64() == Some(12.0)
     })
     .await;
+    // The fake then starts an empty thread whose subscription fails (twice, about 1 s each).
+    tokio::time::sleep(Duration::from_secs(6)).await;
     let session = ui.rpc("session.get", json!({"sessionId": sid})).await;
     let caps = &session["session"]["capabilities"];
     assert_eq!(caps["approvals"], "answer", "{session}");

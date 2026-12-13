@@ -862,7 +862,10 @@ async fn drive_connection(
                 if retry_on_turn.len() < 32 {
                     *retry_on_turn.entry(id).or_default() += 1;
                 }
-                update(Update::SubscribeFailed);
+                // An empty thread that cannot be resumed yet must not undo a subscribed one.
+                if requests.subscribed.is_empty() {
+                    update(Update::SubscribeFailed);
+                }
             }
         } else {
             tokio::select! {
