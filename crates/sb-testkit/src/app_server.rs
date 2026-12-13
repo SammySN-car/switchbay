@@ -48,7 +48,8 @@ pub struct AppServerConfig {
     /// Reply with rate limits on `account/rateLimits/read`.
     pub emit_rate_limits_on_read: bool,
     /// Codex 0.177: `thread/resume` fails with "no rollout found" until the thread's first
-    /// turn, which the fake starts 6 s after the first failed resume (`turn/started`).
+    /// turn, which the fake starts 6 s after the first failed resume (announced to other
+    /// clients only as `thread/status/changed`).
     pub rollout_after_turn: bool,
 }
 
@@ -368,8 +369,10 @@ async fn handle_thread_resume(
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(6)).await;
                     state.lock().await.rolled_out.insert(thread_id.clone());
-                    let started = json!({"method":"turn/started", "params":{
-                        "threadId": thread_id, "turn": {"id":"turn_1", "status":"inProgress"},
+                    // Measured on 0.177.1: a client not subscribed to the thread gets
+                    // `thread/status/changed`, never `turn/started`.
+                    let started = json!({"method":"thread/status/changed", "params":{
+                        "threadId": thread_id, "status": {"type":"active", "activeFlags":[]},
                     }});
                     let _ = bcast.send(started.to_string());
                 });

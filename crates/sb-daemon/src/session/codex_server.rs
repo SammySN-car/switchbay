@@ -795,7 +795,7 @@ async fn drive_connection(
     };
     let mut subscribe_queue: std::collections::VecDeque<_> = ids.into();
     // VT-16b: Codex 0.177 cannot resume a thread before its first turn ("no rollout found").
-    // A failed thread is subscribed again when one of its turns starts (at most 3 times).
+    // A failed thread is subscribed again when its status changes (at most 3 times).
     let mut retry_on_turn: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
     let mut quota_read = None;
     loop {
@@ -817,8 +817,12 @@ async fn drive_connection(
             {
                 update(Update::Tokens(v["params"].clone()));
             }
-            if v["method"] == "turn/started"
-                && let Some(id) = v["params"]["threadId"].as_str()
+            // Measured on 0.177.1: a client not subscribed to a thread gets its
+            // `thread/status/changed`, not `turn/started`.
+            if matches!(
+                v["method"].as_str(),
+                Some("thread/status/changed" | "turn/started")
+            ) && let Some(id) = v["params"]["threadId"].as_str()
                 && retry_on_turn.get(id).is_some_and(|tries| *tries < 3)
                 && !subscribe_queue.iter().any(|queued| queued == id)
             {
