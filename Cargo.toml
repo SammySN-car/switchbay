@@ -24,7 +24,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/switchbay-app/switchbay"
+repository = "https://github.com/SammySN-car/switchbay"
 rust-version = "1.100.1"
 
 [workspace.lints.clippy]

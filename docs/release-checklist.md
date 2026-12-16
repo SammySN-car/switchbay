@@ -53,7 +53,7 @@ Waivers (`pnpm audit`, advisories): ___
 - [ ] The release ran on GitHub-hosted runners with no cache.
 - [ ] The draft release has: NSIS `.exe`, MSI (once P-04 lands), `latest.json`, the `.sig`, `SHA256SUMS`, provenance attestation.
 - [ ] `Get-FileHash <installer> -Algorithm SHA256` matches the `SHA256SUMS` line.
-- [ ] `gh attestation verify <installer> --repo switchbay-app/switchbay` succeeds.
+- [ ] `gh attestation verify <installer> --repo SammySN-car/switchbay` succeeds.
 - [ ] The updater accepts the new `latest.json` from the previous release, and an altered signature is refused (SC-R02).
 - [ ] Authenticode: not yet (README SmartScreen text present) / signed by SignPath (V-04). Microsoft's `conpty.dll` and `OpenConsole.exe` keep Microsoft's signatures.
 - [ ] NSIS installer ≤ 25 MB (NFR-015): ___ MB.

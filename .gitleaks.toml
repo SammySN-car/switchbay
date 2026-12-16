@@ -1,0 +1,18 @@
+# Secret scan configuration (gitleaks). Run: gitleaks git --no-banner .
+# Every entry below is a synthetic value in a test or in the protocol docs. No real credential is
+# committed; agent logins, API keys and the updater's private key never enter this repository.
+
+title = "Switchbay"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic secrets used to test redaction, the IPC golden vectors and the WebSocket fake."
+paths = [
+  '''crates/sb-store/tests/redact\.rs''',
+  '''crates/sb-store/tests/store_tests\.rs''',
+  '''crates/sb-protocol/tests/protocol_golden\.rs''',
+  '''crates/sb-testkit/tests/testkit_tests\.rs''',
+  '''docs/03-ipc-protocol\.md''',
+]

@@ -11,10 +11,10 @@ use tokio::sync::Mutex;
 use crate::daemon_client::{DaemonBridge, UiClientError, resolve_default_data_dir};
 
 const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
-const PROJECT: &str = "https://github.com/switchbay-app/switchbay/releases/";
+const PROJECT: &str = "https://github.com/SammySN-car/switchbay/releases/";
 const STABLE: &str =
-    "https://github.com/switchbay-app/switchbay/releases/latest/download/latest.json";
-const BETA: &str = "https://github.com/switchbay-app/switchbay/releases/download/beta/latest.json";
+    "https://github.com/SammySN-car/switchbay/releases/latest/download/latest.json";
+const BETA: &str = "https://github.com/SammySN-car/switchbay/releases/download/beta/latest.json";
 const PUBKEY_PLACEHOLDER: &str = "SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER";
 
 #[derive(Default)]

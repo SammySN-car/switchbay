@@ -63,7 +63,7 @@ fn redact_positives_and_negatives() {
         "normal command: npm test --watch=false",
         "path C:\\Users\\maya\\src\\shop\\package.json",
         "sk-short",
-        "https://github.com/switchbay-app/switchbay",
+        "https://github.com/SammySN-car/switchbay",
         "Authorization: CustomScheme",
         "CUSTOM_123",
     ];

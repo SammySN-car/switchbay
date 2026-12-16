@@ -74,13 +74,13 @@ Attacker model: we defend against other local users, remote network attackers, w
 ### 3.5 UI (Tauri)
 
 - Tauri 2 capabilities file `app/src-tauri/capabilities/main.json` grants only: `core:default`, `notification:default`, `dialog:allow-open` (folder picker), `global-shortcut:allow-register`/`unregister`, `updater:default`, `window-state:default`, `autostart:allow-enable`/`disable`/`is-enabled`, and the app's own commands (`rpc`, `attach_stream`, `detach_stream`, `open_path_readonly`). No `shell:allow-execute`, no `fs:*` scope.
-- `tauri-plugin-shell` is used only for `open` of a folder/URL from a fixed allowlist (`https://github.com/switchbay-app/switchbay/*`), via a Rust command, not exposed to JS.
+- `tauri-plugin-shell` is used only for `open` of a folder/URL from a fixed allowlist (`https://github.com/SammySN-car/switchbay/*`), via a Rust command, not exposed to JS.
 - CSP in `tauri.conf.json` as in [09 §1](09-monitor-ui.md#1-architecture-of-the-ui-process). `dangerousDisableAssetCspModification` not set.
 - Links in terminal output (web-links addon) open via a Rust command that allows only `http`/`https` and asks for confirmation.
 
 ### 3.6 Updates and distribution
 
-- Tauri updater 2.14.1 checks `https://github.com/switchbay-app/switchbay/releases/latest/download/latest.json` (static file on GitHub Releases), verifies the minisign signature with the embedded public key, then runs the NSIS installer in `passive` mode.
+- Tauri updater 2.14.1 checks `https://github.com/SammySN-car/switchbay/releases/latest/download/latest.json` (static file on GitHub Releases), verifies the minisign signature with the embedded public key, then runs the NSIS installer in `passive` mode.
 - Releases are built in GitHub Actions with provenance attestations (`actions/attest-build-provenance`), SHA-256 sums published.
 - Until Authenticode signing is live: unsigned, with SHA256SUMS, build attestations, the Tauri updater signature and the README SmartScreen text ([13 §9](13-repo-build-release.md#9-signing)). Application to SignPath Foundation (free for OSS) after v0.2 (ADR-025).
 - Update check can be disabled (`updates.check = false`); it is the only outbound connection (NFR-016).
