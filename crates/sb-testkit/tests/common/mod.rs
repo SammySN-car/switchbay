@@ -160,6 +160,9 @@ impl Daemon {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let work = data.path().join("work");
         std::fs::create_dir_all(&work).expect("work dir");
+        // Hosted runners use an 8.3 short temp dir (`RUNNER~1`); the daemon resolves the long
+        // form, so tests that compare or key by this path must start from it too.
+        let work = sb_pty::winenv::normalize_path(&work);
 
         let bin = data.path().join("bin").join(env!("CARGO_PKG_VERSION"));
         std::fs::create_dir_all(&bin).expect("bin dir");

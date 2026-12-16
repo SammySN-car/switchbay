@@ -56,9 +56,11 @@ fn bootstrap_dirs_and_daemon_json_have_user_only_acls() {
         started_at: 1_765_180_800_000,
     };
     paths.write_daemon_json(&meta).expect("write daemon.json");
+    let shown = sddl_sid_form(&sid);
     let file_sddl = inspect_dacl_sddl(&paths.daemon_json_path()).expect("inspect file sddl");
     assert!(
-        file_sddl == format!("D:P(A;;FA;;;{sid})") || file_sddl == format!("D:PAI(A;;FA;;;{sid})"),
+        file_sddl == format!("D:P(A;;FA;;;{shown})")
+            || file_sddl == format!("D:PAI(A;;FA;;;{shown})"),
         "unexpected file ACL: {file_sddl}"
     );
 
