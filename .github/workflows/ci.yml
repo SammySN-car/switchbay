@@ -27,8 +27,13 @@ jobs:
         run: cargo build --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # cargo-deny-action is a container action and cannot run on Windows runners.
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - name: Cargo deny
-        uses: EmbarkStudios/cargo-deny-action@v2
+        run: cargo deny check
       - name: Vendor-terms policy lint (VT-15)
         shell: pwsh
         run: ./scripts/policy-lint.ps1
