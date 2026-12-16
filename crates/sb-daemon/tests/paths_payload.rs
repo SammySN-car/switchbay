@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use sb_daemon::paths::{DaemonMetadata, PathsError, SwitchbayPaths, verify_daemon_payload};
 use sb_ipc::payload::{PAYLOAD_MANIFEST_FILE, PayloadError, PayloadManifest};
-use sb_ipc::security::{current_user_sid, inspect_dacl_sddl, sha256_hex};
+use sb_ipc::security::{current_user_sid, inspect_dacl_sddl, sddl_sid_form, sha256_hex};
 
 #[test]
 fn sha256_matches_nist_vectors() {
@@ -27,7 +27,7 @@ fn bootstrap_dirs_and_daemon_json_have_user_only_acls() {
     paths.bootstrap_dirs().expect("bootstrap dirs");
 
     let sid = current_user_sid().expect("current sid");
-    let expected_ace = format!("(A;OICI;FA;;;{sid})");
+    let expected_ace = format!("(A;OICI;FA;;;{})", sddl_sid_form(&sid));
     for dir in [
         paths.data_dir.clone(),
         paths.run_dir(),

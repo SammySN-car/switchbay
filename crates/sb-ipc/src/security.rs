@@ -118,6 +118,20 @@ pub fn user_dir_sddl(sid: &str) -> String {
     format!("D:P(A;OICI;FA;;;{sid})")
 }
 
+/// How `sid` appears in an SDDL string that Windows generated.
+///
+/// Windows prints the local built-in Administrator (RID 500, the account GitHub's hosted
+/// runners use) with the alias `LA` instead of its full SID. The ACL is the same; only the
+/// text differs, so a comparison with a string built from the SID must use this form.
+#[must_use]
+pub fn sddl_sid_form(sid: &str) -> String {
+    if sid.starts_with("S-1-5-21-") && sid.ends_with("-500") {
+        "LA".to_owned()
+    } else {
+        sid.to_owned()
+    }
+}
+
 /// Builds the file SDDL string `D:P(A;;FA;;;<sid>)`.
 #[must_use]
 pub fn user_file_sddl(sid: &str) -> String {

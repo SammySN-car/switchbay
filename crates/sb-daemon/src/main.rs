@@ -25,6 +25,10 @@ fn parse_options() -> DaemonOptions {
         {
             opts.initial_live_sessions = live;
         }
+        // CI only: GitHub-hosted runners always run elevated, and the daemon refuses that.
+        if std::env::var_os("SWITCHBAY_TEST_ALLOW_ELEVATED").is_some() {
+            opts.force_elevated_for_test = Some(false);
+        }
         if std::env::var_os("SWITCHBAY_TEST_ELEVATED").is_some() {
             opts.force_elevated_for_test = Some(true);
         }

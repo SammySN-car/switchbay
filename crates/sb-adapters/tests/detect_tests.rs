@@ -15,9 +15,11 @@ const NPM_NODE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~d
 const NPM_EXE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n";
 
 fn temp_root(label: &str) -> tempfile::TempDir {
+    // The runner's temp dir is an 8.3 short name (`RUNNER~1`); the code under test returns
+    // long paths, so the fixtures start from the long form too.
     tempfile::Builder::new()
         .prefix(&format!("sb-detect-{label}-"))
-        .tempdir()
+        .tempdir_in(sb_pty::winenv::normalize_path(&std::env::temp_dir()))
         .expect("create detection fixture")
 }
 

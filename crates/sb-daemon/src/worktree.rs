@@ -179,7 +179,10 @@ mod tests {
 
     #[tokio::test]
     async fn discovers_an_agent_created_worktree_in_a_temp_repo() {
-        let temp = tempfile::tempdir().expect("repo fixture");
+        // Long form of the temp dir: hosted runners use an 8.3 short name (`RUNNER~1`).
+        let temp = tempfile::Builder::new()
+            .tempdir_in(sb_pty::winenv::normalize_path(&std::env::temp_dir()))
+            .expect("repo fixture");
         let repo = temp.path().join("repo");
         std::fs::create_dir(&repo).expect("repo directory");
         let run = |args: &[&str]| {

@@ -12,7 +12,7 @@ use sb_ipc::frame::{
 use sb_ipc::pipe::{
     ConnectionHandle, IpcClient, IpcError, NamedPipeServerListener, RpcHandler, ServerConfig,
 };
-use sb_ipc::security::{current_user_sid, verify_pipe_server_identity};
+use sb_ipc::security::{current_user_sid, sddl_sid_form, verify_pipe_server_identity};
 use sb_protocol::{ClientKind, JsonRpcError, PROTOCOL_VERSION};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -130,7 +130,7 @@ async fn ipc_02_hello_auth_timeout_sddl_and_different_sid_rejection() {
         .expect("inspect live pipe sddl");
     assert_eq!(
         live_sddl,
-        format!("D:P(A;;FA;;;{sid})"),
+        format!("D:P(A;;FA;;;{})", sddl_sid_form(&sid)),
         "live pipe SDDL must be user-only protected DACL: {live_sddl}"
     );
     assert!(

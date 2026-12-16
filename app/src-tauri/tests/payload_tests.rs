@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use sb_ipc::payload::{PayloadError, PayloadManifest};
-use sb_ipc::security::{current_user_sid, inspect_dacl_sddl, sha256_hex};
+use sb_ipc::security::{current_user_sid, inspect_dacl_sddl, sddl_sid_form, sha256_hex};
 use switchbay_app_lib::payload::ensure_versioned_payload;
 
 #[test]
@@ -32,7 +32,7 @@ fn app_copies_verifies_and_recovers_or_refuses_tampered_payload() {
         .expect("initial copy and verify");
     assert_eq!(version_dir, data_bin_dir.join("0.1.0"));
 
-    let sid = current_user_sid().expect("sid");
+    let sid = sddl_sid_form(&current_user_sid().expect("sid"));
     let sddl = inspect_dacl_sddl(&version_dir).expect("dir sddl");
     assert!(
         sddl == format!("D:P(A;OICI;FA;;;{sid})") || sddl == format!("D:PAI(A;OICI;FA;;;{sid})"),

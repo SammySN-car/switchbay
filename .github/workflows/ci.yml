@@ -42,6 +42,10 @@ jobs:
         run: ./scripts/fetch-conpty.ps1
       - name: Workspace tests
         shell: pwsh
+        env:
+          # Hosted runners run elevated; the daemon refuses that. Debug builds only, so the
+          # lifecycle test that checks the refusal still passes `--test-elevated` explicitly.
+          SWITCHBAY_TEST_ALLOW_ELEVATED: "1"
         run: |
           function Get-SwitchbayTempDirectories {
             Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Name |
