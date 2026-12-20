@@ -11,7 +11,7 @@
   }
 
   let {
-    agents, recentFolders, onclose, onlaunch, call = rpc, chooseFolder = pickFolder,
+    agents, recentFolders, onclose, onlaunch, call = rpc, chooseFolder = pickFolder, preset,
   }: {
     agents: Writable<AgentInfo[]>;
     recentFolders: string[];
@@ -19,6 +19,8 @@
     onlaunch: (session: SessionSummary) => void;
     call?: typeof rpc;
     chooseFolder?: () => Promise<string | null>;
+    /** Start from another session: same agent and folder, pick a different profile. */
+    preset?: { agent: string; folder: string };
   } = $props();
 
   const DEFAULT = 'prf_default';
@@ -28,8 +30,11 @@
   const available = (agent?: AgentInfo) => agent?.supported === 'yes' || agent?.supported === 'degraded';
 
   let dialog: HTMLDialogElement;
-  let agentId = $state('');
-  let folder = $state('');
+  // The preset only seeds the form once; later edits are the user's.
+  // svelte-ignore state_referenced_locally
+  let agentId = $state(preset?.agent ?? '');
+  // svelte-ignore state_referenced_locally
+  let folder = $state(preset?.folder ?? '');
   let mode = $state<WorktreeSpec['mode']>('none');
   let worktreeName = $state('');
   let existingPath = $state('');

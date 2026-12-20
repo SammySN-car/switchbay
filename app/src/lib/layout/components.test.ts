@@ -188,4 +188,15 @@ describe('layouts (09 §3)', () => {
     await Promise.resolve();
     expect(screen.getByText(/Select up to 4 sessions/)).toBeTruthy();
   });
+
+  it('offers New in another profile for Claude, Codex and Gemini panes but not Antigravity', async () => {
+    const { stores, layout } = setup();
+    stores.sessions.update((all) => ({ ...all, ag: session('ag', { state: 'idle' }, { name: 'agy-one', agent: 'agy' }) }));
+    layout.focusSession('checkout');
+    await Promise.resolve();
+    expect(screen.getAllByRole('button', { name: 'New in another profile' })).toHaveLength(1);
+    layout.focusSession('ag');
+    await Promise.resolve();
+    expect(screen.queryByRole('button', { name: 'New in another profile' })).toBeNull();
+  });
 });

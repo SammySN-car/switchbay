@@ -9,6 +9,7 @@
   import { AGENT_LABEL } from '../layout/quota';
   import { gestureAt } from '../inbox/gesture';
   import { rpc } from '../rpc';
+  import { profilesById } from '../profiles/state';
   import Chain from './Chain.svelte';
 
   let { handoffs, sessions, call = rpc, onjump, onresume }: {
@@ -39,6 +40,7 @@
 
   let statusFilter = $state<'all' | HandoffStatus>('all');
   let repoFilter = $state('all');
+  let profileFilter = $state('all');
   let chainFor = $state<string>();
   let panel = $state<Panel>();
   let busy = $state(false);
@@ -48,7 +50,10 @@
   const all = $derived(Object.values($handoffs).sort((a, b) => b.createdAt - a.createdAt));
   const repos = $derived([...new Set(all.map((h) => h.worktreePath))].sort());
   const rows = $derived(all.filter((h) => (statusFilter === 'all' || h.status === statusFilter)
-    && (repoFilter === 'all' || h.worktreePath === repoFilter)));
+    && (repoFilter === 'all' || h.worktreePath === repoFilter)
+    && (profileFilter === 'all' || h.targetProfileId === profileFilter
+      || $sessions[h.sourceSessionId]?.profileId === profileFilter)));
+  const profileOptions = $derived(Object.values($profilesById));
 
   onMount(() => {
     call<HandoffListResult>('handoff.list', { limit: 500 })
@@ -166,6 +171,14 @@
         {#each repos as repo (repo)}<option value={repo}>{repo}</option>{/each}
       </select>
     </label>
+    {#if profileOptions.length > 1}
+      <label>Profile
+        <select bind:value={profileFilter}>
+          <option value="all">All profiles</option>
+          {#each profileOptions as p (p.profileId)}<option value={p.profileId}>{p.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
   </div>
 
   {#if error}<p role="alert">{error}</p>{/if}

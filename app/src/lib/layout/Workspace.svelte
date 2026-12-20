@@ -17,6 +17,7 @@
     timelines,
     ontimeline,
     onhandoff,
+    onnewprofile,
   }: {
     sessions: Writable<Record<string, SessionSummary>>;
     layout: LayoutStore;
@@ -26,6 +27,8 @@
     timelines?: Readable<Record<string, TimelineEvent[]>>;
     ontimeline?: (sessionId: string) => void;
     onhandoff?: (sessionId: string) => void;
+    /** Open the launcher with this session's agent and folder, to start it under another profile. */
+    onnewprofile?: (sessionId: string) => void;
   } = $props();
 
   function historyOf(id: string): StateClaimRecord[] {
@@ -79,6 +82,7 @@
         {/if}
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
         {#if ontimeline}<button type="button" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
+        {#if onnewprofile && s.agent !== 'agy' && s.agent !== 'generic'}<button type="button" onclick={() => onnewprofile?.(s.sessionId)}>New in another profile</button>{/if}
         {#if onhandoff}<button type="button" onclick={() => onhandoff?.(s.sessionId)}>Hand off</button>{/if}
       </div>
       {#key s.currentRunId ?? s.sessionId}

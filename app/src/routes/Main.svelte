@@ -54,6 +54,7 @@
   let quota = $derived(stores.quota);
   let pendingApprovals = $derived(stores.pendingApprovals);
   let showLaunch = $state(false);
+  let launchPreset = $state<{ agent: string; folder: string }>();
   let showPalette = $state(false);
   let timelineId = $state<string>();
   let handoffId = $state<string>();
@@ -217,10 +218,18 @@
     }))];
   });
 
+  function newInAnotherProfile(sessionId: string) {
+    const source = $sessions[sessionId];
+    if (!source) return;
+    launchPreset = { agent: source.agent, folder: source.cwd };
+    showLaunch = true;
+  }
+
   function sessionLaunched(session: SessionSummary) {
     stores.sessions.update((current) => ({ ...current, [session.sessionId]: current[session.sessionId] ?? session }));
     layout.focusSession(session.sessionId);
     showLaunch = false;
+    launchPreset = undefined;
   }
 
   function answerInPane(sessionId: string) {
@@ -261,7 +270,7 @@
     {#if $layout.screen === 'fleet'}
       <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
         quotas={stores.quota} timelines={stores.timelines} {layout}
-        ontimeline={(id) => timelineId = id} onhandoff={handoff} />
+        ontimeline={(id) => timelineId = id} onhandoff={handoff} onnewprofile={newInAnotherProfile} />
     {:else if $layout.screen === 'handoffs'}
       <main class="workspace"><HandoffBoard handoffs={stores.handoffs} {sessions}
         onjump={(id) => layout.focusSession(id)} onresume={(session) => sessionLaunched(session)} /></main>
@@ -290,7 +299,8 @@
 </div>
 
 {#if showLaunch}
-  <LaunchDialog agents={stores.agents} {recentFolders} onlaunch={sessionLaunched} onclose={() => showLaunch = false} />
+  <LaunchDialog agents={stores.agents} {recentFolders} preset={launchPreset} onlaunch={sessionLaunched}
+    onclose={() => { showLaunch = false; launchPreset = undefined; }} />
 {/if}
 {#if showPalette}
   <Palette items={actions.filter((item) => item.id !== 'palette')} onclose={() => showPalette = false} />

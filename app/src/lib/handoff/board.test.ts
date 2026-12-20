@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
+import { profilesById } from '../profiles/state';
 import type { rpc } from '../rpc';
 import type { Handoff, HandoffChainResult } from '../protocol/generated';
 import { session } from '../layout/fixtures';
@@ -149,4 +150,20 @@ it('renders the chain in order with reasons between sessions', async () => {
   expect(text).toMatch(/Claude \(checkout\).*limit hit.*Codex \(review\).*resume back.*Claude \(checkout\)/);
   await fireEvent.click(within(region).getAllByRole('button')[1]);
   expect(onjump).toHaveBeenCalledWith('b');
+});
+
+it('filters handoffs by the profile of the source session or the target', async () => {
+  const { handoffs } = setup([
+    handoff('hof_a'),
+    handoff('hof_b', { sourceSessionId: 'b', targetProfileId: 'prf_work' }),
+  ]);
+  profilesById.set({
+    prf_default: { profileId: 'prf_default', name: 'Default', color: '#888888', isDefault: true, createdAt: 0 },
+    prf_work: { profileId: 'prf_work', name: 'Work', color: '#227799', isDefault: false, createdAt: 1 },
+  });
+  await waitFor(() => expect(Object.keys(get(handoffs))).toHaveLength(2));
+  await waitFor(() => expect(document.querySelectorAll('[data-handoff-id]')).toHaveLength(2));
+  await fireEvent.change(await screen.findByLabelText('Profile'), { target: { value: 'prf_work' } });
+  await waitFor(() => expect(document.querySelectorAll('[data-handoff-id]')).toHaveLength(1));
+  expect(document.querySelector('[data-handoff-id="hof_b"]')).toBeTruthy();
 });

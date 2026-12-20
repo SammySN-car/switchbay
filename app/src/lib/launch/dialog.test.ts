@@ -91,3 +91,16 @@ it('mirrors adapter rules for switch, list and value arguments', () => {
   expect(validateExtra('generic', ['--foo', 'positional'])).toBeNull();
   expect(validateExtra('generic', ['--yolo'])).toBe('--yolo');
 });
+
+it('starts from another session: same agent and folder, ready to pick a different profile', async () => {
+  const agents = [agent('claude', 'Claude Code'), agent('codex', 'Codex')];
+  const call = vi.fn(async (method: string) => method === 'agents.list' ? { agents }
+    : { profiles: [{ profileId: 'prf_default', name: 'Default', isDefault: true }, { profileId: 'prf_other', name: 'Work', isDefault: false }] });
+  render(Dialog, { props: {
+    agents: writable(agents), recentFolders: [], call: call as typeof rpc, onclose: vi.fn(), onlaunch: vi.fn(),
+    preset: { agent: 'codex', folder: 'C:\\src\\shop' },
+  } });
+  expect(((await screen.findByLabelText('Agent')) as HTMLSelectElement).value).toBe('codex');
+  expect((screen.getByLabelText(/Folder/) as HTMLInputElement).value).toBe('C:\\src\\shop');
+  expect(await screen.findByRole('option', { name: 'Work' })).toBeTruthy();
+});

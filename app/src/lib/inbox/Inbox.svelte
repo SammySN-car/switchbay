@@ -19,6 +19,7 @@
   let profileNames = $state<Record<string, string>>({ prf_default: 'Default' });
   let status = $state<ApprovalStatus | ''>('');
   let agent = $state<AgentId | ''>('');
+  let profile = $state('');
   let sessionId = $state('');
   let date = $state('');
   let canLoadMore = $state(false);
@@ -30,11 +31,14 @@
     denied: 'Denied', cancelled_turn: 'Turn cancelled', timeout_native: 'Timed out',
     answered_in_pane: 'Answered in pane', expired: 'Expired', withdrawn: 'Withdrawn',
   };
-  const cards = $derived(Object.values($approvals).filter((approval) => approval.status === 'pending'
+  const profileOf = (sessionId: string) => $sessions[sessionId]?.profileId ?? '';
+  const cards = $derived(Object.values($approvals).filter((approval) => (approval.status === 'pending'
     || approval.status === 'timeout_native' && now - (approval.resolvedAt ?? approval.createdAt) <= 600_000)
+    && (!profile || profileOf(approval.sessionId) === profile))
     .sort((a, b) => a.createdAt - b.createdAt || a.approvalId.localeCompare(b.approvalId)));
   const pendingCount = $derived(cards.filter((card) => card.status === 'pending').length);
   const historyRows = $derived(history.filter((row) => (!agent || row.agent === agent) &&
+    (!profile || profileOf(row.sessionId) === profile) &&
     (!status || row.status === status) && (!date || new Date(row.createdAt).toLocaleDateString('sv-SE') === date)));
   const unresolvedOverlay = $derived($notices.filter((notice) => notice.code === 'SC-X08').at(-1));
 
@@ -96,6 +100,14 @@
       <button type="button" aria-pressed={view === 'history'} onclick={showHistory}>History</button>
     </div>
   </header>
+  {#if Object.keys(profileNames).length > 1}
+    <label class="profile-filter">Filter by profile
+      <select bind:value={profile}>
+        <option value="">All profiles</option>
+        {#each Object.entries(profileNames) as [id, name] (id)}<option value={id}>{name}</option>{/each}
+      </select>
+    </label>
+  {/if}
   {#if view === 'pending'}
     {#if unresolvedOverlay}
       <aside>
@@ -111,7 +123,7 @@
         <Card {approval} session={$sessions[approval.sessionId]}
           profileName={profileNames[$sessions[approval.sessionId]?.profileId ?? '']} {now} onrespond={respond} {onjump} />
       {:else}
-        <p>{loadError ? 'Could not load approval requests.' : 'No pending approvals.'}</p>
+        <p>{loadError ? 'Could not load approval requests.' : profile ? 'No pending approvals for this profile.' : 'No pending approvals.'}</p>
       {/each}
     </div>
   {:else}

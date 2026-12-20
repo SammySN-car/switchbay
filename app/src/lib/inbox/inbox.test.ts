@@ -3,6 +3,7 @@ import { createEvent, fireEvent, render, screen } from '@testing-library/svelte'
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createStores } from '../stores';
+import { session } from '../layout/fixtures';
 import type { Approval } from '../protocol/generated';
 import type { rpc } from '../rpc';
 import Inbox from './Inbox.svelte';
@@ -133,4 +134,23 @@ it('production gesture validation rejects synthetic and non-decision events', as
   const epoch = 1_797_000_005_432;
   expect(gestureAt({ type: 'keydown', isTrusted: true, timeStamp: epoch, repeat: false } as KeyboardEvent))
     .toBe(epoch);
+});
+
+it('filters pending approvals by the profile of their session', async () => {
+  const stores = createStores();
+  const other = { ...request, approvalId: 'apr_02', sessionId: 'ses_02', toolName: 'Edit' };
+  stores.approvals.set({ [request.approvalId]: request, [other.approvalId]: other });
+  stores.sessions.set({
+    ses_01: session('ses_01', { state: 'needsYou' }, { profileId: 'prf_default' }),
+    ses_02: session('ses_02', { state: 'needsYou' }, { profileId: 'prf_work' }),
+  });
+  const call = vi.fn(async (method: string) => method === 'profile.list'
+    ? { profiles: [{ profileId: 'prf_default', name: 'Default' }, { profileId: 'prf_work', name: 'Work' }] }
+    : { approvals: [] });
+  render(Inbox, { props: { stores, onjump: vi.fn(), call: call as typeof rpc } });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(screen.getAllByRole('button', { name: /Claude/ }).length).toBeGreaterThanOrEqual(2);
+  await fireEvent.change(screen.getByLabelText('Filter by profile'), { target: { value: 'prf_work' } });
+  expect(screen.queryByRole('button', { name: /Claude.*Bash/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /Claude.*Edit/ })).toBeTruthy();
 });
