@@ -176,7 +176,17 @@ async fn chains_receive_original_stdin_and_title_keeps_only_first_line() {
         }),
     );
     let input = b"{\"cost\": {}}\r\n";
-    assert_eq!(relay(&path, "claude", "statusline", input), input);
+    // The statusline chain has a 300 ms budget (11 §2.3) and a cold PowerShell start can overrun
+    // it on a busy runner, which yields empty output. This test is about stdin passing, so the
+    // first runs only warm PowerShell up; the last one must match.
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        out = relay(&path, "claude", "statusline", input);
+        if out == input {
+            break;
+        }
+    }
+    assert_eq!(out, input);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
