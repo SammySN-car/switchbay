@@ -110,6 +110,12 @@ Rules:
 - Profile colour shows on session cards, quota strip segments and the pane header.
 - Caveats shown in the profile editor (from [claude-code-notes.md, credentials on Windows](../research_notes/Unknowns%20resolution/claude-code-notes.md#u-26-credentials-on-windows) and [gemini.md §1](../research_notes/Unknowns%20resolution/gemini.md#1-u-04-gemini_cli_home)): Claude keeps `.credentials.json` and `.claude.json` (trust, remembered API-key approval) per config dir, while `%APPDATA%\Anthropic` profiles are shared; the login-storage result of SC-C12 is shown. Gemini keeps `oauth_creds.json` and (with file storage) `gemini-credentials.json` per profile; workspace `.env` files and gcloud ADC are shared; SC-G06 result shown.
 
+### 4.4 Sign-in status
+
+`profile.authStatus` answers "is this profile signed in?" for each agent through the CLI's **own** read-only status command, run with the profile's environment (the same one inventory commands use): Claude Code `claude auth status` (JSON, `loggedIn`, `authMethod`) and Codex `codex login status` (one line, "Logged in using ChatGPT" or "Not logged in"). Gemini CLI and Antigravity CLI have no status command, so they report `unknown` with a note to open the CLI. Each command has a 15 s limit and runs only on an explicit click, never on a timer.
+
+Only the state and a coarse method label (`claude.ai`, `chatgpt`, `api key`) are kept. Claude's output also contains an email address, an organisation name and ids: they are not parsed into any value that leaves the parser, and nothing is stored or logged. Credential files are never opened (12 §7.1). Tests: `auth_tests`, `p01_auth_status` (the fake Claude prints an email and the test proves it never reaches the client).
+
 ## 5. Worktrees
 
 - **List:** `git -C <repo> worktree list --porcelain` (read-only), parsed into `{path, head, branch, locked, prunable}`; shown in the New session dialog and on cards (FR-802).

@@ -64,6 +64,12 @@ fn inventory_text(binary: &str, args: &[String]) -> Option<&'static str> {
         ("claude", ["plugin", "list", "--json"]) => {
             include_str!("../../sb-adapters/fixtures/inventory/claude_plugin_list.json")
         }
+        // The real `claude auth status` also prints an email and ids; the fake keeps a marker
+        // so tests can prove none of it is forwarded.
+        ("claude", ["auth", "status"]) => {
+            r#"{"loggedIn":true,"authMethod":"claude.ai","email":"SECRET-EMAIL@example.test","orgId":"SECRET-ORG"}"#
+        }
+        ("codex", ["login", "status"]) => "Logged in using ChatGPT\n",
         ("claude", ["mcp", "list"]) => {
             include_str!("../../sb-adapters/fixtures/inventory/claude_mcp_list_untrusted.txt")
         }

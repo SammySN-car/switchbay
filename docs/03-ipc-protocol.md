@@ -513,6 +513,7 @@ interface InventorySnapshot { snapshotId: string; agent: AgentId; profileId: str
 | `profile.create` | `{ name; color?; claudeConfigDir?; codexHome?; geminiCliHome?; keepEnv?: string[]; createDirs: boolean }` | `{ profile }` | -32042 |
 | `profile.update` | `{ profileId; name?; color?; claudeConfigDir?; codexHome?; geminiCliHome?; keepEnv?: string[] }` | `{ profile }` | -32040, -32041 (path change while live), -32042 |
 | `profile.delete` | `{ profileId; deleteDirs: boolean; confirmPaths?: string[] }` | `{}` | -32040, -32041 |
+| `profile.authStatus` | `{ profileId? }` | `{ profileId; statuses: { agent; state: 'signed_in'\|'signed_out'\|'unknown'; method?; note? }[] }` | -32040 |
 
 `deleteDirs: true` requires `confirmPaths` to equal exactly the set of dirs that would be deleted (UI shows them).
 

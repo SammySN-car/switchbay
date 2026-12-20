@@ -31,3 +31,25 @@ it('does not open a sign-in pane from an untrusted event', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: 'Open Claude Code to sign in' }));
   expect(call).toHaveBeenCalledTimes(1);
 });
+
+it('shows each agent\'s sign-in state from the CLI status check, never an email', async () => {
+  const profile = { profileId: 'prf_work', name: 'Work', color: '#227799', isDefault: false, createdAt: 1 };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'profile.authStatus') {
+      return { profileId: 'prf_work', statuses: [
+        { agent: 'claude', state: 'signed_in', method: 'claude.ai' },
+        { agent: 'codex', state: 'signed_out' },
+        { agent: 'gemini', state: 'unknown', note: 'Gemini CLI has no sign-in status command; open it to check.' },
+        { agent: 'agy', state: 'unknown', note: 'n/a' },
+      ] };
+    }
+    return { profiles: [profile] };
+  });
+  render(Profiles, { props: { call: call as unknown as typeof rpc, onlaunch: vi.fn() } });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Check sign-in status' }));
+  const list = await screen.findByRole('list', { name: 'Sign-in status for Work' });
+  expect(call).toHaveBeenCalledWith('profile.authStatus', { profileId: 'prf_work' });
+  expect(within(list).getByText('Signed in').textContent).toBe('Signed in');
+  expect(within(list).getByText('Not signed in')).toBeTruthy();
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+});

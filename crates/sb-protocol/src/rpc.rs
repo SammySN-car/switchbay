@@ -803,6 +803,47 @@ pub struct ProfileDeleteParams {
     pub confirm_paths: Option<Vec<String>>,
 }
 
+// 6.22 profile.authStatus
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileAuthStatusParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthState {
+    SignedIn,
+    SignedOut,
+    /// The CLI has no status command, or it did not answer.
+    Unknown,
+}
+
+/// One agent's sign-in state. Never carries an email, organisation or token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthStatus {
+    pub agent: AgentId,
+    pub state: AuthState,
+    /// Coarse sign-in method such as `claude.ai` or `chatgpt`; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub method: Option<String>,
+    /// Why the state is `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileAuthStatusResult {
+    pub profile_id: String,
+    pub statuses: Vec<AuthStatus>,
+}
+
 // 6.23 worktree.list
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

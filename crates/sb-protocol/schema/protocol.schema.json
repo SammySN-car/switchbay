@@ -190,6 +190,12 @@
     "profile": {
       "$ref": "#/$defs/Profile"
     },
+    "profileAuthStatusParams": {
+      "$ref": "#/$defs/ProfileAuthStatusParams"
+    },
+    "profileAuthStatusResult": {
+      "$ref": "#/$defs/ProfileAuthStatusResult"
+    },
     "profileCreateParams": {
       "$ref": "#/$defs/ProfileCreateParams"
     },
@@ -451,6 +457,8 @@
     "profileUpdateParams",
     "profileResult",
     "profileDeleteParams",
+    "profileAuthStatusParams",
+    "profileAuthStatusResult",
     "worktreeListParams",
     "worktreeListResult",
     "footprintBaselineParams",
@@ -888,6 +896,52 @@
         "answered_in_pane",
         "expired",
         "withdrawn"
+      ]
+    },
+    "AuthState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "signed_in",
+            "signed_out"
+          ]
+        },
+        {
+          "description": "The CLI has no status command, or it did not answer.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "AuthStatus": {
+      "description": "One agent's sign-in state. Never carries an email, organisation or token.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId"
+        },
+        "method": {
+          "description": "Coarse sign-in method such as `claude.ai` or `chatgpt`; absent when unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Why the state is `unknown`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AuthState"
+        }
+      },
+      "required": [
+        "agent",
+        "state"
       ]
     },
     "CapabilityStatus": {
@@ -2389,6 +2443,35 @@
         "color",
         "isDefault",
         "createdAt"
+      ]
+    },
+    "ProfileAuthStatusParams": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ProfileAuthStatusResult": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AuthStatus"
+          }
+        }
+      },
+      "required": [
+        "profileId",
+        "statuses"
       ]
     },
     "ProfileCreateParams": {

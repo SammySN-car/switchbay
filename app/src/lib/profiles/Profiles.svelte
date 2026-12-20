@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { rpc } from '../rpc';
-  import type { AgentId, Profile, ProfileListResult, ProfileResult, SessionLaunchResult, SessionSummary } from '../protocol/generated';
+  import type { AgentId, AuthStatus, Profile, ProfileAuthStatusResult, ProfileListResult, ProfileResult, SessionLaunchResult, SessionSummary } from '../protocol/generated';
 
   let { call = rpc, onlaunch, onchange }: {
     call?: typeof rpc;
@@ -23,6 +23,8 @@
   let keep = $state('');
   let createDirs = $state(true);
   let cwd = $state('');
+  let auth = $state<Record<string, AuthStatus[]>>({});
+  let checking = $state('');
   let busy = $state(false);
   let error = $state('');
 
@@ -90,6 +92,20 @@
     } finally { busy = false; }
   }
 
+  const AUTH_LABEL = { signed_in: 'Signed in', signed_out: 'Not signed in', unknown: 'Unknown' } as const;
+
+  async function checkAuth(profile: Profile) {
+    if (checking) return;
+    checking = profile.profileId;
+    error = '';
+    try {
+      const result = await call<ProfileAuthStatusResult>('profile.authStatus', { profileId: profile.profileId });
+      auth = { ...auth, [profile.profileId]: result.statuses };
+    } catch (cause) {
+      error = message(cause, 'Could not check sign-in status.');
+    } finally { checking = ''; }
+  }
+
   async function signIn(event: MouseEvent, profile: Profile, agent: AgentId) {
     if (!event.isTrusted || busy) return;
     if (!cwd.trim()) { error = 'Enter a working folder for the sign-in pane.'; return; }
@@ -145,6 +161,22 @@
         <p>Claude shares its Anthropic app data. Gemini shares workspace environment files and gcloud ADC.</p>
         {#if profile.claudeLoginStorage}<p>Claude login storage: {profile.claudeLoginStorage}</p>{/if}
         {#if profile.geminiLoginStorage}<p>Gemini login storage: {profile.geminiLoginStorage}</p>{/if}
+      {/if}
+      <button type="button" disabled={!!checking} onclick={() => checkAuth(profile)}>
+        {checking === profile.profileId ? 'Checking…' : 'Check sign-in status'}
+      </button>
+      {#if auth[profile.profileId]}
+        <ul aria-label={`Sign-in status for ${profile.name}`}>
+          {#each auth[profile.profileId] as status (status.agent)}
+            {#if status.agent !== 'agy' || profile.isDefault}
+              <li>
+                {agents.find(([id]) => id === status.agent)?.[1] ?? status.agent}:
+                <strong data-state={status.state}>{AUTH_LABEL[status.state]}</strong>{status.method ? ` (${status.method})` : ''}
+                {#if status.note}<small> {status.note}</small>{/if}
+              </li>
+            {/if}
+          {/each}
+        </ul>
       {/if}
       {#each agents as [agent, label] (agent)}
         {#if agent !== 'agy' || profile.isDefault}

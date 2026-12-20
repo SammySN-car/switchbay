@@ -98,6 +98,8 @@ pub struct ProtocolSchemaBundle {
     pub profile_update_params: rpc::ProfileUpdateParams,
     pub profile_result: rpc::ProfileResult,
     pub profile_delete_params: rpc::ProfileDeleteParams,
+    pub profile_auth_status_params: rpc::ProfileAuthStatusParams,
+    pub profile_auth_status_result: rpc::ProfileAuthStatusResult,
     pub worktree_list_params: rpc::WorktreeListParams,
     pub worktree_list_result: rpc::WorktreeListResult,
     pub footprint_baseline_params: rpc::FootprintBaselineParams,

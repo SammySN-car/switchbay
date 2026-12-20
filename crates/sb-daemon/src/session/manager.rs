@@ -5717,8 +5717,90 @@ impl SessionManager {
         Ok(())
     }
 
+    /// `profile.authStatus` (`11 §4.4`): each agent's own read-only status command, run with the
+    /// profile's environment. Only the state and a coarse method leave this function.
+    fn handle_auth_status(&self, params: Value) -> Result<Value, JsonRpcError> {
+        let p: sb_protocol::ProfileAuthStatusParams = parse(params)?;
+        let profile = self.load_profile(p.profile_id.as_deref())?;
+        let cwd = user_base_environment()
+            .ok()
+            .and_then(|base| {
+                base.iter()
+                    .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("USERPROFILE"))
+                    .map(|(_, v)| PathBuf::from(v))
+            })
+            .unwrap_or_else(std::env::temp_dir);
+        let statuses = [
+            AgentId::Claude,
+            AgentId::Codex,
+            AgentId::Gemini,
+            AgentId::Agy,
+        ]
+        .into_iter()
+        .map(|agent| self.auth_status_for(agent, &profile, &cwd))
+        .collect();
+        to_value(&sb_protocol::ProfileAuthStatusResult {
+            profile_id: profile.profile_id.clone(),
+            statuses,
+        })
+    }
+
+    fn auth_status_for(
+        &self,
+        agent: AgentId,
+        profile: &ProfileEnv,
+        cwd: &Path,
+    ) -> sb_protocol::AuthStatus {
+        use sb_protocol::AuthState;
+        let unknown = |note: String| sb_protocol::AuthStatus {
+            agent,
+            state: AuthState::Unknown,
+            method: None,
+            note: Some(note),
+        };
+        let Some(command) = sb_adapters::auth::command(agent) else {
+            return unknown(sb_adapters::auth::no_command_note(agent).to_owned());
+        };
+        let prepared = match self.inventory_prepare(agent, profile) {
+            Ok(prepared) => prepared,
+            Err(message) => return unknown(message),
+        };
+        let args: Vec<String> = command.args.iter().map(|a| (*a).to_owned()).collect();
+        let (program, tail) = match sb_adapters::detect::launch_command(&prepared.exe, &args) {
+            Ok(v) => v,
+            Err(message) => return unknown(message),
+        };
+        let run = match sb_pty::winenv::run_captured_in(
+            &program,
+            &tail,
+            Some(&prepared.env),
+            cwd,
+            command.timeout,
+        ) {
+            Ok(run) => run,
+            Err(error) => return unknown(format!("could not start: {error}")),
+        };
+        if run.timed_out {
+            return unknown("the status command timed out".to_owned());
+        }
+        match sb_adapters::auth::parse(
+            agent,
+            &String::from_utf8_lossy(&run.stdout),
+            &String::from_utf8_lossy(&run.stderr),
+        ) {
+            Some(parsed) => sb_protocol::AuthStatus {
+                agent,
+                state: parsed.state,
+                method: parsed.method,
+                note: None,
+            },
+            None => unknown("the status command printed something unexpected".to_owned()),
+        }
+    }
+
     fn handle_profile(&self, method: &str, params: Value) -> Result<Value, JsonRpcError> {
         match method {
+            "profile.authStatus" => self.handle_auth_status(params),
             "profile.list" => {
                 let cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
                 let profiles = crate::profiles::list(&self.store)?
@@ -5777,9 +5859,8 @@ impl SessionManager {
                     ),
                 })
             }),
-            "profile.list" | "profile.create" | "profile.update" | "profile.delete" => {
-                self.handle_profile(method, params)
-            }
+            "profile.list" | "profile.create" | "profile.update" | "profile.delete"
+            | "profile.authStatus" => self.handle_profile(method, params),
             "footprint.baseline" | "footprint.check" | "footprint.list" => {
                 self.handle_footprint(method, params)
             }
