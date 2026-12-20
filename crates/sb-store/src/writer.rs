@@ -64,6 +64,7 @@ pub enum WriteOp {
         claude_config_dir: Option<String>,
         codex_home: Option<String>,
         gemini_cli_home: Option<String>,
+        agy_adc_file: Option<String>,
         gemini_share_trust: bool,
         env_json: String,
         keep_env_json: String,
@@ -523,7 +524,8 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                 serde_json::json!(profile.keep_env.as_deref().unwrap_or_default()).to_string();
             conn.execute(
                 "UPDATE profiles SET name = ?1, color = ?2, claude_config_dir = ?3,
-                 codex_home = ?4, gemini_cli_home = ?5, keep_env_json = ?6, updated_at = ?7
+                 codex_home = ?4, gemini_cli_home = ?5, keep_env_json = ?6, updated_at = ?7,
+                 agy_adc_file = ?9
                  WHERE profile_id = ?8 AND is_default = 0",
                 params![
                     profile.name,
@@ -533,7 +535,8 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                     profile.gemini_cli_home,
                     keep_env_json,
                     updated_at,
-                    profile.profile_id
+                    profile.profile_id,
+                    profile.agy_adc_file
                 ],
             )?;
         }
@@ -544,6 +547,7 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             claude_config_dir,
             codex_home,
             gemini_cli_home,
+            agy_adc_file,
             gemini_share_trust,
             env_json,
             keep_env_json,
@@ -553,8 +557,9 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             let mut stmt = conn.prepare_cached(
                 "INSERT INTO profiles (
                    profile_id, name, color, claude_config_dir, codex_home, gemini_cli_home,
-                   gemini_share_trust, env_json, keep_env_json, is_default, created_at, updated_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,?11)
+                   gemini_share_trust, env_json, keep_env_json, is_default, created_at, updated_at,
+                   agy_adc_file
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0,?10,?11,?12)
                  ON CONFLICT(profile_id) DO UPDATE SET
                    name = excluded.name,
                    color = excluded.color,
@@ -564,6 +569,7 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                    gemini_share_trust = excluded.gemini_share_trust,
                    env_json = excluded.env_json,
                    keep_env_json = excluded.keep_env_json,
+                   agy_adc_file = excluded.agy_adc_file,
                    updated_at = excluded.updated_at",
             )?;
             stmt.execute(params![
@@ -577,7 +583,8 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
                 env_json,
                 keep_env_json,
                 created_at,
-                updated_at
+                updated_at,
+                agy_adc_file
             ])?;
         }
         WriteOp::UpsertSession {

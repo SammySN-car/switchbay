@@ -48,6 +48,7 @@ async fn launch(steps: &serde_json::Value) -> (Daemon, Client, String, String, t
                 claude_config_dir: None,
                 codex_home: None,
                 gemini_cli_home: Some(home.to_string_lossy().into_owned()),
+                agy_adc_file: None,
                 gemini_share_trust: false,
                 env_json: "{}".into(),
                 keep_env_json: "[]".into(),

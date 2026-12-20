@@ -104,3 +104,24 @@ it('starts from another session: same agent and folder, ready to pick a differen
   expect((screen.getByLabelText(/Folder/) as HTMLInputElement).value).toBe('C:\\src\\shop');
   expect(await screen.findByRole('option', { name: 'Work' })).toBeTruthy();
 });
+
+it('lets Antigravity run under a profile that has a credentials file, and only that', async () => {
+  const agents = [agent('claude', 'Claude Code'), agent('agy', 'Antigravity CLI')];
+  const call = vi.fn(async (method: string) => {
+    if (method === 'agents.list') return { agents };
+    if (method === 'profile.list') return { profiles: [
+      { profileId: 'prf_default', name: 'Default', isDefault: true },
+      { profileId: 'prf_cloud', name: 'Cloud', isDefault: false, agyAdcFile: 'C:\\keys\\adc.json' },
+      { profileId: 'prf_plain', name: 'Plain', isDefault: false },
+    ] };
+    return { session: { sessionId: 'ses_new' } };
+  });
+  render(Dialog, { props: { agents: writable(agents), recentFolders: ['C:\\recent'], call: call as typeof rpc, onclose: vi.fn(), onlaunch: vi.fn(), preset: { agent: 'agy', folder: 'C:\\recent' } } });
+  const select = (await screen.findByLabelText('Profile')) as HTMLSelectElement;
+  await screen.findByRole('option', { name: 'Cloud' });
+  expect(select.disabled).toBe(false);
+  expect(screen.queryByRole('option', { name: 'Plain' })).toBeNull();
+  await fireEvent.change(select, { target: { value: 'prf_cloud' } });
+  await fireEvent.click(screen.getByRole('button', { name: /Launch|Start/ }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('session.launch', expect.objectContaining({ agent: 'agy', profileId: 'prf_cloud' })));
+});

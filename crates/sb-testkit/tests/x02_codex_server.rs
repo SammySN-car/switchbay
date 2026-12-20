@@ -127,6 +127,7 @@ async fn fixture_with(ws: bool, approvals: bool, extra: &str) -> Daemon {
                 claude_config_dir: None,
                 codex_home: Some(home.to_string_lossy().into_owned()),
                 gemini_cli_home: None,
+                agy_adc_file: None,
                 gemini_share_trust: false,
                 env_json: "{}".into(),
                 keep_env_json: "[]".into(),

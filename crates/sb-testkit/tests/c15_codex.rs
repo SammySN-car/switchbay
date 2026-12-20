@@ -51,6 +51,7 @@ async fn codex_tui_launches_a_real_cmd_shim_and_captures_exit_id() {
                 claude_config_dir: None,
                 codex_home: Some(home.to_string_lossy().into_owned()),
                 gemini_cli_home: None,
+                agy_adc_file: None,
                 gemini_share_trust: false,
                 env_json: "{}".into(),
                 keep_env_json: "[]".into(),

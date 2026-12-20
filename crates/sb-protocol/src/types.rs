@@ -643,6 +643,11 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub gemini_cli_home: Option<String>,
+    /// Antigravity CLI account through Application Default Credentials: the path of the
+    /// credentials file, never its contents (11 §4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agy_adc_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_env: Option<Vec<String>>,

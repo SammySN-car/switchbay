@@ -46,6 +46,9 @@ pub struct ProfileEnv {
     pub codex_home: Option<PathBuf>,
     /// Parent of `.gemini`.
     pub gemini_cli_home: Option<PathBuf>,
+    /// Antigravity CLI account through ADC: the credentials file path (11 §4.5). Set, it makes
+    /// `agy` run with `AGY_ADC_AUTH=true` and `GOOGLE_APPLICATION_CREDENTIALS` pointing at it.
+    pub agy_adc_file: Option<PathBuf>,
     /// "Share folder trust with Default" (default on).
     pub gemini_share_trust: bool,
     /// The profile env map (no credential or reserved names).
@@ -367,7 +370,15 @@ fn apply_profile(
                 env.set("GEMINI_CLI_TRUSTED_FOLDERS_PATH", trust.as_os_str());
             }
         }
-        AgentId::Agy | AgentId::Generic => {}
+        AgentId::Agy => {
+            if let Some(file) = &p.agy_adc_file {
+                // Documented per-process sign-in (antigravity.google/docs/install): the account
+                // comes from this file, not from the shared keyring login.
+                env.set("AGY_ADC_AUTH", "true");
+                env.set("GOOGLE_APPLICATION_CREDENTIALS", file.as_os_str());
+            }
+        }
+        AgentId::Generic => {}
     }
     for name in profile_stripped_vars(agent_str(req.agent)) {
         if !env.contains(name) {

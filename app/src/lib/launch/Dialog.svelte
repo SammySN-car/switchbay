@@ -55,6 +55,8 @@
   const selectedId = $derived(agentId || (ordered.find(available) ? idOf(ordered.find(available)!) : ''));
   const selected = $derived(ordered.find((agent) => idOf(agent) === selectedId));
   const agy = $derived(selected?.agent === 'agy');
+  // Antigravity CLI runs as its own account only under a profile with a credentials file (11 §4.5).
+  const agyProfiles = $derived(profiles.filter((p) => p.profileId !== DEFAULT && p.agyAdcFile));
   const newAllowed = $derived(Boolean(selected && !agy && selected.agent !== 'generic'));
   const validWorktreeName = $derived(!worktreeName.trim() || (
     /^[a-z0-9][a-z0-9._-]{0,62}$/.test(worktreeName.trim())
@@ -103,7 +105,7 @@
     agentId = event.currentTarget.value;
     const agent = ordered.find((item) => idOf(item) === agentId)?.agent;
     if (mode === 'new' && (agent === 'agy' || agent === 'generic')) mode = 'none';
-    if (agent === 'agy') profile = DEFAULT;
+    if (agent === 'agy' && !agyProfiles.some((p) => p.profileId === profile)) profile = DEFAULT;
   }
 
   async function browse() {
@@ -125,7 +127,7 @@
       : mode === 'new' ? { mode, name: worktreeName.trim() || undefined } : { mode };
     const params: SessionLaunchParams = {
       agent: selected.agent, presetId: selected.presetId, cwd: folder.trim(), worktree,
-      profileId: agy ? DEFAULT : profile, name: name.trim() || undefined, model: model.trim() || undefined,
+      profileId: agy && !agyProfiles.some((p) => p.profileId === profile) ? DEFAULT : profile, name: name.trim() || undefined, model: model.trim() || undefined,
       initialPrompt: prompt || undefined, extraArgs: args.length ? args : undefined,
       size: { cols: 120, rows: 30 },
     };
@@ -179,17 +181,15 @@
         </select>
       </label>
       <label>Profile
-        <select bind:value={profile} disabled={agy}>
+        <select bind:value={profile} disabled={agy && agyProfiles.length === 0}>
           <option value={DEFAULT}>Default</option>
-          {#if !agy}
-            {#each profiles.filter((p) => p.profileId !== DEFAULT) as entry (entry.profileId)}
-              <option value={entry.profileId}>{entry.name}</option>
-            {/each}
-          {/if}
+          {#each agy ? agyProfiles : profiles.filter((p) => p.profileId !== DEFAULT) as entry (entry.profileId)}
+            <option value={entry.profileId}>{entry.name}</option>
+          {/each}
         </select>
       </label>
     </div>
-    {#if agy}<p class="hint">Antigravity CLI has no worktree flag. Pick an existing worktree. It uses the default account.</p>{/if}
+    {#if agy}<p class="hint">Antigravity CLI has no worktree flag. Pick an existing worktree. It uses the default account unless the profile has an Antigravity credentials file.</p>{/if}
     {#if profileLoadError && !agy}<p role="status">Could not load saved profiles.</p>{/if}
     {#if mode === 'new'}
       <label>Worktree name<input bind:value={worktreeName} placeholder="Auto-generated"

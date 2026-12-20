@@ -90,6 +90,7 @@ async fn start_daemon() -> Daemon {
                 claude_config_dir: Some(config_dir.to_string_lossy().into_owned()),
                 codex_home: None,
                 gemini_cli_home: None,
+                agy_adc_file: None,
                 gemini_share_trust: false,
                 env_json: "{}".into(),
                 keep_env_json: "[]".into(),

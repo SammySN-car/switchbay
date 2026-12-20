@@ -89,6 +89,9 @@ fn inventory_text(binary: &str, args: &[String]) -> Option<&'static str> {
         ("agy", ["plugin", "list", "--json"]) => {
             r#"[{"name":"review","enabled":true,"version":"1.0.0"}]"#
         }
+        ("agy", ["login", "--status"]) => {
+            "Signed in as SECRET-EMAIL@example.test (Google OAuth).\n"
+        }
         ("agy", ["mcp", "list"]) => "docs: npx - Connected\n",
         _ => return None,
     })

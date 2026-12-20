@@ -38,6 +38,7 @@ CREATE TABLE profiles (
   claude_config_dir TEXT,                             -- NULL = agent default (no env set)
   codex_home        TEXT,
   gemini_cli_home   TEXT,                             -- parent of .gemini
+  agy_adc_file      TEXT,                             -- migration 0004: Antigravity ADC credentials file path (never opened)
   gemini_share_trust INTEGER NOT NULL DEFAULT 1 CHECK (gemini_share_trust IN (0,1)), -- GEMINI_CLI_TRUSTED_FOLDERS_PATH → Default profile's trust file (05 §4.3)
   env_json          TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(env_json)), -- per-profile env map; credential var names are REJECTED here (04 §4 step 6)
   keep_env_json     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keep_env_json)), -- names of inherited credential vars NOT to strip; names only, never values

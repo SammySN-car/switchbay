@@ -200,6 +200,7 @@ fn changed_names(agent: AgentId, default_profile: bool) -> BTreeSet<String> {
             claude_config_dir: Some(PathBuf::from(r"C:\p\claude")),
             codex_home: Some(PathBuf::from(r"C:\p\codex")),
             gemini_cli_home: Some(PathBuf::from(r"C:\p\gemini")),
+            agy_adc_file: None,
             gemini_share_trust: true,
             env: BTreeMap::new(),
             keep_env: Vec::new(),

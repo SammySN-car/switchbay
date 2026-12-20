@@ -105,6 +105,27 @@ fn local_path(value: &str) -> Result<PathBuf, JsonRpcError> {
     Ok(path.into())
 }
 
+/// The Antigravity ADC credentials file of a profile (11 §4.5). Only the path is checked: the
+/// file must exist and look like a JSON file. Its contents are never opened.
+fn adc_file(value: &str) -> Result<Option<String>, JsonRpcError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let path = local_path(value)
+        .map_err(|_| invalid("The credentials file must be an absolute local path"))?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return Err(invalid("The credentials file must be a .json file"));
+    }
+    if !path.is_file() {
+        return Err(invalid("The credentials file does not exist"));
+    }
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 fn resolve_directory(
     value: Option<&str>,
     default: Option<PathBuf>,
@@ -202,6 +223,12 @@ pub(crate) fn create(
             &mut dirs,
             params.create_dirs,
         )?,
+        agy_adc_file: params
+            .agy_adc_file
+            .as_deref()
+            .map(adc_file)
+            .transpose()?
+            .flatten(),
         is_default: false,
         created_at: now_ms(),
         keep_env: Some(keep_env),
@@ -244,6 +271,15 @@ pub(crate) fn update(
                 return Err(profile_in_use());
             }
             *old = resolve_directory(Some(&new), None, &mut dirs, false)?;
+        }
+    }
+    if let Some(new) = params.agy_adc_file {
+        let new = adc_file(&new)?;
+        if new != profile.agy_adc_file {
+            if live {
+                return Err(profile_in_use());
+            }
+            profile.agy_adc_file = new;
         }
     }
     if let Some(names) = params.keep_env {
@@ -295,6 +331,7 @@ fn save_new(store: &Store, profile: &Profile) -> Result<(), JsonRpcError> {
             claude_config_dir: profile.claude_config_dir.clone(),
             codex_home: profile.codex_home.clone(),
             gemini_cli_home: profile.gemini_cli_home.clone(),
+            agy_adc_file: profile.agy_adc_file.clone(),
             gemini_share_trust: true,
             env_json: "{}".into(),
             keep_env_json: json!(profile.keep_env.as_deref().unwrap_or_default()).to_string(),
@@ -407,6 +444,7 @@ mod tests {
             claude_config_dir: None,
             codex_home: None,
             gemini_cli_home: None,
+            agy_adc_file: None,
             keep_env: Some(keep_env),
             create_dirs: true,
         };

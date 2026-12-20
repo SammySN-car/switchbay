@@ -30,7 +30,9 @@ pub fn command(agent: AgentId) -> Option<AuthCommand> {
     let args: &'static [&'static str] = match agent {
         AgentId::Claude => &["auth", "status"],
         AgentId::Codex => &["login", "status"],
-        AgentId::Gemini | AgentId::Agy | AgentId::Generic => return None,
+        // `agy login --status` exits 0 when signed in and 1 otherwise (agy >= 1.5.2x).
+        AgentId::Agy => &["login", "--status"],
+        AgentId::Gemini | AgentId::Generic => return None,
     };
     Some(AuthCommand {
         args,
@@ -43,7 +45,6 @@ pub fn command(agent: AgentId) -> Option<AuthCommand> {
 pub fn no_command_note(agent: AgentId) -> &'static str {
     match agent {
         AgentId::Gemini => "Gemini CLI has no sign-in status command; open it to check.",
-        AgentId::Agy => "Antigravity CLI has no sign-in status command; open it to check.",
         _ => "This agent has no sign-in status command.",
     }
 }
@@ -62,10 +63,37 @@ fn token(raw: &str) -> Option<String> {
 
 /// Parses one status run. `None` means the output was not understood (state `unknown`).
 #[must_use]
-pub fn parse(agent: AgentId, stdout: &str, stderr: &str) -> Option<Parsed> {
+pub fn parse(agent: AgentId, exit_code: Option<u32>, stdout: &str, stderr: &str) -> Option<Parsed> {
     match agent {
+        AgentId::Agy => parse_agy(exit_code, stdout),
         AgentId::Claude => parse_claude(stdout),
         AgentId::Codex => parse_codex(stdout, stderr),
+        _ => None,
+    }
+}
+
+/// `agy login --status`: exit 0 and "Signed in as <email> (Google OAuth)." when signed in, exit 1
+/// otherwise. The email is never read into a value; only a fixed method vocabulary survives.
+fn parse_agy(exit_code: Option<u32>, stdout: &str) -> Option<Parsed> {
+    match exit_code? {
+        0 => {
+            let text = stdout.to_ascii_lowercase();
+            let method = if text.contains("api key") {
+                Some("api key".to_owned())
+            } else if text.contains("oauth") {
+                Some("google".to_owned())
+            } else {
+                None
+            };
+            Some(Parsed {
+                state: AuthState::SignedIn,
+                method,
+            })
+        }
+        1 => Some(Parsed {
+            state: AuthState::SignedOut,
+            method: None,
+        }),
         _ => None,
     }
 }

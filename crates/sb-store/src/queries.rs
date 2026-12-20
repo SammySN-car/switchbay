@@ -203,6 +203,7 @@ pub struct StoredProfile {
     pub claude_config_dir: Option<String>,
     pub codex_home: Option<String>,
     pub gemini_cli_home: Option<String>,
+    pub agy_adc_file: Option<String>,
     pub gemini_share_trust: bool,
     pub env: BTreeMap<String, String>,
     pub keep_env: Vec<String>,
@@ -216,7 +217,7 @@ pub struct StoredProfile {
 pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT profile_id, name, color, claude_config_dir, codex_home, gemini_cli_home,
-                is_default, created_at, keep_env_json FROM profiles ORDER BY is_default DESC, name, profile_id",
+                is_default, created_at, keep_env_json, agy_adc_file FROM profiles ORDER BY is_default DESC, name, profile_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(sb_protocol::Profile {
@@ -242,6 +243,7 @@ pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, Sto
                 .filter(|names| !names.is_empty()),
             claude_login_storage: None,
             gemini_login_storage: None,
+            agy_adc_file: row.get(9)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -270,7 +272,7 @@ pub fn query_profile(
 ) -> Result<Option<StoredProfile>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT profile_id, name, claude_config_dir, codex_home, gemini_cli_home,
-                gemini_share_trust, env_json, keep_env_json, is_default
+                gemini_share_trust, env_json, keep_env_json, is_default, agy_adc_file
          FROM profiles WHERE profile_id = ?1",
     )?;
     let mut rows = stmt.query(rusqlite::params![profile_id])?;
@@ -295,6 +297,7 @@ pub fn query_profile(
         env: serde_json::from_str(&env_json).map_err(decode)?,
         keep_env: serde_json::from_str(&keep_json).map_err(decode)?,
         is_default: row.get::<_, i64>(8)? != 0,
+        agy_adc_file: row.get(9)?,
     }))
 }
 

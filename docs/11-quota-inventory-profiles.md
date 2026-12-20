@@ -96,7 +96,7 @@ A profile maps each agent to a config directory (FR-701..704):
 | Claude Code | `CLAUDE_CONFIG_DIR=<dir>` | env-vars.md ("Useful for running multiple accounts side by side") |
 | Codex | `CODEX_HOME=<dir>` (must exist; created by Switchbay at profile creation if `createDirs`) | `utils/home-dir/src/lib.rs` (error if not a directory) |
 | Gemini CLI | `GEMINI_CLI_HOME=<dir>` — the **parent** of `.gemini` (Gemini creates `<dir>\.gemini\`) — plus `GEMINI_FORCE_FILE_STORAGE=true`, `GEMINI_CLI_TRUSTED_FOLDERS_PATH` (shared trust, default on), removal of `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE` and the auth env vars ([05 §4.3](05-agent-adapters.md#43-launch-argv-templates)) | `packages/core/src/utils/paths.ts`; [gemini.md §1](../research_notes/Unknowns%20resolution/gemini.md#1-u-04-gemini_cli_home) |
-| Antigravity CLI | none: **default account only** ([05 §4A.9](05-agent-adapters.md#4a9-profiles)) | no documented relocation variable |
+| Antigravity CLI | default account (keyring login) unless the profile has a credentials file: then `AGY_ADC_AUTH=true` and `GOOGLE_APPLICATION_CREDENTIALS=<file>` ([§4.5](#45-antigravity-accounts-through-adc), [05 §4A.9](05-agent-adapters.md#4a9-profiles)) | no documented relocation variable for the keyring login; ADC variables measured on agy 1.5.30 |
 
 Rules:
 
@@ -115,6 +115,21 @@ Rules:
 `profile.authStatus` answers "is this profile signed in?" for each agent through the CLI's **own** read-only status command, run with the profile's environment (the same one inventory commands use): Claude Code `claude auth status` (JSON, `loggedIn`, `authMethod`) and Codex `codex login status` (one line, "Logged in using ChatGPT" or "Not logged in"). Gemini CLI and Antigravity CLI have no status command, so they report `unknown` with a note to open the CLI. Each command has a 15 s limit and runs only on an explicit click, never on a timer.
 
 Only the state and a coarse method label (`claude.ai`, `chatgpt`, `api key`) are kept. Claude's output also contains an email address, an organisation name and ids: they are not parsed into any value that leaves the parser, and nothing is stored or logged. Credential files are never opened (12 §7.1). Tests: `auth_tests`, `p01_auth_status` (the fake Claude prints an email and the test proves it never reaches the client).
+
+### 4.5 Antigravity accounts through ADC
+
+`agy`'s default sign-in is one Google account per Windows user, kept in Windows Credential Manager. Measured on agy 1.5.30 with a throwaway `USERPROFILE`/`HOME`: `agy login --status` still reported the same account, so relocating the home folder does not separate accounts (and `AGY_ACCOUNT`, `ANTIGRAVITY_CONFIG_REL_DIR` and `CLOUDSDK_CONFIG` had no effect either). Switchbay does not copy, swap or read any credential file or keyring entry to emulate accounts.
+
+The documented per-process alternative is Application Default Credentials (antigravity.google/docs/install, "Application Default Credentials"): with `AGY_ADC_AUTH=true`, `agy` ignores the keyring login and uses the Google credentials file named by the standard `GOOGLE_APPLICATION_CREDENTIALS`. Measured: with the variable set to a missing file `agy` reports it by path, and with a dummy file it reaches the token exchange, so the per-profile path is honoured. A profile may therefore carry **one path** (`agyAdcFile`, absolute local `.json`, must exist when saved; an empty string clears it). Switchbay stores the path only and never opens the file; the user creates it (`gcloud auth application-default login`, or a service account key) and keeps it private.
+
+- Launching `agy` under such a profile sets the two variables for that pane (and its `--help`/`--version` probes and `login --status` checks). Other non-default profiles still launch `agy` under the default account, with the "default account" badge.
+- ADC applies to Google Cloud and Gemini Enterprise deployments (the documented requirement is a Google Cloud project with the Gemini platform API enabled). It is not the personal "Continue with Google" login; users of that login stay on one account per Windows user.
+- Quota: `agy usage` is account-scoped, so its rows are recorded under the profile that launched the session.
+- Changing the file while sessions use the profile is refused (`-32041`), like the directory paths.
+
+### 4.4 Sign-in status addendum
+
+`agy login --status` (exit 0 signed in, 1 not) provides Antigravity's sign-in state; for a non-default profile without a credentials file the answer is `unknown` with a note that the profile uses the default account.
 
 ## 5. Worktrees
 

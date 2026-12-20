@@ -20,6 +20,7 @@
   let claudeConfigDir = $state('');
   let codexHome = $state('');
   let geminiCliHome = $state('');
+  let agyAdcFile = $state('');
   let keep = $state('');
   let createDirs = $state(true);
   let cwd = $state('');
@@ -41,6 +42,7 @@
     claudeConfigDir = saved?.claudeConfigDir ?? '';
     codexHome = saved?.codexHome ?? '';
     geminiCliHome = saved?.geminiCliHome ?? '';
+    agyAdcFile = saved?.agyAdcFile ?? '';
     keep = saved?.keepEnv?.join(', ') ?? '';
     error = '';
   }
@@ -60,6 +62,8 @@
       claudeConfigDir: claudeConfigDir.trim() || undefined,
       codexHome: codexHome.trim() || undefined,
       geminiCliHome: geminiCliHome.trim() || undefined,
+      // An empty string clears the file on update; on create it means none.
+      agyAdcFile: editing === 'new' ? agyAdcFile.trim() || undefined : agyAdcFile.trim(),
     };
     try {
       const { profile } = editing === 'new'
@@ -134,6 +138,8 @@
       <label>Claude config directory <input bind:value={claudeConfigDir} /></label>
       <label>Codex home <input bind:value={codexHome} /></label>
       <label>Gemini CLI home (parent of .gemini) <input bind:value={geminiCliHome} /></label>
+      <label>Antigravity CLI credentials file (Google Cloud ADC, optional) <input bind:value={agyAdcFile} /></label>
+      <p>Gives Antigravity CLI its own account for this profile through documented Application Default Credentials. Create the file with <code>gcloud auth application-default login</code> or a service account key. Switchbay saves only the path and never opens the file. Works for Google Cloud and Gemini Enterprise sign-in, not the personal Google login.</p>
       <label>Credential environment variable names to keep <input bind:value={keep} /></label>
       <p>Inherited credential variables are stripped unless you list their names here. Switchbay saves the names.</p>
       {#if editing === 'new'}
@@ -157,7 +163,7 @@
       {#if !profile.isDefault}
         <button type="button" aria-label={`Edit ${profile.name}`} onclick={() => edit(profile)}>Edit</button>
         <button type="button" aria-label={`Delete ${profile.name}`} onclick={() => deleting = profile}>Delete</button>
-        <p>Antigravity CLI uses the default account.</p>
+        <p>{profile.agyAdcFile ? 'Antigravity CLI runs as its own account through this profile\'s credentials file.' : 'Antigravity CLI uses the default account.'}</p>
         <p>Claude shares its Anthropic app data. Gemini shares workspace environment files and gcloud ADC.</p>
         {#if profile.claudeLoginStorage}<p>Claude login storage: {profile.claudeLoginStorage}</p>{/if}
         {#if profile.geminiLoginStorage}<p>Gemini login storage: {profile.geminiLoginStorage}</p>{/if}
@@ -168,7 +174,7 @@
       {#if auth[profile.profileId]}
         <ul aria-label={`Sign-in status for ${profile.name}`}>
           {#each auth[profile.profileId] as status (status.agent)}
-            {#if status.agent !== 'agy' || profile.isDefault}
+            {#if status.agent !== 'agy' || profile.isDefault || profile.agyAdcFile}
               <li>
                 {agents.find(([id]) => id === status.agent)?.[1] ?? status.agent}:
                 <strong data-state={status.state}>{AUTH_LABEL[status.state]}</strong>{status.method ? ` (${status.method})` : ''}

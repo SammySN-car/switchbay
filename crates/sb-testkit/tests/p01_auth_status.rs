@@ -65,15 +65,16 @@ async fn it_prof_01_auth_status_uses_the_cli_status_command_and_leaks_nothing() 
     let codex = status(&result, "codex");
     assert_eq!(codex["state"], "signed_in");
     assert_eq!(codex["method"], "chatgpt");
-    for agent in ["gemini", "agy"] {
-        let s = status(&result, agent);
-        assert_eq!(s["state"], "unknown");
-        assert!(
-            s["note"]
-                .as_str()
-                .is_some_and(|n| n.contains("status command"))
-        );
-    }
+    let agy = status(&result, "agy");
+    assert_eq!(agy["state"], "signed_in");
+    assert_eq!(agy["method"], "google");
+    let gemini = status(&result, "gemini");
+    assert_eq!(gemini["state"], "unknown");
+    assert!(
+        gemini["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("status command"))
+    );
     let text = result.to_string();
     for secret in ["SECRET", "example.test", "@"] {
         assert!(!text.contains(secret), "{secret} leaked: {text}");

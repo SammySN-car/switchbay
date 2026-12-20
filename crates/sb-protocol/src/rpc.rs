@@ -757,6 +757,10 @@ pub struct ProfileCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub gemini_cli_home: Option<String>,
+    /// Antigravity ADC credentials file path; an empty string clears it on update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agy_adc_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_env: Option<Vec<String>>,
@@ -782,6 +786,10 @@ pub struct ProfileUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub gemini_cli_home: Option<String>,
+    /// Antigravity ADC credentials file path; an empty string clears it on update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agy_adc_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_env: Option<Vec<String>>,

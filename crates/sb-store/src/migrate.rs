@@ -5,13 +5,14 @@ use rusqlite_migration::{M, Migrations};
 
 use crate::StoreError;
 
-pub const KNOWN_SCHEMA_VERSION: u32 = 3;
+pub const KNOWN_SCHEMA_VERSION: u32 = 4;
 
 fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(include_str!("../migrations/0001_init.sql")),
         M::up(include_str!("../migrations/0002_handoff_meta_hash.sql")),
         M::up(include_str!("../migrations/0003_quota_gemini_screen.sql")),
+        M::up(include_str!("../migrations/0004_profile_agy_adc.sql")),
     ])
 }
 

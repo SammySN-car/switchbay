@@ -15,7 +15,7 @@ It adds no AI of its own. It never calls a vendor API and never touches your log
 | **One approval inbox** | Where the agent exposes an official approval channel (Claude Code hooks, the Codex app-server), you can allow or deny from the inbox. Where it does not (Antigravity, Gemini, generic CLIs), you get an alert that jumps to the pane. Approvals always need a human click: Switchbay never auto-approves and never passes bypass flags. |
 | **See your quota** | A strip shows the usage numbers each vendor itself reports (Claude statusline, Codex rate limits, Antigravity usage), each labelled with its source. Nothing is guessed. |
 | **Hand off between agents** | When a limit hits, Switchbay writes a `HANDOFF.md` package (last message, git status, diff stat, branch, commit) into the worktree and starts the next agent on it. You can resume the original session afterwards. |
-| **Profiles and worktrees** | Run separate accounts you own (work and personal) side by side through each CLI's own config-dir variable, and start sessions in fresh git worktrees. |
+| **Profiles and worktrees** | Run separate accounts you own (work and personal) side by side through each CLI's own config-dir variable (Claude Code, Codex, Gemini CLI; Antigravity CLI through Google Application Default Credentials), see whether each is signed in, and start sessions in fresh git worktrees. |
 | **Zero footprint** | A built-in check hashes the agents' config files before and after sessions and reports anything Switchbay changed. The answer should be "0 changes". |
 
 ## Supported agents
@@ -48,7 +48,7 @@ The helpers are `switchbay-hook.exe` (forwards agent hooks to the daemon) and `s
 ## Privacy and safety
 
 - **No telemetry, no account, no cloud.** The only network use is the update check against this repository's GitHub Releases, verified with a minisign signature.
-- **No credentials.** Switchbay never reads, stores or forwards agent logins, tokens or API keys. Profiles keep only the *names* of environment variables to pass through. You sign in inside each vendor's own CLI.
+- **No credentials.** Switchbay never reads, stores or forwards agent logins, tokens or API keys. Profiles keep only the *names* of environment variables to pass through and, for an Antigravity account, the path of a Google credentials file that you create (Switchbay never opens it). You sign in inside each vendor's own CLI.
 - **Local only.** Hook receivers listen on loopback; the daemon pipe is restricted to your Windows user and needs a per-run token.
 - **Human approval only.** No auto-approve, no `--dangerously-skip-permissions`, `--yolo` or similar flags; user-supplied extra arguments are checked against a forbidden list.
 

@@ -2381,6 +2381,13 @@
     "Profile": {
       "type": "object",
       "properties": {
+        "agyAdcFile": {
+          "description": "Antigravity CLI account through Application Default Credentials: the path of the\ncredentials file, never its contents (11 §4.5).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "claudeConfigDir": {
           "type": [
             "string",
@@ -2477,6 +2484,13 @@
     "ProfileCreateParams": {
       "type": "object",
       "properties": {
+        "agyAdcFile": {
+          "description": "Antigravity ADC credentials file path; an empty string clears it on update.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "claudeConfigDir": {
           "type": [
             "string",
@@ -2574,6 +2588,13 @@
     "ProfileUpdateParams": {
       "type": "object",
       "properties": {
+        "agyAdcFile": {
+          "description": "Antigravity ADC credentials file path; an empty string clears it on update.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "claudeConfigDir": {
           "type": [
             "string",

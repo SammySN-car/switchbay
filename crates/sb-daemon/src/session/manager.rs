@@ -709,7 +709,7 @@ impl SessionManager {
         }
         let default_profile = ProfileEnv::default_profile();
         // agy has no per-pane profiles: it always uses the default account.
-        let profile = if agent == AgentId::Agy {
+        let profile = if agent == AgentId::Agy && profile.agy_adc_file.is_none() {
             &default_profile
         } else {
             profile
@@ -1233,8 +1233,11 @@ impl SessionManager {
             )
             .map_err(|_| unavailable())?;
         }
-        let profile = if agent == AgentId::Agy { None } else { profile };
-        self.load_profile(profile).map(|profile| profile.profile_id)
+        let loaded = self.load_profile(profile)?;
+        if agent == AgentId::Agy && loaded.agy_adc_file.is_none() {
+            return self.load_profile(None).map(|profile| profile.profile_id);
+        }
+        Ok(loaded.profile_id)
     }
 
     // ---------------------------------------------------------------- persistence
@@ -3049,6 +3052,7 @@ impl SessionManager {
             claude_config_dir: row.claude_config_dir.map(PathBuf::from),
             codex_home: row.codex_home.map(PathBuf::from),
             gemini_cli_home: row.gemini_cli_home.map(PathBuf::from),
+            agy_adc_file: row.agy_adc_file.map(PathBuf::from),
             gemini_share_trust: row.gemini_share_trust,
             env: row.env,
             keep_env: row.keep_env,
@@ -3182,8 +3186,11 @@ impl SessionManager {
             ));
         }
         let requested_profile = self.load_profile(p.profile_id.as_deref())?;
-        let agy_default_account =
-            p.agent == AgentId::Agy && requested_profile.profile_id != DEFAULT_PROFILE_ID;
+        // A profile with an ADC credentials file is its own Antigravity account (11 §4.5); any
+        // other non-default profile runs agy under the default account.
+        let agy_default_account = p.agent == AgentId::Agy
+            && requested_profile.profile_id != DEFAULT_PROFILE_ID
+            && requested_profile.agy_adc_file.is_none();
         let profile = if agy_default_account {
             self.load_profile(None)?
         } else {
@@ -3581,10 +3588,11 @@ impl SessionManager {
             .map_err(|e| Self::forbidden(&e))?;
             (args, None)
         };
-        let profile = if agent == AgentId::Agy {
+        let profile = self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?;
+        let profile = if agent == AgentId::Agy && profile.agy_adc_file.is_none() {
             self.load_profile(None)?
         } else {
-            self.load_profile(Some(p.profile_id.as_deref().unwrap_or(&profile_id)))?
+            profile
         };
         let cwd = Self::canonical_cwd(&cwd)?;
         let plan = RunPlan {
@@ -5761,6 +5769,12 @@ impl SessionManager {
         let Some(command) = sb_adapters::auth::command(agent) else {
             return unknown(sb_adapters::auth::no_command_note(agent).to_owned());
         };
+        if agent == AgentId::Agy && !profile.is_default() && profile.agy_adc_file.is_none() {
+            return unknown(
+                "Antigravity CLI uses the default account for this profile; add a credentials file to give it its own."
+                    .to_owned(),
+            );
+        }
         let prepared = match self.inventory_prepare(agent, profile) {
             Ok(prepared) => prepared,
             Err(message) => return unknown(message),
@@ -5785,6 +5799,7 @@ impl SessionManager {
         }
         match sb_adapters::auth::parse(
             agent,
+            run.exit_code,
             &String::from_utf8_lossy(&run.stdout),
             &String::from_utf8_lossy(&run.stderr),
         ) {

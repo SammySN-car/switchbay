@@ -307,6 +307,7 @@ async fn store_profile(data: &Path, profile: &str, claude: Option<&Path>, codex:
             claude_config_dir: claude.map(|p| p.to_string_lossy().into_owned()),
             codex_home: codex.map(|p| p.to_string_lossy().into_owned()),
             gemini_cli_home: None,
+            agy_adc_file: None,
             gemini_share_trust: false,
             env_json: "{}".into(),
             keep_env_json: "[]".into(),
