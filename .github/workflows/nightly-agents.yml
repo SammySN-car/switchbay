@@ -36,11 +36,11 @@ jobs:
           $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
           $env:GEMINI_CLI_HOME = $geminiHome
 
-          $codexVer = & "$npmPrefix\codex.cmd" --version 2>&1 | Out-String
-          $claudeVer = & "$npmPrefix\claude.cmd" --version 2>&1 | Out-String
-          $geminiVer = & "$npmPrefix\gemini.cmd" --version 2>&1 | Out-String
+          $codexVer = & "$npmPrefix\node_modules\.bin\codex.cmd" --version 2>&1 | Out-String
+          $claudeVer = & "$npmPrefix\node_modules\.bin\claude.cmd" --version 2>&1 | Out-String
+          $geminiVer = & "$npmPrefix\node_modules\.bin\gemini.cmd" --version 2>&1 | Out-String
 
-          & "$npmPrefix\codex.cmd" app-server generate-json-schema --out $schemaOut
+          & "$npmPrefix\node_modules\.bin\codex.cmd" app-server generate-json-schema --out $schemaOut
 
           $diff = git diff --no-index -- crates/sb-codex-proto/schema $schemaOut
           $driftDetected = $LASTEXITCODE -ne 0
