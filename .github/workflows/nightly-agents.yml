@@ -42,7 +42,8 @@ jobs:
 
           & "$npmPrefix\node_modules\.bin\codex.cmd" app-server generate-json-schema --out $schemaOut
 
-          $diff = git diff --no-index -- crates/sb-codex-proto/schema $schemaOut
+          # Only breaking drift (removed or newly required things) counts; additions are logged.
+          python scripts/schema-breaking-diff.py crates/sb-codex-proto/schema $schemaOut
           $driftDetected = $LASTEXITCODE -ne 0
           "codex=$codexVer" | Out-File -FilePath (Join-Path $work 'summary.txt') -Encoding utf8
           "claude=$claudeVer" | Add-Content -Path (Join-Path $work 'summary.txt') -Encoding utf8
@@ -53,7 +54,7 @@ jobs:
           } else {
             "drift=false" >> $env:GITHUB_OUTPUT
           }
-          # `git diff --no-index` exits 1 when the files differ; that is the signal above, not a failure.
+          # The diff script exits 1 on breaking drift; that is the signal above, not a failure of this step.
           exit 0
         id: probe
 
@@ -70,6 +71,6 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               title: 'chore: Codex app-server schema drift detected',
-              body: 'Nightly `codex app-server generate-json-schema` output differs from `crates/sb-codex-proto/schema/`. Re-run schema generation in a throwaway environment and review adapter mappings.',
+              body: 'Nightly `codex app-server generate-json-schema` output has a breaking change against `crates/sb-codex-proto/schema/`. Re-run schema generation in a throwaway environment and review adapter mappings.',
               labels: ['agent-drift']
             });
