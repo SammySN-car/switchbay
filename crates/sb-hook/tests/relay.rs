@@ -209,3 +209,32 @@ async fn relay_latency() {
     println!("VT-13 relay process start to exit p95: {p95:?}");
     assert!(p95 <= Duration::from_millis(50));
 }
+
+#[test]
+fn gemini_hook_without_a_config_path_answers_empty_json() {
+    // Outside a Switchbay session the machine-wide hook has no SWITCHBAY_HOOK_CFG (11 §4.6).
+    for args in [
+        vec!["gemini", "SessionStart", "--cfg"],
+        vec!["gemini", "SessionStart", "--cfg", ""],
+        vec!["gemini", "SessionStart", "--cfg", "relative/hook.json"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_switchbay-hook"))
+            .args(&args)
+            .env_remove("SWITCHBAY_SESSION_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start relay");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(b"{}")
+            .expect("write");
+        let out = child.wait_with_output().expect("collect");
+        assert!(out.status.success(), "{args:?}");
+        assert_eq!(out.stdout, b"{}", "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
+    }
+}

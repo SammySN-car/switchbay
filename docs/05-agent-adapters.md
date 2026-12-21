@@ -663,7 +663,7 @@ All Gemini inventory commands run with `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` **unset
 | Session id up front | `--session-id` | help |
 | Resume by UUID | `--resume <uuid>` | source; per `GEMINI_CLI_HOME` |
 | Worktree | `--worktree` + `experimental.worktrees` | source + bundle; Mode B fallback (SC-G05) |
-| Hooks via system defaults | `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` + CONCAT | source + bundle; trusted folders and `hooksConfig.enabled` only (SC-G02) |
+| Hooks via system defaults | `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` + CONCAT | source + bundle; trusted folders and `hooksConfig.enabled` only (SC-G02). On 0.73+ Gemini accepts the file only from an administrator-owned folder: the optional install in 11 §4.6 provides it, and the daemon then points the variable there |
 | Window-title status | `ui.dynamicWindowTitle` | source + bundle (SC-G03) |
 | OSC 9 notifications | `general.enableNotifications` | source + bundle; unfocused only (SC-G04) |
 | Per-pane config dir | `GEMINI_CLI_HOME` (parent of `.gemini`) + profile env table | source; login file-isolated, keychain isolated via `GEMINI_FORCE_FILE_STORAGE` (SC-G06) |

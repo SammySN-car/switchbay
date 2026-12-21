@@ -19,7 +19,56 @@ use super::launch::{invalid_params, rpc_err};
 pub(super) const DEFAULTS: &str = "gemini-system-defaults.json";
 /// SC-G02 reason when Gemini printed that it skipped the injected defaults file (Gemini 0.73+
 /// loads system settings only from folders an administrator owns).
-pub(super) const HOOKS_SETTINGS_SKIPPED: &str = "Gemini status: title + OSC 9 (hooks inactive: this Gemini version ignores Switchbay's settings file)";
+pub(super) const HOOKS_SETTINGS_SKIPPED: &str = "Gemini status: title + OSC 9 (hooks inactive: this Gemini version ignores Switchbay's settings file; scripts\\gemini-hooks.ps1 installs an administrator-owned copy it accepts)";
+
+/// An administrator-installed copy of the hooks (11 §4.6), which Gemini 0.73+ accepts because
+/// `Program Files` passes its owner and write-permission check where the user's folders do not.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Machine {
+    pub defaults: PathBuf,
+}
+
+/// Finds the machine-wide install under `Program Files\Switchbay` and checks that it is the one
+/// this build would write: the defaults file must be byte-identical to the rendered one for the
+/// installed relay, and the relay must match the relay shipped with this daemon. A stale or
+/// partial install is ignored (and logged), so launches fall back to the per-session file.
+pub(super) fn machine_install(
+    base: &std::collections::BTreeMap<OsString, OsString>,
+    shipped_relay: &Path,
+) -> Option<Machine> {
+    let root = from_base(base, "ProgramFiles")
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+        .join("Switchbay");
+    let relay = root.join("bin").join("switchbay-hook.exe");
+    let defaults = root.join("gemini").join("system-defaults.json");
+    if !relay.is_file() && !defaults.is_file() {
+        return None;
+    }
+    let expected = defaults::machine_defaults(&relay)?;
+    let current = std::fs::read(&defaults)
+        .ok()
+        .and_then(|bytes| defaults::parse_settings(&bytes))
+        .is_some_and(|installed| {
+            serde_json::from_str::<Value>(&expected).is_ok_and(|rendered| installed == rendered)
+        });
+    // Only compare with the shipped relay when it exists (a development daemon may not stage one).
+    let relay_current = match (std::fs::read(&relay), std::fs::read(shipped_relay)) {
+        (Ok(installed), Ok(shipped)) => installed == shipped,
+        (Ok(_), Err(_)) => true,
+        (Err(_), _) => false,
+    };
+    if current && relay_current {
+        Some(Machine { defaults })
+    } else {
+        tracing::warn!(
+            event = "gemini.machine_hooks.stale",
+            defaults_current = current,
+            relay_current,
+            "run scripts\\gemini-hooks.ps1 install again"
+        );
+        None
+    }
+}
 pub(super) const ENV_REMOVE: &[&str] = &[
     "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
     "GEMINI_CLI_WORKTREE_HANDLED",
@@ -622,5 +671,70 @@ mod tests {
         assert_eq!(mode_b.root, mode_a.root);
         let branch = run_git(&git, &mode_b.target, &["branch", "--show-current"]).expect("branch");
         assert_eq!(branch.trim(), "worktree-fallback");
+    }
+
+    fn machine_fixture(program_files: &Path) -> (PathBuf, PathBuf) {
+        let root = program_files.join("Switchbay");
+        std::fs::create_dir_all(root.join("bin")).expect("bin");
+        std::fs::create_dir_all(root.join("gemini")).expect("gemini");
+        let relay = root.join("bin").join("switchbay-hook.exe");
+        std::fs::write(&relay, b"relay-v1").expect("relay");
+        let defaults = root.join("gemini").join("system-defaults.json");
+        std::fs::write(
+            &defaults,
+            defaults::machine_defaults(&relay).expect("rendered"),
+        )
+        .expect("defaults");
+        (relay, defaults)
+    }
+
+    fn base_with(program_files: &Path) -> std::collections::BTreeMap<OsString, OsString> {
+        std::collections::BTreeMap::from([(
+            OsString::from("ProgramFiles"),
+            program_files.as_os_str().to_owned(),
+        )])
+    }
+
+    #[test]
+    fn gemini_machine_hooks_are_used_only_when_they_match_this_build() {
+        let temp = tempfile::tempdir().expect("temp");
+        let program_files = temp.path().join("Program Files");
+        let base = base_with(&program_files);
+        let shipped = temp.path().join("shipped-hook.exe");
+        std::fs::write(&shipped, b"relay-v1").expect("shipped relay");
+
+        assert_eq!(machine_install(&base, &shipped), None, "nothing installed");
+
+        let (relay, defaults) = machine_fixture(&program_files);
+        assert_eq!(
+            machine_install(&base, &shipped),
+            Some(Machine {
+                defaults: defaults.clone()
+            })
+        );
+
+        // The same settings with a BOM and CRLF line endings are still the same settings.
+        let mut edited = vec![0xEF, 0xBB, 0xBF];
+        edited.extend(
+            std::fs::read_to_string(&defaults)
+                .expect("read")
+                .replace('\n', "\r\n")
+                .into_bytes(),
+        );
+        std::fs::write(&defaults, edited).expect("rewrite");
+        assert!(machine_install(&base, &shipped).is_some());
+
+        // A relay from another version, or hand-edited settings, are ignored.
+        std::fs::write(&shipped, b"relay-v2").expect("new relay");
+        assert_eq!(machine_install(&base, &shipped), None, "stale relay");
+        std::fs::write(&shipped, b"relay-v1").expect("same relay");
+        std::fs::write(&defaults, "{\"hooks\": {}}").expect("tamper");
+        assert_eq!(machine_install(&base, &shipped), None, "edited settings");
+
+        // Settings without their relay are ignored too.
+        let (relay2, _) = machine_fixture(&program_files);
+        std::fs::remove_file(&relay2).expect("remove relay");
+        assert_eq!(machine_install(&base, &shipped), None, "missing relay");
+        drop(relay);
     }
 }

@@ -52,7 +52,28 @@ fn parse_options() -> DaemonOptions {
     opts
 }
 
+/// `--print-gemini-machine-defaults <relay>`: prints the machine-wide Gemini defaults (11 §4.6)
+/// for `scripts/gemini-hooks.ps1`, so the installer and the daemon share one renderer.
+fn print_gemini_machine_defaults() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--print-gemini-machine-defaults") {
+        return None;
+    }
+    let text = args.next().and_then(|relay| {
+        sb_adapters::gemini::defaults::machine_defaults(std::path::Path::new(&relay))
+    });
+    if let Some(text) = text {
+        print!("{text}");
+        return Some(0);
+    }
+    eprintln!("usage: switchbayd --print-gemini-machine-defaults <absolute relay path>");
+    Some(2)
+}
+
 fn main() {
+    if let Some(code) = print_gemini_machine_defaults() {
+        std::process::exit(code);
+    }
     // `04 §6`: clear any inherited `ignore Ctrl+C` flag before any ConPTY spawn.
     sb_pty::reset_inherited_ctrl_c_ignore();
     let opts = parse_options();

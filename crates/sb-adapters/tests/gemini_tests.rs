@@ -132,3 +132,35 @@ fn gemini_vt10_hooks_report_input_without_a_decision() {
         );
     }
 }
+
+#[test]
+fn machine_defaults_name_no_session_and_read_the_hook_config_from_the_environment() {
+    use sb_adapters::gemini::defaults;
+    let relay = std::path::Path::new(r"C:\Program Files\Switchbay\bin\switchbay-hook.exe");
+    let text = defaults::machine_defaults(relay).expect("rendered");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let hooks = value["hooks"].as_object().expect("hooks");
+    assert_eq!(hooks.len(), 6);
+    for (event, entry) in hooks {
+        let command = entry[0]["hooks"][0]["command"].as_str().expect("command");
+        assert_eq!(
+            command,
+            format!(
+                "& 'C:\\Program Files\\Switchbay\\bin\\switchbay-hook.exe' gemini {event} --cfg \"$env:SWITCHBAY_HOOK_CFG\""
+            )
+        );
+        assert!(!command.contains("ses_"), "no session id in {command}");
+    }
+    assert_eq!(value["general"]["notificationMethod"], "osc9");
+    // Paths that PowerShell would interpret are refused, as for the per-session file.
+    for bad in [
+        r"relative\hook.exe",
+        r"C:\a$b\hook.exe",
+        "C:\\a`b\\hook.exe",
+    ] {
+        assert!(
+            defaults::machine_defaults(std::path::Path::new(bad)).is_none(),
+            "{bad}"
+        );
+    }
+}

@@ -131,6 +131,24 @@ The documented per-process alternative is Application Default Credentials (antig
 
 `agy login --status` (exit 0 signed in, 1 not) provides Antigravity's sign-in state; for a non-default profile without a credentials file the answer is `unknown` with a note that the profile uses the default account.
 
+### 4.6 Gemini hooks on 0.73+ (optional administrator install)
+
+Gemini CLI loads a system settings file only when the file and every folder above it are owned by an administrator or SYSTEM and no ordinary user can write them (measured, [DEVIATIONS](DEVIATIONS.md) C-16). The per-session file in `%LOCALAPPDATA%\Switchbay` cannot pass, so by default Gemini runs without Switchbay's hooks and its state comes from the window title.
+
+`scripts\gemini-hooks.ps1 install` is the opt-in fix. It asks for administrator rights once (UAC) and writes only:
+
+- `%ProgramFiles%\Switchbay\bin\switchbay-hook.exe`, a copy of the hook relay.
+- `%ProgramFiles%\Switchbay\gemini\system-defaults.json`, rendered by `switchbayd --print-gemini-machine-defaults <relay>` with the same hook list as the per-session file. Its commands name no session: they pass `--cfg "$env:SWITCHBAY_HOOK_CFG"`, the variable Switchbay already sets in every session.
+
+It then applies Gemini's own owner and write-permission rule to the new files and their parents, and removes everything again if that fails. `status` shows the result; `uninstall` removes both files.
+
+Behavior:
+
+- **Scope.** Gemini reads the file only through `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, which the daemon sets for Switchbay sessions. Gemini started anywhere else is unaffected, and the relay answers `{}` when `SWITCHBAY_HOOK_CFG` is unset or empty.
+- **When the daemon uses it.** Only while the installed relay is byte-identical to the one this daemon ships and the installed settings equal what this build would render. After an update that changes either, the daemon logs `gemini.machine_hooks.stale`, ignores the machine copy and uses the per-session file again until `install` is rerun.
+- **Zero footprint.** Nothing is written to `~/.gemini`, the profile's `GEMINI_CLI_HOME` or the project. The daemon never writes to `Program Files` and never asks for elevation itself.
+- **Admin settings.** An administrator's own `system-defaults.json` or `settings.json` under `%ProgramData%\gemini-cli` is not merged into the machine file; Gemini still layers its own system settings over the defaults.
+
 ## 5. Worktrees
 
 - **List:** `git -C <repo> worktree list --porcelain` (read-only), parsed into `{path, head, branch, locked, prunable}`; shown in the New session dialog and on cards (FR-802).

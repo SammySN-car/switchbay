@@ -25,7 +25,7 @@ It adds no AI of its own. It never calls a vendor API and never touches your log
 | Claude Code | Hooks (injected per session with `--plugin-dir`/`--settings`) | Yes | Claude statusline |
 | Codex CLI | `codex app-server` (pinned to 0.177.1) | Yes, with a TUI fallback that alerts only | Codex rate limits |
 | Antigravity CLI (`agy`) | `status_cmd` title command | Alert only | `agy usage` and title |
-| Gemini CLI | Window title, screen dialogs and OSC 9 (hooks do not load on 0.73+, see [DEVIATIONS](docs/DEVIATIONS.md)) | Alert only | Daily-limit dialog only |
+| Gemini CLI | Window title, screen dialogs and OSC 9 (hooks need the optional `scripts\gemini-hooks.ps1 install` on 0.73+, see [DEVIATIONS](docs/DEVIATIONS.md)) | Alert only | Daily-limit dialog only |
 | Any other CLI (`opencode`, `aider`, ...) | OSC 7501, 9 and 777, plus labelled heuristics | Alert only | None |
 
 Details, exact argv templates and the runtime self-checks that decide each fallback are in [docs/05](docs/05-agent-adapters.md) and [docs/16](docs/16-runtime-self-checks.md).

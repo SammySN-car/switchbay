@@ -19,6 +19,22 @@ pub fn safe_path(path: &Path) -> bool {
         })
 }
 
+/// The machine-wide defaults file (11 §4.6): the per-session hooks and settings, with commands
+/// that do not name a session. Each hook reads the session from `SWITCHBAY_HOOK_CFG`, which
+/// Switchbay sets in every Gemini session's environment; outside Switchbay the variable is unset
+/// and the relay answers `{}`. `None` when `relay` is not a safe absolute path.
+#[must_use]
+pub fn machine_defaults(relay: &Path) -> Option<String> {
+    if !safe_path(relay) {
+        return None;
+    }
+    let text = TEMPLATE
+        .replace("'<CFG>'", "\\\"$env:SWITCHBAY_HOOK_CFG\\\"")
+        .replace("<RELAY>", &quote(relay));
+    let value: Value = serde_json::from_str(&text).ok()?;
+    Some(format!("{}\n", serde_json::to_string_pretty(&value).ok()?))
+}
+
 fn quote(path: &Path) -> String {
     Value::String(path.to_string_lossy().replace('\'', "''"))
         .to_string()

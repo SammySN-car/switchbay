@@ -27,6 +27,18 @@ fn main() {
 }
 
 fn run(args: &[OsString]) -> Option<Vec<u8>> {
+    // The machine-wide Gemini hooks (11 §4.6) pass `--cfg "$env:SWITCHBAY_HOOK_CFG"`. Outside a
+    // Switchbay session the variable is unset and Windows PowerShell 5.1 drops the empty value,
+    // leaving `--cfg` without a path: answer like any other unusable config, with `{}`.
+    if let [agent, event, flag] = args
+        && agent == "gemini"
+        && flag == "--cfg"
+        && event
+            .to_str()
+            .is_some_and(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
+        return Some(b"{}".to_vec());
+    }
     let [agent, event, flag, path] = args else {
         return None;
     };

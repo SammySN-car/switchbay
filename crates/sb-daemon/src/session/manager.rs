@@ -3718,17 +3718,33 @@ impl SessionManager {
                 "Antigravity account directories cannot be overridden",
             ));
         }
+        // An administrator-installed copy of the hooks, when current, replaces the per-session
+        // defaults file Gemini 0.73+ would skip (11 §4.6).
+        let gemini_machine = (agent == AgentId::Gemini)
+            .then(|| {
+                super::gemini::machine_install(
+                    &base,
+                    &self
+                        .cfg
+                        .paths
+                        .bin_version_dir(&self.cfg.version)
+                        .join("switchbay-hook.exe"),
+                )
+            })
+            .flatten();
         if agent == AgentId::Gemini {
             adapter.remove = super::gemini::ENV_REMOVE
                 .iter()
                 .copied()
                 .map(str::to_owned)
                 .collect();
+            let defaults = gemini_machine.as_ref().map_or_else(
+                || dir.join(super::gemini::DEFAULTS),
+                |machine| machine.defaults.clone(),
+            );
             adapter.set.push((
                 "GEMINI_CLI_SYSTEM_DEFAULTS_PATH".into(),
-                dir.join(super::gemini::DEFAULTS)
-                    .to_string_lossy()
-                    .into_owned(),
+                defaults.to_string_lossy().into_owned(),
             ));
         }
         let mut env = build_session_env(
@@ -4066,9 +4082,13 @@ impl SessionManager {
                 .bin_version_dir(&self.cfg.version)
                 .join("switchbay-hook.exe");
             let supported = version.is_some_and(|v| v >= (0, 55, 0));
-            hooks_active_by_design = policy
-                .write(&dir, &relay, gemini_config.tool_hooks, supported)
-                .map_err(|e| internal("gemini_defaults", &e))?;
+            hooks_active_by_design = if gemini_machine.is_some() {
+                supported
+            } else {
+                policy
+                    .write(&dir, &relay, gemini_config.tool_hooks, supported)
+                    .map_err(|e| internal("gemini_defaults", &e))?
+            };
             let tree = if let Some(name) = vendor.worktree.as_deref() {
                 let git = resolve_command("git", &search)?;
                 let mode_a_disabled = agent_version.as_ref().is_some_and(|version| {
