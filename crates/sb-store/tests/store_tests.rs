@@ -23,13 +23,17 @@ fn database_fixture_is_removed_during_unwinding() {
 }
 
 async fn seed_session(writer: &StoreWriter, session_id: &str) {
+    seed_session_for(writer, session_id, "prf_default").await;
+}
+
+async fn seed_session_for(writer: &StoreWriter, session_id: &str, profile_id: &str) {
     writer
         .send(WriteOp::UpsertSession {
             session_id: session_id.to_string(),
             name: "s1".to_string(),
             agent: "claude".to_string(),
             preset_id: None,
-            profile_id: "prf_default".to_string(),
+            profile_id: profile_id.to_string(),
             cwd: "C:\\repo".to_string(),
             repo_root: Some("C:\\repo".to_string()),
             worktree_path: None,
@@ -370,4 +374,70 @@ async fn gemini_screen_quota_samples_are_stored() {
         .expect("index lookup");
     assert_eq!(indexed, 1);
     writer.shutdown().await.expect("shutdown writer");
+}
+
+#[tokio::test]
+async fn deleting_a_profile_purges_its_removed_sessions_but_not_live_ones() {
+    let dir = DatabaseTempDir::new("sb-store-profile-delete-");
+    let store = Store::open(&dir.path().join("switchbay.db")).expect("open store");
+    let writer = store.writer();
+    for id in ["prf_a", "prf_b"] {
+        writer
+            .send(WriteOp::UpsertProfile {
+                profile_id: id.to_string(),
+                name: id.to_string(),
+                color: "#888888".to_string(),
+                claude_config_dir: None,
+                codex_home: None,
+                gemini_cli_home: None,
+                agy_adc_file: None,
+                gemini_share_trust: true,
+                env_json: "{}".to_string(),
+                keep_env_json: "[]".to_string(),
+                created_at: 1,
+                updated_at: 1,
+            })
+            .await
+            .expect("enqueue profile");
+    }
+    for (session, profile) in [("ses_old", "prf_a"), ("ses_live", "prf_b")] {
+        seed_session_for(&writer, session, profile).await;
+    }
+    writer
+        .send(WriteOp::RemoveSession {
+            session_id: "ses_old".to_string(),
+            at: 5,
+            purge: false,
+        })
+        .await
+        .expect("remove");
+    writer.flush().await.expect("flush");
+    let conn = store.read_conn().expect("read conn");
+    assert!(!sb_store::queries::profile_referenced(&conn, "prf_a").expect("query"));
+    assert!(sb_store::queries::profile_referenced(&conn, "prf_b").expect("query"));
+    drop(conn);
+    writer
+        .send(WriteOp::DeleteProfile {
+            profile_id: "prf_a".to_string(),
+        })
+        .await
+        .expect("delete profile");
+    writer.flush().await.expect("flush");
+    let conn = store.read_conn().expect("read conn");
+    let left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM profiles WHERE profile_id = 'prf_a'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(left, 0, "the profile with only removed sessions is deleted");
+    let old: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE session_id = 'ses_old'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(old, 0, "its removed session is purged");
 }

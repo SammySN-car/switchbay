@@ -255,7 +255,7 @@ pub fn list_profiles(conn: &Connection) -> Result<Vec<sb_protocol::Profile>, Sto
 /// Returns a store error if SQLite cannot query the references.
 pub fn profile_referenced(conn: &Connection, profile_id: &str) -> Result<bool, StoreError> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions WHERE profile_id = ?1
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE profile_id = ?1 AND removed = 0
                        UNION ALL SELECT 1 FROM handoffs WHERE target_profile_id = ?1)",
         [profile_id],
         |row| row.get(0),

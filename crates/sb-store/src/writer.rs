@@ -511,6 +511,20 @@ fn apply_op(conn: &Connection, redactor: &Redactor, op: WriteOp) -> Result<(), S
             )?;
         }
         WriteOp::DeleteProfile { profile_id } => {
+            // Sessions already removed from the fleet still hold a foreign key to the profile.
+            // Purge them (runs, events and approvals cascade) and any handoff sourced from them,
+            // so a profile with only history can be deleted. Live sessions and handoffs aimed at
+            // the profile were refused earlier by `profile_referenced`.
+            conn.execute(
+                "DELETE FROM handoffs WHERE source_session_id IN
+                   (SELECT session_id FROM sessions WHERE profile_id = ?1 AND removed = 1)",
+                [&profile_id],
+            )?;
+            conn.execute(
+                "DELETE FROM sessions WHERE profile_id = ?1 AND removed = 1
+                 AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ?1 AND is_default = 0)",
+                [&profile_id],
+            )?;
             conn.execute(
                 "DELETE FROM profiles WHERE profile_id = ?1 AND is_default = 0",
                 [profile_id],
