@@ -55,6 +55,15 @@ pub async fn open_claude_chat(app: AppHandle) -> Result<(), String> {
         .inner_size(1000.0, 820.0)
         .data_directory(resolve_default_data_dir().join("webview").join(LABEL))
         .on_navigation(allowed)
+        // "Continue with Google" opens the provider in a popup; without this it is blocked and
+        // the page reports that Google did not open. Only allow-listed addresses may open one.
+        .on_new_window(|url, _features| {
+            if allowed(&url) {
+                tauri::webview::NewWindowResponse::Allow
+            } else {
+                tauri::webview::NewWindowResponse::Deny
+            }
+        })
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
