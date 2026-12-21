@@ -41,8 +41,10 @@ pub fn allowed(url: &Url) -> bool {
 /// # Errors
 /// The window could not be created.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)] // Tauri injects an owned AppHandle.
-pub fn open_claude_chat(app: AppHandle) -> Result<(), String> {
+// Async on purpose: Tauri runs synchronous commands on the main thread, where building a window
+// on Windows blocks the message loop the new web view needs, which leaves its page blank.
+#[allow(clippy::unused_async)]
+pub async fn open_claude_chat(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
