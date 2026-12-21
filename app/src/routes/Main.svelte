@@ -207,11 +207,15 @@
     if (focused && $sessions[focused]) active.push(
       { id: 'timeline', label: 'Toggle timeline drawer', run: () => timelineId = timelineId === focused ? undefined : focused },
       { id: 'handoff', label: 'Hand off focused session', run: () => handoff(focused) },
-      ...(isTauri() && $sessions[focused]?.cwd ? [{ id: 'copy-project', label: 'Copy project context for chat', run: () => {
-        void copyProjectForChat($sessions[focused]!.cwd).then((b) => {
+      ...(isTauri() && $sessions[focused]?.cwd ? ([
+        ['copy-project', 'Copy project context for chat (about 15k tokens)', 'standard'],
+        ['copy-project-small', 'Copy project context for chat, small (about 4k tokens)', 'small'],
+        ['copy-project-large', 'Copy project context for chat, large (about 60k tokens)', 'large'],
+      ] as const).map(([id, label, size]) => ({ id, label, run: () => {
+        void copyProjectForChat($sessions[focused]!.cwd, size).then((b) => {
           chatCopyNotice = `Copied ${b.project}: ${b.filesIncluded} files, about ${b.approxTokens.toLocaleString()} tokens${b.truncated ? ' (trimmed to fit)' : ''}. Paste it into the chat.`;
         }).catch((error) => { chatCopyNotice = String(error); });
-      } }] : []),
+      } })) : []),
       { id: 'copy-screen', label: 'Copy focused screen for chat', run: () => void copyScreenForChat(focused).catch(() => {}) },
       { id: 'seen', label: 'Mark seen', run: () => void rpc('session.markSeen', { sessionId: focused }).catch(() => {}) },
       ...Object.entries(terminals).map(([id, label]) => ({ id, label, run: () => terminal(id) })),

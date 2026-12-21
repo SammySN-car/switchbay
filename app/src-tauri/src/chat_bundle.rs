@@ -10,14 +10,56 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sb_store::redact::Redactor;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-/// About 15 000 tokens at four characters per token.
-const BUDGET_CHARS: usize = 60_000;
-/// Files larger than this are listed but not included.
-const MAX_FILE_BYTES: u64 = 48 * 1024;
 const MAX_TREE_LINES: usize = 300;
-const MAX_DIFF_CHARS: usize = 10_000;
+const MAX_SUMMARY_DIRS: usize = 120;
+
+/// How much to copy. Token counts assume about four characters per token.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Size {
+    /// About 4 000 tokens: the map, the changes and the main docs. For a quick question.
+    Small,
+    /// About 15 000 tokens. The default.
+    #[default]
+    Standard,
+    /// About 60 000 tokens, for chats with a large context window.
+    Large,
+}
+
+/// Every cap one bundle obeys.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Total characters of the whole block.
+    pub budget: usize,
+    /// Files larger than this many bytes are listed but not included.
+    pub max_file_bytes: u64,
+    /// Characters of the uncommitted diff.
+    pub max_diff_chars: usize,
+}
+
+impl From<Size> for Limits {
+    fn from(size: Size) -> Self {
+        match size {
+            Size::Small => Self {
+                budget: 16_000,
+                max_file_bytes: 12 * 1024,
+                max_diff_chars: 4_000,
+            },
+            Size::Standard => Self {
+                budget: 60_000,
+                max_file_bytes: 48 * 1024,
+                max_diff_chars: 10_000,
+            },
+            Size::Large => Self {
+                budget: 240_000,
+                max_file_bytes: 128 * 1024,
+                max_diff_chars: 40_000,
+            },
+        }
+    }
+}
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -90,8 +132,9 @@ fn excluded(path: &str) -> bool {
         || lower.contains("/node_modules/")
 }
 
-/// Lower rank is included first: changed files, then top-level docs, then shallow small files.
-fn rank(path: &str, changed: bool, size: u64) -> (u8, usize, u64) {
+/// Lower rank is included first: changed files, then top-level docs, then files under the
+/// session's own folder (`scope`, empty for the whole project), then shallow small files.
+fn rank(path: &str, changed: bool, size: u64, scope: &str) -> (u8, usize, u64) {
     let lower = path.to_ascii_lowercase();
     let top_doc = !path.contains('/')
         && (lower.starts_with("readme")
@@ -103,15 +146,17 @@ fn rank(path: &str, changed: bool, size: u64) -> (u8, usize, u64) {
         0
     } else if top_doc {
         1
-    } else {
+    } else if !scope.is_empty() && path.starts_with(scope) {
         2
+    } else {
+        3
     };
     (tier, path.matches('/').count(), size)
 }
 
-fn read_text(path: &Path) -> Option<String> {
+fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
     let meta = path.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+    if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
@@ -130,11 +175,77 @@ fn truncate_chars(text: &str, max: usize) -> String {
     cut
 }
 
+/// The session's folder relative to the project root, with a trailing slash ("" at the root).
+fn session_scope(cwd: &Path, root: &Path) -> String {
+    cwd.canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .and_then(|(c, r)| {
+            c.strip_prefix(&r)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        })
+        .filter(|p| !p.is_empty())
+        .map_or_else(String::new, |p| format!("{p}/"))
+}
+
+/// Writes the file list: every path for a small project, otherwise folders with file counts and
+/// then the files of the session's own folder (`scope`).
+fn write_file_map(out: &mut String, tracked: &[String], scope: &str) {
+    if tracked.len() <= MAX_TREE_LINES {
+        for path in tracked {
+            out.push_str(path);
+            out.push('\n');
+        }
+    } else {
+        // Large project: folders with file counts, then the files of the session's own folder.
+        let _ = writeln!(
+            out,
+            "{} tracked files. Folders (file count):",
+            tracked.len()
+        );
+        let mut dirs: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for path in tracked {
+            let parts: Vec<&str> = path.split('/').collect();
+            let dir = if parts.len() <= 1 {
+                ".".to_owned()
+            } else {
+                parts[..parts.len().min(3) - 1].join("/")
+            };
+            *dirs.entry(dir).or_default() += 1;
+        }
+        let mut dirs: Vec<(String, usize)> = dirs.into_iter().collect();
+        dirs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (dir, count) in dirs.iter().take(MAX_SUMMARY_DIRS) {
+            let _ = writeln!(out, "  {dir}/ ({count})");
+        }
+        if dirs.len() > MAX_SUMMARY_DIRS {
+            let _ = writeln!(
+                out,
+                "  … and {} more folders",
+                dirs.len() - MAX_SUMMARY_DIRS
+            );
+        }
+        let near: Vec<&String> = tracked
+            .iter()
+            .filter(|p| !scope.is_empty() && p.starts_with(scope))
+            .take(150)
+            .collect();
+        if !near.is_empty() {
+            let _ = writeln!(out, "\nFiles in {scope}:");
+            for path in near {
+                let _ = writeln!(out, "  {path}");
+            }
+        }
+    }
+}
+
 /// Builds the context block for the git project containing `cwd`.
 ///
 /// # Errors
 /// `cwd` is not inside a git repository, or git is not available.
-pub fn build(cwd: &Path, budget: usize) -> Result<Bundle, String> {
+pub fn build(cwd: &Path, limits: Limits) -> Result<Bundle, String> {
+    let budget = limits.budget;
     let top = git(cwd, &["rev-parse", "--show-toplevel"])
         .ok_or("This folder is not a git project (or git is not installed).")?;
     let root = PathBuf::from(top.trim());
@@ -143,6 +254,7 @@ pub fn build(cwd: &Path, budget: usize) -> Result<Bundle, String> {
         |n| n.to_string_lossy().into_owned(),
     );
     let redactor = Redactor::default();
+    let scope = session_scope(cwd, &root);
 
     let tracked: Vec<String> = git(&root, &["ls-files", "-z"])
         .unwrap_or_default()
@@ -177,20 +289,17 @@ pub fn build(cwd: &Path, budget: usize) -> Result<Bundle, String> {
     out.push_str("This is a read-only snapshot copied by the user. Files marked (cut) or not shown were left out for size or because they may hold secrets.\n\n");
 
     out.push_str("## Files\n\n```\n");
-    for path in tracked.iter().take(MAX_TREE_LINES) {
-        out.push_str(path);
-        out.push('\n');
-    }
-    if tracked.len() > MAX_TREE_LINES {
-        let _ = writeln!(out, "… and {} more", tracked.len() - MAX_TREE_LINES);
-    }
+    write_file_map(&mut out, &tracked, &scope);
     out.push_str("```\n\n");
 
     if !changed.is_empty() {
         out.push_str("## Uncommitted changes\n\n```\n");
         out.push_str(stat.trim());
         out.push_str("\n```\n\n````diff\n");
-        out.push_str(&truncate_chars(&redactor.redact(&diff), MAX_DIFF_CHARS));
+        out.push_str(&truncate_chars(
+            &redactor.redact(&diff),
+            limits.max_diff_chars,
+        ));
         out.push_str("\n````\n\n");
     }
 
@@ -202,12 +311,12 @@ pub fn build(cwd: &Path, budget: usize) -> Result<Bundle, String> {
             (p.clone(), changed.contains(p), size)
         })
         .collect();
-    candidates.sort_by_key(|(p, c, s)| rank(p, *c, *s));
+    candidates.sort_by_key(|(p, c, s)| rank(p, *c, *s, &scope));
 
     out.push_str("## File contents\n\n");
     let (mut included, mut skipped, mut truncated) = (0usize, 0usize, false);
     for (path, _, _) in &candidates {
-        let Some(body) = read_text(&root.join(path)) else {
+        let Some(body) = read_text(&root.join(path), limits.max_file_bytes) else {
             skipped += 1;
             continue;
         };
@@ -243,8 +352,9 @@ pub fn build(cwd: &Path, budget: usize) -> Result<Bundle, String> {
 /// # Errors
 /// `cwd` is not inside a git repository, or the work could not run.
 #[tauri::command]
-pub async fn build_chat_bundle(cwd: String) -> Result<Bundle, String> {
-    tauri::async_runtime::spawn_blocking(move || build(Path::new(&cwd), BUDGET_CHARS))
+pub async fn build_chat_bundle(cwd: String, size: Option<Size>) -> Result<Bundle, String> {
+    let limits = Limits::from(size.unwrap_or_default());
+    tauri::async_runtime::spawn_blocking(move || build(Path::new(&cwd), limits))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -291,7 +401,7 @@ mod tests {
     #[test]
     fn includes_project_files_and_leaves_out_secrets_binaries_and_ignored_files() {
         let dir = repo();
-        let b = build(dir.path(), BUDGET_CHARS).expect("bundle");
+        let b = build(dir.path(), Size::Standard.into()).expect("bundle");
         assert!(b.text.contains("### README.md"));
         assert!(b.text.contains("fn main() {}"));
         assert!(
@@ -315,7 +425,7 @@ mod tests {
             format!("const K: &str = \"{secret}\";\n"),
         )
         .expect("write");
-        let b = build(dir.path(), BUDGET_CHARS).expect("bundle");
+        let b = build(dir.path(), Size::Standard.into()).expect("bundle");
         assert!(!b.text.contains(secret));
         assert!(b.text.contains("redacted"));
     }
@@ -329,7 +439,14 @@ mod tests {
         run(dir.path(), &["add", "-A"]);
         run(dir.path(), &["commit", "-q", "-m", "files"]);
         std::fs::write(dir.path().join("src/main.rs"), "fn changed() {}\n").expect("edit");
-        let b = build(dir.path(), 6_000).expect("bundle");
+        let b = build(
+            dir.path(),
+            Limits {
+                budget: 6_000,
+                ..Size::Standard.into()
+            },
+        )
+        .expect("bundle");
         assert!(b.truncated);
         assert!(
             b.text.len() < 9_000,
@@ -344,9 +461,90 @@ mod tests {
     }
 
     #[test]
+    fn sizes_scale_the_output_and_a_small_project_is_copied_whole_at_every_size() {
+        let dir = repo();
+        let small = build(dir.path(), Size::Small.into()).expect("small");
+        let large = build(dir.path(), Size::Large.into()).expect("large");
+        assert!(
+            !small.truncated && !large.truncated,
+            "a tiny project fits any size"
+        );
+        assert_eq!(small.files_included, large.files_included);
+        for i in 0..60 {
+            std::fs::write(dir.path().join(format!("g{i}.txt")), "y".repeat(1_500)).expect("write");
+        }
+        run(dir.path(), &["add", "-A"]);
+        run(dir.path(), &["commit", "-q", "-m", "more"]);
+        let small = build(dir.path(), Size::Small.into()).expect("small");
+        let standard = build(dir.path(), Size::Standard.into()).expect("standard");
+        let large = build(dir.path(), Size::Large.into()).expect("large");
+        assert!(
+            small.truncated && small.text.len() < 20_000,
+            "small stays small: {}",
+            small.text.len()
+        );
+        assert!(small.files_included < standard.files_included);
+        assert!(!large.truncated && large.files_included > standard.files_included);
+    }
+
+    #[test]
+    fn a_large_project_gets_a_folder_summary_and_the_sessions_folder_first() {
+        let dir = repo();
+        for pkg in 0..8 {
+            std::fs::create_dir_all(dir.path().join(format!("pkg{pkg}/sub"))).expect("dir");
+            for i in 0..45 {
+                std::fs::write(
+                    dir.path().join(format!("pkg{pkg}/sub/f{i}.txt")),
+                    format!("pkg{pkg} file {i}\n"),
+                )
+                .expect("write");
+            }
+        }
+        run(dir.path(), &["add", "-A"]);
+        run(dir.path(), &["commit", "-q", "-m", "many"]);
+        let whole = build(
+            dir.path(),
+            Limits {
+                budget: 5_000,
+                ..Size::Standard.into()
+            },
+        )
+        .expect("whole");
+        assert!(whole.text.contains("tracked files. Folders (file count):"));
+        assert!(whole.text.contains("pkg3/sub/ (45)"));
+        assert!(
+            !whole.text.contains("\npkg3/sub/f1.txt\n"),
+            "no per-file listing for a large project"
+        );
+        let inside = build(
+            &dir.path().join("pkg5/sub"),
+            Limits {
+                budget: 5_000,
+                ..Size::Standard.into()
+            },
+        )
+        .expect("scoped");
+        assert!(inside.text.contains("Files in pkg5/sub/:"));
+        assert!(
+            inside.text.contains("pkg5 file 0"),
+            "files in the session's folder are included first"
+        );
+        let last_scoped = inside
+            .text
+            .rfind("pkg5 file 44")
+            .expect("all scoped files are in");
+        if let Some(other) = inside.text.find("pkg2 file 0") {
+            assert!(
+                last_scoped < other,
+                "other folders only after the session's own"
+            );
+        }
+    }
+
+    #[test]
     fn refuses_a_folder_that_is_not_a_git_project() {
         let dir = tempfile::tempdir().expect("temp");
-        assert!(build(dir.path(), BUDGET_CHARS).is_err());
+        assert!(build(dir.path(), Size::Standard.into()).is_err());
     }
 
     #[test]

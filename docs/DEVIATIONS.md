@@ -627,6 +627,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 - **What was built:** palette action **Copy project context for chat** (`app/src-tauri/src/chat_bundle.rs`, command `build_chat_bundle`). It reads the git project of the focused session's folder with `git ls-files` / `status` / `diff`, includes tracked text files up to a 60 000-character budget (changed files, then top-level docs, then shallow small files), skips secret-looking names and binaries, redacts with `sb_store::redact::Redactor`, and copies the result to the clipboard with a visible summary.
 - **Why not a live connection:** ChatGPT and Claude custom connectors need a server reachable from the internet (a tunnel), are plan-limited, and the community bridges work by injecting into or driving the page. Both break the rule that Switchbay never scripts these pages and keeps files on the machine. A bundle the user pastes keeps the user in control of what leaves the machine.
+- **Sizes (added the same day):** the action has small (16 000 characters), standard (60 000) and large (240 000) variants with matching per-file and diff caps. Projects over 300 tracked files get a folder summary instead of a path list, and files under the session's own folder rank ahead of the rest.
 - **Limits:** one-way and a snapshot; the chat cannot ask for more files itself (the bundle says to ask by name, and the user can paste more).
 
 ## U-09: optional ChatGPT chat window (2026-12-21)

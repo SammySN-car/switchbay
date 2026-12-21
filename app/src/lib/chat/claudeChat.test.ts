@@ -27,8 +27,8 @@ it('copies the project bundle to the clipboard and returns its summary', async (
   const bundle = { text: '# Project context: demo', filesIncluded: 3, filesSkipped: 1, approxTokens: 9, truncated: false, project: 'demo' };
   const call = vi.fn(async () => bundle);
   const write = vi.fn(async () => undefined);
-  const result = await copyProjectForChat('C:\\repo', call as never, write);
-  expect(call).toHaveBeenCalledWith('build_chat_bundle', { cwd: 'C:\\repo' });
+  const result = await copyProjectForChat('C:\\repo', 'large', call as never, write);
+  expect(call).toHaveBeenCalledWith('build_chat_bundle', { cwd: 'C:\\repo', size: 'large' });
   expect(write).toHaveBeenCalledWith('# Project context: demo');
   expect(result.filesIncluded).toBe(3);
 });

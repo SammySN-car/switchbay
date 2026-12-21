@@ -24,14 +24,17 @@ export interface ChatBundle {
 /**
  * Copies a text description of the git project in `cwd` (file list, uncommitted changes and the
  * contents of tracked, non-secret files up to a size budget) for the user to paste into a chat.
- * Returns the bundle summary; rejects with a readable message when `cwd` is not a git project.
+ * `size` is about 4k (small), 15k (standard) or 60k (large) tokens. Returns the bundle summary; rejects with a readable message when `cwd` is not a git project.
  */
+export type BundleSize = 'small' | 'standard' | 'large';
+
 export async function copyProjectForChat(
   cwd: string,
+  size: BundleSize = 'standard',
   call: typeof invoke = invoke,
   write: (text: string) => Promise<void> = (text) => navigator.clipboard.writeText(text),
 ): Promise<ChatBundle> {
-  const bundle = await call<ChatBundle>('build_chat_bundle', { cwd });
+  const bundle = await call<ChatBundle>('build_chat_bundle', { cwd, size });
   await write(bundle.text);
   return bundle;
 }
