@@ -41,9 +41,16 @@ fn dumps(dir: &Path) -> Vec<Dump> {
 fn session_dumps(dir: &Path, count: usize) -> Vec<Dump> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        // One record per session: a launch the daemon retries (for example with different
+        // flags) runs the shim again under the same session id.
+        let mut seen = std::collections::BTreeSet::new();
         let found: Vec<Dump> = dumps(dir)
             .into_iter()
-            .filter(|d| d.env.contains_key("SWITCHBAY_SESSION_ID"))
+            .filter(|d| {
+                d.env
+                    .get("SWITCHBAY_SESSION_ID")
+                    .is_some_and(|id| seen.insert(id.clone()))
+            })
             .collect();
         if found.len() >= count || Instant::now() > deadline {
             return found;
