@@ -250,11 +250,20 @@ fn vt01_no_startup_cpr_hang_with_flags_0x2_and_stdio_isolation() {
     })
     .expect("spawn cmd");
 
+    // The failure this guards against is a startup stall (a pending cursor-position request holds
+    // input for a minute or more), so the bound is generous: it must hold on a loaded CI runner or
+    // a busy workstation running its sibling tests in parallel, where cmd.exe can take seconds to
+    // start. A stall still ends in `exit_code == None` at the collect timeout.
     let start = Instant::now();
-    let result = session.close_and_collect(Duration::from_secs(4));
-    assert_eq!(result.exit_code, Some(0));
+    let result = session.close_and_collect(Duration::from_secs(15));
+    assert_eq!(
+        result.exit_code,
+        Some(0),
+        "flags=0x2 stalled: {:?}",
+        start.elapsed()
+    );
     assert!(
-        start.elapsed() < Duration::from_secs(3),
+        start.elapsed() < Duration::from_secs(10),
         "flags=0x2 stalled: {:?}",
         start.elapsed()
     );

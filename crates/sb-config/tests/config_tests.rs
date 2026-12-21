@@ -269,3 +269,29 @@ fn merge_patch_and_atomic_write_round_trip() {
     let reloaded: SwitchbayConfig = toml::from_str(&text).expect("parse saved toml");
     assert_eq!(reloaded, updated);
 }
+
+#[test]
+fn documented_token_saving_preset_is_accepted_and_the_title_switch_is_not_part_of_it() {
+    // The preset printed in docs/11 section 7. If it stops validating, the docs are wrong.
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/11-quota-inventory-profiles.md"
+    ))
+    .expect("read docs/11")
+    .replace("\r\n", "\n");
+    let block = text
+        .split("```toml\n")
+        .filter_map(|part| part.split("```").next())
+        .find(|part| part.contains("[agents.claude.env]") && part.contains("DISABLE_TELEMETRY"))
+        .expect("preset in docs/11 section 7");
+    let cfg: SwitchbayConfig = toml::from_str(block).expect("preset parses");
+    cfg.validate().expect("preset validates");
+    let env = &cfg.agents.claude.env;
+    assert_eq!(env.get("DISABLE_TELEMETRY").map(String::as_str), Some("1"));
+    assert_eq!(
+        env.get("CLAUDE_CODE_GOAL_CHECKIN_MINUTES")
+            .map(String::as_str),
+        Some("0")
+    );
+    assert!(!env.contains_key("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"));
+}

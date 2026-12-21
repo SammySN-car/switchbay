@@ -26,6 +26,21 @@ struct Sample {
     windows: Vec<QuotaWindow>,
     cost: Option<f64>,
     context: Option<f64>,
+    /// `(input, cache read, output)` of the latest request, from `context_window.current_usage`.
+    usage: Option<(u64, u64, u64)>,
+}
+
+/// Token counts of the latest request. `input` is everything the request sent that was not read
+/// from the prompt cache (fresh input plus cache writes), so `cached / (input + cached)` is the
+/// share of the prompt the cache served.
+fn current_usage(payload: &Value) -> Option<(u64, u64, u64)> {
+    let usage = &payload["context_window"]["current_usage"];
+    let count = |key: &str| usage[key].as_u64();
+    let fresh = count("input_tokens")?;
+    let written = count("cache_creation_input_tokens").unwrap_or(0);
+    let read = count("cache_read_input_tokens").unwrap_or(0);
+    let output = count("output_tokens").unwrap_or(0);
+    Some((fresh.saturating_add(written), read, output))
 }
 
 impl Sample {
@@ -51,6 +66,7 @@ impl Sample {
             windows,
             cost: nonnegative(&payload["cost"]["total_cost_usd"]),
             context: percent(&payload["context_window"]["used_percentage"]),
+            usage: current_usage(payload),
         }
     }
 
@@ -211,7 +227,14 @@ impl QuotaBook {
                     usd,
                 }]
             }),
-            tokens: None,
+            tokens: sample.usage.map(|(input, cached, output)| {
+                vec![SessionTokens {
+                    session_id: session_id.into(),
+                    input,
+                    output,
+                    cached,
+                }]
+            }),
             source: QuotaSource::ClaudeStatusline,
             observed_at: Some(at),
             unknown_reason: Some("Claude reported no rate-limit windows".into()),
@@ -310,6 +333,15 @@ impl QuotaBook {
             costs.push(cost);
         }
         entry.session_cost_usd = (!costs.is_empty()).then_some(costs);
+        // Keep other sessions' token counts when this sample reports only its own.
+        let mut tokens = previous
+            .and_then(|p| p.entry.tokens.clone())
+            .unwrap_or_default();
+        for current in entry.tokens.take().into_iter().flatten() {
+            tokens.retain(|existing| existing.session_id != current.session_id);
+            tokens.push(current);
+        }
+        entry.tokens = (!tokens.is_empty()).then_some(tokens);
         let limit = (entry.status == QuotaStatus::Limit).then(|| LimitHit {
             resets_at: entry
                 .windows
@@ -408,5 +440,33 @@ pub(crate) fn status(windows: &[QuotaWindow], config: &QuotaConfig) -> QuotaStat
         QuotaStatus::Warn
     } else {
         QuotaStatus::Ok
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::current_usage;
+    use serde_json::json;
+
+    #[test]
+    fn claude_usage_counts_cache_writes_as_fresh_input_and_reads_as_cached() {
+        let payload = json!({"context_window": {"current_usage": {
+            "input_tokens": 120, "cache_creation_input_tokens": 880,
+            "cache_read_input_tokens": 9000, "output_tokens": 250,
+        }}});
+        assert_eq!(current_usage(&payload), Some((1000, 9000, 250)));
+    }
+
+    #[test]
+    fn missing_or_malformed_usage_is_ignored_and_absent_cache_fields_count_as_zero() {
+        assert_eq!(current_usage(&json!({})), None);
+        assert_eq!(
+            current_usage(&json!({"context_window": {"current_usage": {"input_tokens": -1}}})),
+            None
+        );
+        assert_eq!(
+            current_usage(&json!({"context_window": {"current_usage": {"input_tokens": 7}}})),
+            Some((7, 0, 0))
+        );
     }
 }

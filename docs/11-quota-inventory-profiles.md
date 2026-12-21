@@ -216,3 +216,21 @@ check(profile, trigger, run?):
 - UT-FP-01 classification and fingerprint scan on fixture trees.
 - IT-FP-02 full run with fake agents: launch, hook events, exit → verdict pass, and a deliberately planted `"switchbay"` string → fail with line.
 - VT-12 runs UT-FP-01/IT-FP-02 in CI; VT-16 runs the check around real `claude --plugin-dir … --settings …`, `codex --remote …`, `agy --settings …` and `gemini` launches on each release, using the ignore lists above ([claude-code-notes.md, plugin-dir and settings footprint](../research_notes/Unknowns%20resolution/claude-code-notes.md#u-16-s-09---plugin-dir----settings-footprint-and-merge)).
+
+## 7. Spending fewer tokens
+
+Switchbay cannot change how an agent summarizes or what it sends; it sets nothing here by default and edits no agent config. What it does:
+
+- **Shows cache health (Claude Code).** The statusline's `context_window.current_usage` fills the per-session token line of the quota strip: fresh input (new input plus cache writes), cache reads, output, and the share of the latest request the prompt cache served. A low share after an idle gap means the cache expired (Anthropic's default TTL is 5 minutes, or 1 hour for subscription sessions within plan usage); a drop mid-task usually means the model, effort level, tool set or system prompt changed. The values describe the latest request, not a running total.
+- **Lets the user opt in to savings** through `[agents.<id>.env]` in `config.toml`, which applies to every session of that agent and leaves the user's own agent config alone. Variables that Switchbay reserves (`SWITCHBAY_*`, credentials) are still refused. A conservative Claude Code preset, using names from Anthropic's environment-variable reference, that is not expected to change answer quality:
+
+```toml
+[agents.claude.env]
+DISABLE_TELEMETRY = "1"                         # no usage telemetry
+CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1"       # no survey prompts
+CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES = "1"  # no extra summary requests for subagents
+CLAUDE_CODE_GOAL_CHECKIN_MINUTES = "0"          # no idle goal check-ins that re-read a cold cache
+```
+
+  Do not set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`: it also switches off the title status Switchbay reads (04 §4 warns when it is set). Levers that can change quality, such as `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`, model choice, output caps and the auto-compact window, are left to the user. On an API key, `CLAUDE_CODE_PROMPT_CACHE_TTL = "1h"` trades a higher cache-write price for fewer cold re-reads; it pays only when pauses of 5 to 60 minutes are common.
+- **Evidence.** The variable names and cache behaviour come from Anthropic's documentation (reviewed December 2026); the claim that this preset saves tokens is untested here. The research is in `reports/Coding agent CLI efficiency 2026.md`.
