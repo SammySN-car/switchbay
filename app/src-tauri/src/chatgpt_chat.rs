@@ -17,6 +17,9 @@ const HOSTS: &[&str] = &[
     "chatgpt.com",
     "openai.com",
     "accounts.google.com",
+    "google.com",
+    "youtube.com",
+    "gstatic.com",
     "appleid.apple.com",
     "idmsa.apple.com",
     "login.microsoftonline.com",
@@ -49,6 +52,9 @@ mod tests {
         assert!(ok("https://chatgpt.com/c/abc?x=1"));
         assert!(ok("https://auth.openai.com/authorize"));
         assert!(ok("https://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(ok("https://accounts.youtube.com/accounts/SetSOSID"));
+        assert!(ok("https://www.google.com/accounts/x"));
+        assert!(!ok("https://google.com.evil.example/"));
         assert!(ok(
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
         ));
