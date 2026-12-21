@@ -16,7 +16,7 @@
   import Inbox from '../lib/inbox/Inbox.svelte';
   import type { SessionSummary } from '../lib/protocol/generated';
   import { rpc } from '../lib/rpc';
-  import { copyScreenForChat, openClaudeChat } from '../lib/chat/claudeChat';
+  import { copyScreenForChat, openChatgptChat, openClaudeChat } from '../lib/chat/claudeChat';
   import Palette from '../lib/commands/Palette.svelte';
   import { nextWaiting, shortcut, type Command } from '../lib/commands/commands';
   import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
@@ -190,7 +190,10 @@
       { id: 'settings', label: 'Open settings', run: () => layout.setScreen('settings') },
       { id: 'diagnostics', label: 'About and diagnostics', run: () => layout.setScreen('diagnostics') },
       { id: 'fleet', label: 'Fleet grid', run: () => layout.setMode('grid') },
-      ...(isTauri() ? [{ id: 'claude-chat', label: 'Open Claude chat', run: () => void openClaudeChat().catch(() => {}) }] : []),
+      ...(isTauri() ? [
+        { id: 'claude-chat', label: 'Open Claude chat', run: () => void openClaudeChat().catch(() => {}) },
+        { id: 'chatgpt-chat', label: 'Open ChatGPT chat', run: () => void openChatgptChat().catch(() => {}) },
+      ] : []),
       { id: 'next', label: 'Next session', run: () => cycle(1) },
       { id: 'previous', label: 'Previous session', run: () => cycle(-1) },
       { id: 'fullscreen', label: 'Toggle full screen', run: () => {

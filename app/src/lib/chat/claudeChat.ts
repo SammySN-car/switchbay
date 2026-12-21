@@ -7,6 +7,11 @@ export function openClaudeChat(call: typeof invoke = invoke): Promise<unknown> {
   return call('open_claude_chat');
 }
 
+/** Opens the ChatGPT window (same kind of window as the Claude one). */
+export function openChatgptChat(call: typeof invoke = invoke): Promise<unknown> {
+  return call('open_chatgpt_chat');
+}
+
 /** Copies the visible text of a pane to the clipboard; returns the number of non-empty lines. */
 export async function copyScreenForChat(
   sessionId: string,

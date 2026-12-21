@@ -22,43 +22,49 @@ const HOSTS: &[&str] = &[
     "idmsa.apple.com",
 ];
 
-/// Whether the chat window may navigate to `url` (HTTPS only, allow-listed hosts and subdomains).
+/// Whether `url` is HTTPS, has no credentials, and its host is one of `hosts` or a subdomain.
 #[must_use]
-pub fn allowed(url: &Url) -> bool {
+pub(crate) fn host_allowed(hosts: &[&str], url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.host_str().is_some_and(|host| {
             let host = host.to_ascii_lowercase();
-            HOSTS
+            hosts
                 .iter()
                 .any(|h| host == *h || host.ends_with(&format!(".{h}")))
         })
 }
 
-/// Opens the chat window, or brings the open one forward.
-///
-/// # Errors
-/// The window could not be created.
-#[tauri::command]
-// Async on purpose: Tauri runs synchronous commands on the main thread, where building a window
-// on Windows blocks the message loop the new web view needs, which leaves its page blank.
-#[allow(clippy::unused_async)]
-pub async fn open_claude_chat(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(LABEL) {
+/// Whether the chat window may navigate to `url` (HTTPS only, allow-listed hosts and subdomains).
+#[must_use]
+pub fn allowed(url: &Url) -> bool {
+    host_allowed(HOSTS, url)
+}
+
+/// Opens a site in its own capability-free window, or brings the open one forward. Shared by the
+/// Claude and `ChatGPT` chat windows; each has its own label, storage folder and host list.
+pub(crate) fn open_site(
+    app: &AppHandle,
+    label: &'static str,
+    title: &str,
+    start: &str,
+    hosts: &'static [&'static str],
+) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
     }
-    let url = Url::parse(START).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(url))
-        .title("Claude chat")
+    let url = Url::parse(start).map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title(title)
         .inner_size(1000.0, 820.0)
-        .data_directory(resolve_default_data_dir().join("webview").join(LABEL))
-        .on_navigation(allowed)
-        // "Continue with Google" opens the provider in a popup; without this it is blocked and
-        // the page reports that Google did not open. Only allow-listed addresses may open one.
-        .on_new_window(|url, _features| {
-            if allowed(&url) {
+        .data_directory(resolve_default_data_dir().join("webview").join(label))
+        .on_navigation(move |url| host_allowed(hosts, url))
+        // "Continue with Google" and similar open the provider in a popup; without this it is
+        // blocked and the page reports that it did not open. Only allow-listed addresses may.
+        .on_new_window(move |url, _features| {
+            if host_allowed(hosts, &url) {
                 tauri::webview::NewWindowResponse::Allow
             } else {
                 tauri::webview::NewWindowResponse::Deny
@@ -67,6 +73,18 @@ pub async fn open_claude_chat(app: AppHandle) -> Result<(), String> {
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Opens the Claude chat window, or brings the open one forward.
+///
+/// # Errors
+/// The window could not be created.
+#[tauri::command]
+// Async on purpose: Tauri runs synchronous commands on the main thread, where building a window
+// on Windows blocks the message loop the new web view needs, which leaves its page blank.
+#[allow(clippy::unused_async)]
+pub async fn open_claude_chat(app: AppHandle) -> Result<(), String> {
+    open_site(&app, LABEL, "Claude chat", START, HOSTS)
 }
 
 #[cfg(test)]

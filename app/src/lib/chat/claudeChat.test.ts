@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { rpc } from '../rpc';
-import { copyScreenForChat, openClaudeChat } from './claudeChat';
+import { copyScreenForChat, openChatgptChat, openClaudeChat } from './claudeChat';
 
 it('opens the chat window through the single app command', async () => {
   const call = vi.fn(async () => undefined);
@@ -15,4 +15,10 @@ it('copies a pane screen without trailing blanks and reports its size', async ()
   expect(call).toHaveBeenCalledWith('term.snapshotText', { sessionId: 'ses_1' });
   expect(write).toHaveBeenCalledWith('PS C:\\x> build\n\n error: boom');
   expect(lines).toBe(2);
+});
+
+it('opens the ChatGPT window through its own app command', async () => {
+  const call = vi.fn(async () => undefined);
+  await openChatgptChat(call as never);
+  expect(call).toHaveBeenCalledWith('open_chatgpt_chat');
 });

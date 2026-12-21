@@ -186,7 +186,9 @@ Every shortcut is also a palette command (FR-1102). Ctrl+Shift chords collide wi
 - Component tests (vitest 5.1.2 + @testing-library/svelte 5.4.2): chips, cards, inbox keyboard arming, handoff prompt validator.
 - E2E (WebdriverIO 10.2.0 + tauri-driver 2.2.0 on Windows, with `sb-testkit` fake agents): E2E-01 launch fake agent, see Working→Done; E2E-03 approval via inbox; E2E-05 jump to next waiting; E2E-07 UI restart keeps sessions; E2E-09 daemon kill → restore banner; E2E-11 toast click focus (toast stubbed); screenshots for golden theme tests.
 
-## 14. Claude chat window
+## 14. Claude and ChatGPT chat windows
+
+A second window of the same kind, **Open ChatGPT chat**, opens `https://chatgpt.com/` with its own storage folder and its own allow-list (chatgpt.com, openai.com, and the Google, Apple and Microsoft sign-in hosts). Everything below applies to both.
 
 A palette action, **Open Claude chat**, opens `https://claude.ai/new` in its own window next to the main window, so the chat is one keystroke away from the panes. A second action, **Copy focused screen for chat**, copies the focused pane's visible text (`term.snapshotText`, trailing blanks removed) to the clipboard for the user to paste.
 
