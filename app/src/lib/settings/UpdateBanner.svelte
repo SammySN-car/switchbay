@@ -32,7 +32,7 @@
       checked = true;
       void invoke<CheckResult>('update_check').then((result) => {
         if (result.status === 'available') available = result;
-      }).catch(() => { updateError = 'Switchbay could not check GitHub Releases for an update.'; });
+      }).catch(() => { updateError = 'Switchbay found no update information on GitHub Releases. This is normal if no release has been published yet.'; });
     }
   });
 
