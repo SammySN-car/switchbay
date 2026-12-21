@@ -16,6 +16,7 @@
   import Inbox from '../lib/inbox/Inbox.svelte';
   import type { SessionSummary } from '../lib/protocol/generated';
   import { rpc } from '../lib/rpc';
+  import { copyScreenForChat, openClaudeChat } from '../lib/chat/claudeChat';
   import Palette from '../lib/commands/Palette.svelte';
   import { nextWaiting, shortcut, type Command } from '../lib/commands/commands';
   import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
@@ -189,6 +190,7 @@
       { id: 'settings', label: 'Open settings', run: () => layout.setScreen('settings') },
       { id: 'diagnostics', label: 'About and diagnostics', run: () => layout.setScreen('diagnostics') },
       { id: 'fleet', label: 'Fleet grid', run: () => layout.setMode('grid') },
+      ...(isTauri() ? [{ id: 'claude-chat', label: 'Open Claude chat', run: () => void openClaudeChat().catch(() => {}) }] : []),
       { id: 'next', label: 'Next session', run: () => cycle(1) },
       { id: 'previous', label: 'Previous session', run: () => cycle(-1) },
       { id: 'fullscreen', label: 'Toggle full screen', run: () => {
@@ -201,6 +203,7 @@
     if (focused && $sessions[focused]) active.push(
       { id: 'timeline', label: 'Toggle timeline drawer', run: () => timelineId = timelineId === focused ? undefined : focused },
       { id: 'handoff', label: 'Hand off focused session', run: () => handoff(focused) },
+      { id: 'copy-screen', label: 'Copy focused screen for chat', run: () => void copyScreenForChat(focused).catch(() => {}) },
       { id: 'seen', label: 'Mark seen', run: () => void rpc('session.markSeen', { sessionId: focused }).catch(() => {}) },
       ...Object.entries(terminals).map(([id, label]) => ({ id, label, run: () => terminal(id) })),
     );

@@ -47,7 +47,7 @@ The helpers are `switchbay-hook.exe` (forwards agent hooks to the daemon) and `s
 
 ## Privacy and safety
 
-- **No telemetry, no account, no cloud.** The only network use is the update check against this repository's GitHub Releases, verified with a minisign signature.
+- **No telemetry, no account, no cloud.** The only network use by Switchbay itself is the update check against this repository's GitHub Releases, verified with a minisign signature. The optional **Open Claude chat** action shows claude.ai in a separate window that you sign in to yourself; Switchbay never reads or drives it.
 - **No credentials.** Switchbay never reads, stores or forwards agent logins, tokens or API keys. Profiles keep only the *names* of environment variables to pass through and, for an Antigravity account, the path of a Google credentials file that you create (Switchbay never opens it). You sign in inside each vendor's own CLI.
 - **Local only.** Hook receivers listen on loopback; the daemon pipe is restricted to your Windows user and needs a per-run token.
 - **Human approval only.** No auto-approve, no `--dangerously-skip-permissions`, `--yolo` or similar flags; user-supplied extra arguments are checked against a forbidden list.

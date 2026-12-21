@@ -2,6 +2,7 @@
 
 //! Tauri 2 desktop shell for Switchbay (`U-01`).
 
+pub mod claude_chat;
 pub mod daemon_client;
 pub mod notify;
 pub mod payload;
@@ -349,7 +350,9 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::Focused(focused) = event {
+            if window.label() == "main"
+                && let WindowEvent::Focused(focused) = event
+            {
                 let focused = *focused;
                 with_notifier(window.app_handle(), |n| n.set_foreground(focused));
             }
@@ -366,6 +369,7 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             update::update_check,
             update::update_install,
             update::daemon_upgrade,
+            claude_chat::open_claude_chat,
             #[cfg(debug_assertions)]
             e2e_click_toast,
             #[cfg(debug_assertions)]

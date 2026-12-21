@@ -185,3 +185,13 @@ Every shortcut is also a palette command (FR-1102). Ctrl+Shift chords collide wi
 
 - Component tests (vitest 5.1.2 + @testing-library/svelte 5.4.2): chips, cards, inbox keyboard arming, handoff prompt validator.
 - E2E (WebdriverIO 10.2.0 + tauri-driver 2.2.0 on Windows, with `sb-testkit` fake agents): E2E-01 launch fake agent, see Working→Done; E2E-03 approval via inbox; E2E-05 jump to next waiting; E2E-07 UI restart keeps sessions; E2E-09 daemon kill → restore banner; E2E-11 toast click focus (toast stubbed); screenshots for golden theme tests.
+
+## 14. Claude chat window
+
+A palette action, **Open Claude chat**, opens `https://claude.ai/new` in its own window next to the main window, so the chat is one keystroke away from the panes. A second action, **Copy focused screen for chat**, copies the focused pane's visible text (`term.snapshotText`, trailing blanks removed) to the clipboard for the user to paste.
+
+- **The window is a normal website session.** The user signs in on the page. Switchbay does not read its content, type into it, click in it or automate it, and it gives the chat no access to the machine: what the chat can see is only what the user pastes. This is deliberately not a replacement for an agent CLI; the chat has no tools here.
+- **Isolation.** The window label `claude-chat` appears in no capability (`capabilities/main.json` lists only `main`), so the page cannot call any app command. It keeps its own web storage under `%LOCALAPPDATA%\Switchbay\webview\claude-chat`, separate from the app's.
+- **Navigation allow-list.** HTTPS only, hosts `claude.ai`, `anthropic.com`, `accounts.google.com`, `appleid.apple.com` and `idmsa.apple.com` (and subdomains); any other navigation is refused. Test: `claude_chat::tests::only_https_pages_of_the_site_and_its_sign_in_providers_load`.
+- **Network.** Switchbay's own network use is unchanged (the update check). The window is the system web view loading a page the user opened; nothing is sent to it by Switchbay. See DEVIATIONS U-08.
+- Focus changes of this window do not count as the main window's focus for toast suppression.
