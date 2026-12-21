@@ -145,7 +145,7 @@ It then applies Gemini's own owner and write-permission rule to the new files an
 Behavior:
 
 - **Scope.** Gemini reads the file only through `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, which the daemon sets for Switchbay sessions. Gemini started anywhere else is unaffected, and the relay answers `{}` when `SWITCHBAY_HOOK_CFG` is unset or empty.
-- **When the daemon uses it.** Only while the installed relay is byte-identical to the one this daemon ships and the installed settings equal what this build would render. After an update that changes either, the daemon logs `gemini.machine_hooks.stale`, ignores the machine copy and uses the per-session file again until `install` is rerun.
+- **When the daemon uses it.** Only while the installed relay answers `switchbay-hook --protocol` with the same protocol line as the relay this daemon ships and the installed settings equal what this build would render. Rebuilding or updating Switchbay does not change the answer, so the install stays valid; it goes stale only when the relay protocol is bumped (a change the old relay could not serve) or the rendered settings change. The daemon then logs `gemini.machine_hooks.stale`, ignores the machine copy and uses the per-session file again until `install` is rerun. A relay installed before this check existed does not answer `--protocol`, so it needs one reinstall.
 - **Zero footprint.** Nothing is written to `~/.gemini`, the profile's `GEMINI_CLI_HOME` or the project. The daemon never writes to `Program Files` and never asks for elevation itself.
 - **Admin settings.** An administrator's own `system-defaults.json` or `settings.json` under `%ProgramData%\gemini-cli` is not merged into the machine file; Gemini still layers its own system settings over the defaults.
 
@@ -222,6 +222,7 @@ check(profile, trigger, run?):
 Switchbay cannot change how an agent summarizes or what it sends; it sets nothing here by default and edits no agent config. What it does:
 
 - **Shows cache health (Claude Code).** The statusline's `context_window.current_usage` fills the per-session token line of the quota strip: fresh input (new input plus cache writes), cache reads, output, and the share of the latest request the prompt cache served. A low share after an idle gap means the cache expired (Anthropic's default TTL is 5 minutes, or 1 hour for subscription sessions within plan usage); a drop mid-task usually means the model, effort level, tool set or system prompt changed. The values describe the latest request, not a running total.
+- **Forecasts the limit.** For a quota window with a reset time (Claude 5 h and 7 d, Antigravity, Codex) the strip adds "on pace to hit the limit about HH:MM" when the pace so far would reach 100% before the reset. It is a linear estimate from the start of the window, shown only past 10 % of the window and from 1 % used, and it says nothing about bursts.
 - **Lets the user opt in to savings** through `[agents.<id>.env]` in `config.toml`, which applies to every session of that agent and leaves the user's own agent config alone. Variables that Switchbay reserves (`SWITCHBAY_*`, credentials) are still refused. A conservative Claude Code preset, using names from Anthropic's environment-variable reference, that is not expected to change answer quality:
 
 ```toml
@@ -233,4 +234,5 @@ CLAUDE_CODE_GOAL_CHECKIN_MINUTES = "0"          # no idle goal check-ins that re
 ```
 
   Do not set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`: it also switches off the title status Switchbay reads (04 §4 warns when it is set). Levers that can change quality, such as `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`, model choice, output caps and the auto-compact window, are left to the user. On an API key, `CLAUDE_CODE_PROMPT_CACHE_TTL = "1h"` trades a higher cache-write price for fewer cold re-reads; it pays only when pauses of 5 to 60 minutes are common.
+- **Output caps are opt-in too.** `BASH_MAX_OUTPUT_LENGTH` (Claude Code's cap on one shell command's output) can be set the same way. It can hide the part of a failing test run that matters, so it is not in the preset. Switchbay does not rewrite commands (for example to pipe test output through `tail`): that would change what the agent ran and can drop the failing lines.
 - **Evidence.** The variable names and cache behaviour come from Anthropic's documentation (reviewed December 2026); the claim that this preset saves tokens is untested here. The research is in `reports/Coding agent CLI efficiency 2026.md`.

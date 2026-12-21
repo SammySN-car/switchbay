@@ -217,6 +217,11 @@ E2E-01 launch + Working→Done chip; E2E-02 reattach after UI restart with scrol
 
 Run `cargo build --workspace --all-targets --offline` to build the daemon and fake agents, then `pnpm -C app e2e` to build and test the packaged debug webview. This requires an interactive Windows desktop, the pinned ConPTY payload, tauri-driver 2.2.0 and an Edge WebDriver that matches the installed WebView2 runtime. Use `SB_WDIO_EDGE_DRIVER` and `SB_WDIO_TAURI_DRIVER` to supply driver paths. Close any running Switchbay app and daemon first because they share a per-user pipe and single-instance identifiers with the harness. The harness puts the app, drivers, daemon, agent fixtures and profiles in a disposable directory. It replaces OS toast delivery with a local stub.
 
+### 6.4 Cost budgets
+
+- **Hook latency.** `crates/sb-hook/tests/relay.rs` runs the relay 30 times and fails above a loose p50 of 300 ms or p95 of 1.5 s. It guards against order-of-magnitude regressions on shared runners; it is not a benchmark.
+- **Idle cost.** `scripts\idle-cost.ps1` samples the running `switchbayd` for 30 s and fails above 5 % of one core or 50 MB of working-set growth. It starts nothing: run it with Switchbay open and the sessions you care about. It is not part of CI, which has no stable Windows desktop session; run it by hand before a release. First measurement (2026-12-21, no live sessions): 0 % CPU, 19.5 MB.
+
 ## 7. Packaging
 
 - Tauri bundler targets: **NSIS** (primary; `bundle.windows.nsis.installMode = "currentUser"`, install to `%LOCALAPPDATA%\Programs\Switchbay`, no admin) and **MSI** (WiX, per-machine, for managed environments; same payload; daemon still runs per user).

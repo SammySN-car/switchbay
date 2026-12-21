@@ -527,6 +527,22 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Process note:** throwaway agent homes must come from a Switchbay profile, not launcher environment variables (sessions get a fresh user environment block). One Claude session ran against the real `~/.claude` for about 4 minutes before this was caught (idle, no prompt sent); the footprint check showed 0 Switchbay changes. The checklist §4.1 now says this.
 - Results: [release-checklist §4.2.1](release-checklist.md).
 
+## P-06: deleting a profile with only removed sessions (2026-12-21)
+
+- **Was:** `profile.delete` answered `ProfileInUse` while any session row, including one already removed from the fleet, still pointed at the profile, so a profile that had ever been used could never be deleted.
+- **Now:** only live (not removed) sessions and handoffs aimed at the profile block the delete. Removed sessions of that profile are purged with it (their runs, events and approvals cascade, and handoffs sourced from them go too). Config directories are still never deleted by the daemon (`deleteDirs: true` is refused).
+
+## Q-02: burn-rate forecast and cost budgets (2026-12-21)
+
+- **Added:** the quota strip shows "on pace to hit the limit about HH:MM" from a linear pace estimate (11 §7), a hook-latency budget test and `scripts\idle-cost.ps1` (13 §6.4). These are items 4, 9 and part of 11 of `reports/Coding agent CLI efficiency 2026.md`.
+- **Not built, on purpose:** rewriting agent commands to pipe output through `tail` (item 11). It changes what the agent ran and can drop the failing lines; `BASH_MAX_OUTPUT_LENGTH` stays an opt-in env setting.
+
+## C-17: Gemini machine hooks survive rebuilds (2026-12-21)
+
+- **Was:** the daemon used the administrator-installed Gemini hooks only while the installed relay was byte-identical to the shipped one, so every rebuild or update made the install stale and needed another UAC prompt.
+- **Now:** the daemon compares `switchbay-hook --protocol` answers (a protocol line in `sb-hook`, currently 1). A rebuild keeps the install valid; bumping the protocol, or a change to the rendered settings, makes it stale as before. The installed relay is still administrator-owned and the settings are still compared in full.
+- **One-time cost:** a relay installed before this change has no `--protocol` answer, so `scripts\gemini-hooks.ps1 install` must be run once more.
+
 ## C-16: Gemini CLI with an API key, on-screen dialogs and the daily limit (2026-12-13)
 - **Spec reference:** [05 §4](05-agent-adapters.md) (new §4.4.3, §4.7), [11 §1](11-quota-inventory-profiles.md), [03 QuotaEntry](03-ipc-protocol.md), [10 quota_samples](10-data-model.md), FR-502.
 - **Maintainer decision:** Google sign-in for personal accounts no longer works in Gemini CLI, so Switchbay supports Gemini CLI signed in with a **Gemini API key** (chosen in the pane with Gemini's own "Use Gemini API Key"). Switchbay still never calls the Gemini API and never sees the key: the spec already strips `GEMINI_API_KEY` and friends from the session environment, and Gemini keeps the key in the profile's own `gemini-credentials.json`. The launch banner now says this, and that free keys have a daily limit that resets at midnight Pacific time.

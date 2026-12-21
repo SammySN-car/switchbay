@@ -7,6 +7,7 @@
   import { profilesById } from '../profiles/state';
   import { rpc } from '../rpc';
   import { windowLabel } from './labels';
+  import { forecast } from './forecast';
 
   let { quota, sessions }: {
     quota: Readable<Record<string, QuotaEntry>>; sessions: Readable<Record<string, SessionSummary>>;
@@ -96,6 +97,10 @@
           {#if window.resetsAt !== undefined && Number.isFinite(window.resetsAt) && Math.abs(window.resetsAt) <= 8.64e15}
             <span title="Reset time">↻{resetTime.format(window.resetsAt)}</span>
           {/if}
+          {@const pace = forecast(window.id, window.usedPercent, window.resetsAt, window.windowMinutes, $now)}
+          {#if pace}
+            <span class="pace" title="Estimate from this window's pace so far">on pace to hit the limit about {resetTime.format(pace.limitAt)}</span>
+          {/if}
         {/each}
         {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
           <span>{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
@@ -121,5 +126,6 @@
   .quota-strip { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.25rem 0.875rem; }
   .quota-strip > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
   .quota-strip meter { inline-size: 3rem; }
+  .pace { font-style: italic; }
   .warn, .limit { border-block-end: 2px solid currentColor; }
 </style>

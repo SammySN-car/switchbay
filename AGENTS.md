@@ -37,6 +37,7 @@ Use exact names, IDs, paths, JSON shapes, argv templates, error codes and config
 - No telemetry and no network calls other than those the spec lists.
 - Test-only overrides (env vars like `SWITCHBAY_*_MS`) must be compiled out of release builds (`#[cfg(debug_assertions)]` or a non-default `test-hooks` feature).
 - Ask the user before: installing or downloading anything not pre-approved below, anything needing admin/UAC, pushing to any remote, publishing, or creating accounts.
+- No local-model routes: do not use Ollama or any local LLM (for example Codex `--oss`) in tests, docs, presets or code. The maintainer decided this on 2026-12-21; it does not touch anything installed on their machine.
 
 ## Environment (Windows 11)
 Installed: Rust 1.100.1 (rustup, MSVC target, rustfmt, clippy), cargo-deny, VS 2022 Build Tools (C++ and Windows 11 SDK), Node 22, pnpm 12.26.0 (via corepack), Python 3.13, .NET, and git.
