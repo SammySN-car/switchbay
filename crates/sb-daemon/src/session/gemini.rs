@@ -36,6 +36,14 @@ pub(super) fn machine_install(
     base: &std::collections::BTreeMap<OsString, OsString>,
     shipped_relay: &Path,
 ) -> Option<Machine> {
+    machine_install_with(base, shipped_relay, relay_protocol)
+}
+
+fn machine_install_with(
+    base: &std::collections::BTreeMap<OsString, OsString>,
+    shipped_relay: &Path,
+    protocol: impl Fn(&Path) -> Option<String>,
+) -> Option<Machine> {
     let root = from_base(base, "ProgramFiles")
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
         .join("Switchbay");
@@ -51,11 +59,13 @@ pub(super) fn machine_install(
         .is_some_and(|installed| {
             serde_json::from_str::<Value>(&expected).is_ok_and(|rendered| installed == rendered)
         });
-    // Only compare with the shipped relay when it exists (a development daemon may not stage one).
-    let relay_current = match (std::fs::read(&relay), std::fs::read(shipped_relay)) {
-        (Ok(installed), Ok(shipped)) => installed == shipped,
-        (Ok(_), Err(_)) => true,
-        (Err(_), _) => false,
+    // The installed relay must speak the protocol of the shipped one. Comparing the answers, not
+    // the bytes, keeps the install valid across rebuilds. When no shipped relay exists (a
+    // development daemon may not stage one) any installed relay that answers is accepted.
+    let relay_current = match (protocol(&relay), protocol(shipped_relay)) {
+        (Some(installed), Some(shipped)) => installed == shipped,
+        (Some(_), None) => !shipped_relay.is_file(),
+        (None, _) => false,
     };
     if current && relay_current {
         Some(Machine { defaults })
@@ -69,6 +79,40 @@ pub(super) fn machine_install(
         None
     }
 }
+/// What `switchbay-hook --protocol` prints, or `None` if the file is missing, too old to answer,
+/// or does not finish within a few seconds.
+fn relay_protocol(relay: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut child = Command::new(relay)
+        .arg("--protocol")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait().ok()? {
+            Some(status) if status.success() => break,
+            Some(_) => return None,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
+    let text = text.trim();
+    text.starts_with("switchbay-hook-protocol ")
+        .then(|| text.to_owned())
+}
+
 pub(super) const ENV_REMOVE: &[&str] = &[
     "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
     "GEMINI_CLI_WORKTREE_HANDLED",
@@ -678,7 +722,7 @@ mod tests {
         std::fs::create_dir_all(root.join("bin")).expect("bin");
         std::fs::create_dir_all(root.join("gemini")).expect("gemini");
         let relay = root.join("bin").join("switchbay-hook.exe");
-        std::fs::write(&relay, b"relay-v1").expect("relay");
+        std::fs::write(&relay, b"switchbay-hook-protocol 1").expect("relay");
         let defaults = root.join("gemini").join("system-defaults.json");
         std::fs::write(
             &defaults,
@@ -686,6 +730,11 @@ mod tests {
         )
         .expect("defaults");
         (relay, defaults)
+    }
+
+    /// Stands in for running the relay: the fake relay file's text is its answer.
+    fn fake_protocol(path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
     }
 
     fn base_with(program_files: &Path) -> std::collections::BTreeMap<OsString, OsString> {
@@ -701,13 +750,17 @@ mod tests {
         let program_files = temp.path().join("Program Files");
         let base = base_with(&program_files);
         let shipped = temp.path().join("shipped-hook.exe");
-        std::fs::write(&shipped, b"relay-v1").expect("shipped relay");
+        std::fs::write(&shipped, b"switchbay-hook-protocol 1").expect("shipped relay");
 
-        assert_eq!(machine_install(&base, &shipped), None, "nothing installed");
+        assert_eq!(
+            machine_install_with(&base, &shipped, fake_protocol),
+            None,
+            "nothing installed"
+        );
 
         let (relay, defaults) = machine_fixture(&program_files);
         assert_eq!(
-            machine_install(&base, &shipped),
+            machine_install_with(&base, &shipped, fake_protocol),
             Some(Machine {
                 defaults: defaults.clone()
             })
@@ -722,19 +775,48 @@ mod tests {
                 .into_bytes(),
         );
         std::fs::write(&defaults, edited).expect("rewrite");
-        assert!(machine_install(&base, &shipped).is_some());
+        assert!(machine_install_with(&base, &shipped, fake_protocol).is_some());
 
         // A relay from another version, or hand-edited settings, are ignored.
-        std::fs::write(&shipped, b"relay-v2").expect("new relay");
-        assert_eq!(machine_install(&base, &shipped), None, "stale relay");
-        std::fs::write(&shipped, b"relay-v1").expect("same relay");
+        std::fs::write(&shipped, b"switchbay-hook-protocol 2").expect("new relay");
+        assert_eq!(
+            machine_install_with(&base, &shipped, fake_protocol),
+            None,
+            "relay with another protocol"
+        );
+        std::fs::write(&shipped, b"switchbay-hook-protocol 1").expect("same relay");
         std::fs::write(&defaults, "{\"hooks\": {}}").expect("tamper");
-        assert_eq!(machine_install(&base, &shipped), None, "edited settings");
+        assert_eq!(
+            machine_install_with(&base, &shipped, fake_protocol),
+            None,
+            "edited settings"
+        );
 
         // Settings without their relay are ignored too.
         let (relay2, _) = machine_fixture(&program_files);
         std::fs::remove_file(&relay2).expect("remove relay");
-        assert_eq!(machine_install(&base, &shipped), None, "missing relay");
+        assert_eq!(
+            machine_install_with(&base, &shipped, fake_protocol),
+            None,
+            "missing relay"
+        );
         drop(relay);
+    }
+
+    #[test]
+    fn a_rebuilt_relay_with_the_same_protocol_keeps_the_install_valid() {
+        let temp = tempfile::tempdir().expect("temp");
+        let program_files = temp.path().join("Program Files");
+        let base = base_with(&program_files);
+        let (_relay, _defaults) = machine_fixture(&program_files);
+        let shipped = temp.path().join("shipped-hook.exe");
+        // Different bytes (a rebuild), same protocol answer.
+        std::fs::write(&shipped, b"switchbay-hook-protocol 1\n").expect("rebuilt relay");
+        assert!(
+            machine_install_with(&base, &shipped, |p| {
+                std::fs::read_to_string(p).ok().map(|t| t.trim().to_owned())
+            })
+            .is_some()
+        );
     }
 }

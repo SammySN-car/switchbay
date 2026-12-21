@@ -238,3 +238,39 @@ fn gemini_hook_without_a_config_path_answers_empty_json() {
         assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
     }
 }
+
+#[test]
+fn protocol_flag_reports_the_relay_protocol() {
+    // The daemon compares this answer with the installed relay's instead of comparing bytes, so a
+    // rebuild does not make the machine-wide Gemini hooks stale (11 §4.6).
+    let out = Command::new(env!("CARGO_BIN_EXE_switchbay-hook"))
+        .arg("--protocol")
+        .output()
+        .expect("run relay");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "switchbay-hook-protocol 1\n"
+    );
+}
+
+#[test]
+fn relay_latency_stays_within_a_loose_budget() {
+    // Every agent hook pays this cost, so a regression here slows every tool call. The ceilings are
+    // deliberately loose for shared CI runners; they catch order-of-magnitude regressions only.
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        let start = std::time::Instant::now();
+        let out = Command::new(env!("CARGO_BIN_EXE_switchbay-hook"))
+            .args(["gemini", "SessionStart", "--cfg"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run relay");
+        assert!(out.status.success());
+        times.push(start.elapsed());
+    }
+    times.sort();
+    let (p50, p95) = (times[times.len() / 2], times[times.len() * 95 / 100]);
+    assert!(p50 < Duration::from_millis(300), "relay p50 {p50:?}");
+    assert!(p95 < Duration::from_millis(1500), "relay p95 {p95:?}");
+}

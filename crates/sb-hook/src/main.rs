@@ -26,7 +26,17 @@ fn main() {
     }
 }
 
+/// Version of the arguments and answers this relay speaks. Bump it whenever the daemon's hook
+/// settings would no longer work with an older relay. The daemon compares it with the relay it
+/// ships, so rebuilding Switchbay does not make an installed copy stale (11 §4.6).
+const PROTOCOL: &str = "switchbay-hook-protocol 1\n";
+
 fn run(args: &[OsString]) -> Option<Vec<u8>> {
+    if let [flag] = args
+        && flag == "--protocol"
+    {
+        return Some(PROTOCOL.as_bytes().to_vec());
+    }
     // The machine-wide Gemini hooks (11 §4.6) pass `--cfg "$env:SWITCHBAY_HOOK_CFG"`. Outside a
     // Switchbay session the variable is unset and Windows PowerShell 5.1 drops the empty value,
     // leaving `--cfg` without a path: answer like any other unusable config, with `{}`.
