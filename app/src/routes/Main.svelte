@@ -16,7 +16,7 @@
   import Inbox from '../lib/inbox/Inbox.svelte';
   import type { SessionSummary } from '../lib/protocol/generated';
   import { rpc } from '../lib/rpc';
-  import { copyScreenForChat, openChatgptChat, openClaudeChat } from '../lib/chat/claudeChat';
+  import { copyProjectForChat, copyScreenForChat, openChatgptChat, openClaudeChat } from '../lib/chat/claudeChat';
   import Palette from '../lib/commands/Palette.svelte';
   import { nextWaiting, shortcut, type Command } from '../lib/commands/commands';
   import { groupSessions, sidebarOrder } from '../lib/layout/sidebar';
@@ -70,6 +70,7 @@
   const fleet = $derived(Object.values($sessions));
   const sidebar = $derived(sidebarOrder(groupSessions(fleet), new Set($layout.collapsed)));
   let liveAnnouncement = $state('');
+  let chatCopyNotice = $state('');
   // Clearing first lets screen readers repeat an identical message (09 §10).
   function announce(message: string) {
     liveAnnouncement = '';
@@ -206,6 +207,11 @@
     if (focused && $sessions[focused]) active.push(
       { id: 'timeline', label: 'Toggle timeline drawer', run: () => timelineId = timelineId === focused ? undefined : focused },
       { id: 'handoff', label: 'Hand off focused session', run: () => handoff(focused) },
+      ...(isTauri() && $sessions[focused]?.cwd ? [{ id: 'copy-project', label: 'Copy project context for chat', run: () => {
+        void copyProjectForChat($sessions[focused]!.cwd).then((b) => {
+          chatCopyNotice = `Copied ${b.project}: ${b.filesIncluded} files, about ${b.approxTokens.toLocaleString()} tokens${b.truncated ? ' (trimmed to fit)' : ''}. Paste it into the chat.`;
+        }).catch((error) => { chatCopyNotice = String(error); });
+      } }] : []),
       { id: 'copy-screen', label: 'Copy focused screen for chat', run: () => void copyScreenForChat(focused).catch(() => {}) },
       { id: 'seen', label: 'Mark seen', run: () => void rpc('session.markSeen', { sessionId: focused }).catch(() => {}) },
       ...Object.entries(terminals).map(([id, label]) => ({ id, label, run: () => terminal(id) })),
@@ -265,6 +271,12 @@
   {/each}
   <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
   <UpdateBanner {sessions} {version} {daemonVersion} onresume={(session) => layout.focusSession(session.sessionId)} />
+  {#if chatCopyNotice}
+    <aside class="session-notice" aria-label="Chat context copied">
+      <span role="status">{chatCopyNotice}</span>
+      <button type="button" onclick={() => chatCopyNotice = ''}>Dismiss</button>
+    </aside>
+  {/if}
   {#if consumerNotice}
     <aside class="session-notice" aria-label="Gemini CLI account notice">
       <span aria-live="polite">{consumerNotice.message}</span>

@@ -28,6 +28,7 @@ tauri-build = { workspace = true }
 bytes = { workspace = true }
 sb-ipc = { path = "../../crates/sb-ipc" }
 sb-protocol = { path = "../../crates/sb-protocol" }
+sb-store = { path = "../../crates/sb-store" }
 tokio = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-updater = { workspace = true }

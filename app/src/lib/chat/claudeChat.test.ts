@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { rpc } from '../rpc';
-import { copyScreenForChat, openChatgptChat, openClaudeChat } from './claudeChat';
+import { copyProjectForChat, copyScreenForChat, openChatgptChat, openClaudeChat } from './claudeChat';
 
 it('opens the chat window through the single app command', async () => {
   const call = vi.fn(async () => undefined);
@@ -21,4 +21,14 @@ it('opens the ChatGPT window through its own app command', async () => {
   const call = vi.fn(async () => undefined);
   await openChatgptChat(call as never);
   expect(call).toHaveBeenCalledWith('open_chatgpt_chat');
+});
+
+it('copies the project bundle to the clipboard and returns its summary', async () => {
+  const bundle = { text: '# Project context: demo', filesIncluded: 3, filesSkipped: 1, approxTokens: 9, truncated: false, project: 'demo' };
+  const call = vi.fn(async () => bundle);
+  const write = vi.fn(async () => undefined);
+  const result = await copyProjectForChat('C:\\repo', call as never, write);
+  expect(call).toHaveBeenCalledWith('build_chat_bundle', { cwd: 'C:\\repo' });
+  expect(write).toHaveBeenCalledWith('# Project context: demo');
+  expect(result.filesIncluded).toBe(3);
 });

@@ -12,6 +12,30 @@ export function openChatgptChat(call: typeof invoke = invoke): Promise<unknown> 
   return call('open_chatgpt_chat');
 }
 
+export interface ChatBundle {
+  text: string;
+  filesIncluded: number;
+  filesSkipped: number;
+  approxTokens: number;
+  truncated: boolean;
+  project: string;
+}
+
+/**
+ * Copies a text description of the git project in `cwd` (file list, uncommitted changes and the
+ * contents of tracked, non-secret files up to a size budget) for the user to paste into a chat.
+ * Returns the bundle summary; rejects with a readable message when `cwd` is not a git project.
+ */
+export async function copyProjectForChat(
+  cwd: string,
+  call: typeof invoke = invoke,
+  write: (text: string) => Promise<void> = (text) => navigator.clipboard.writeText(text),
+): Promise<ChatBundle> {
+  const bundle = await call<ChatBundle>('build_chat_bundle', { cwd });
+  await write(bundle.text);
+  return bundle;
+}
+
 /** Copies the visible text of a pane to the clipboard; returns the number of non-empty lines. */
 export async function copyScreenForChat(
   sessionId: string,

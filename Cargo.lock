@@ -4188,6 +4188,7 @@ dependencies = [
  "bytes",
  "sb-ipc",
  "sb-protocol",
+ "sb-store",
  "semver",
  "serde",
  "serde_json",

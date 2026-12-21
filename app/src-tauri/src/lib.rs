@@ -2,6 +2,7 @@
 
 //! Tauri 2 desktop shell for Switchbay (`U-01`).
 
+pub mod chat_bundle;
 pub mod chatgpt_chat;
 pub mod claude_chat;
 pub mod daemon_client;
@@ -372,6 +373,7 @@ pub fn create_builder() -> tauri::Builder<tauri::Wry> {
             update::daemon_upgrade,
             claude_chat::open_claude_chat,
             chatgpt_chat::open_chatgpt_chat,
+            chat_bundle::build_chat_bundle,
             #[cfg(debug_assertions)]
             e2e_click_toast,
             #[cfg(debug_assertions)]

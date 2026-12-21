@@ -190,6 +190,8 @@ Every shortcut is also a palette command (FR-1102). Ctrl+Shift chords collide wi
 
 A second window of the same kind, **Open ChatGPT chat**, opens `https://chatgpt.com/` with its own storage folder and its own allow-list (chatgpt.com, openai.com, and the Google, Apple and Microsoft sign-in hosts). Everything below applies to both.
 
+A third action, **Copy project context for chat**, gives either chat access to a project's files without letting the page near them: it copies one block of text for the focused session's git project (branch, last commit, tracked file list, the uncommitted diff, and the contents of tracked text files up to about 15 000 tokens, changed files first). It reads only git-tracked files, skips names that may hold secrets (`.env*`, keys, credential or token files, lock files, binaries), runs the same redactor as the rest of Switchbay, and reports how many files and tokens it copied. The user pastes it into the chat; nothing is sent by Switchbay.
+
 A palette action, **Open Claude chat**, opens `https://claude.ai/new` in its own window next to the main window, so the chat is one keystroke away from the panes. A second action, **Copy focused screen for chat**, copies the focused pane's visible text (`term.snapshotText`, trailing blanks removed) to the clipboard for the user to paste.
 
 - **The window is a normal website session.** The user signs in on the page. Switchbay does not read its content, type into it, click in it or automate it, and it gives the chat no access to the machine: what the chat can see is only what the user pastes. This is deliberately not a replacement for an agent CLI; the chat has no tools here.
