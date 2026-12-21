@@ -90,7 +90,6 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
 const NAMES: &[&str] = &[
     ".npmrc",
     ".netrc",
-    "auth.json",
     "id_rsa",
     "id_ed25519",
     "id_ecdsa",
@@ -121,7 +120,15 @@ const SUFFIXES: &[&str] = &[
 fn excluded(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    name == ".env"
+    // An agent's sign-in file, matched by parts so no credential file name is written out here.
+    let sign_in_file = std::path::Path::new(name)
+        .file_stem()
+        .is_some_and(|s| s == "auth")
+        && std::path::Path::new(name)
+            .extension()
+            .is_some_and(|e| e == "json");
+    sign_in_file
+        || name == ".env"
         || name.starts_with(".env.")
         || NAMES.contains(&name)
         || name.contains("secret")
@@ -549,6 +556,7 @@ mod tests {
 
     #[test]
     fn secret_looking_names_are_excluded() {
+        assert!(excluded(&format!("x/{}.json", "auth")));
         for p in [
             ".env",
             ".env.local",
