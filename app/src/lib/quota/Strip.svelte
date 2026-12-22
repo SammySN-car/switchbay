@@ -103,10 +103,10 @@
           {/if}
         {/each}
         {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
-          <span>{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
+          <span>{(entry.sessionCostUsd?.length ?? 0) > 1 ? `${$sessions[cost.sessionId]?.name ?? 'Session'}: ` : ''}{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
         {/each}
         {#each entry.tokens ?? [] as tokens (tokens.sessionId)}
-          <span title={$sessions[tokens.sessionId]?.name}>{count.format(tokens.input)} input · {count.format(tokens.cached)} cached · {count.format(tokens.output)} output tokens{entry.agent === 'claude' ? ' (latest request)' : ''}{#if tokens.input + tokens.cached > 0} · {Math.round(tokens.cached / (tokens.input + tokens.cached) * 100)}% from cache{/if}</span>
+          <span title={$sessions[tokens.sessionId]?.name}>{(entry.tokens?.length ?? 0) > 1 ? `${$sessions[tokens.sessionId]?.name ?? 'Session'}: ` : ''}{count.format(tokens.input)} input · {count.format(tokens.cached)} cached · {count.format(tokens.output)} output tokens{entry.agent === 'claude' ? ' (latest request)' : ''}{#if tokens.input + tokens.cached > 0} · {Math.round(tokens.cached / (tokens.input + tokens.cached) * 100)}% from cache{/if}</span>
         {/each}
         {#if entry.source !== 'none'}
           <small>{source[entry.source]}{age(entry.observedAt, $now)}</small>
