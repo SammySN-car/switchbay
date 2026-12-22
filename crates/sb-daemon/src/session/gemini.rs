@@ -44,7 +44,14 @@ fn machine_install_with(
     shipped_relay: &Path,
     protocol: impl Fn(&Path) -> Option<String>,
 ) -> Option<Machine> {
-    let root = from_base(base, "ProgramFiles")
+    // Debug builds let tests point this at an empty folder, so a machine-wide install on the
+    // developer's own machine cannot change their results. Compiled out of release builds.
+    #[cfg(debug_assertions)]
+    let program_files = std::env::var_os("SWITCHBAY_PROGRAM_FILES").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let program_files: Option<PathBuf> = None;
+    let root = program_files
+        .or_else(|| from_base(base, "ProgramFiles"))
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
         .join("Switchbay");
     let relay = root.join("bin").join("switchbay-hook.exe");

@@ -212,6 +212,10 @@ impl Daemon {
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
             .env_remove("GEMINI_CLI_HOME")
+            // A machine-wide Gemini hooks install (docs/11 §4.6) lives under Program Files; a test
+            // daemon must not pick up whatever the developer machine has installed there. The
+            // daemon reads the registry environment, so this debug-build override is needed.
+            .env("SWITCHBAY_PROGRAM_FILES", data.path().join("Program Files"))
             .envs(env.iter().copied())
             .args(["--started-by", "manual"])
             .stdin(Stdio::null())
