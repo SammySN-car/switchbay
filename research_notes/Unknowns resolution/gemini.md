@@ -5,7 +5,7 @@ Date: 2026-12-09. Target: **@google/gemini-cli 0.55.1**.
 **Sources (read only, nothing executed except `gemini --help` and `gemini mcp --help`):**
 
 - **Installed bundle:** `%APPDATA%\npm\node_modules\@google\gemini-cli\bundle\` (package.json `"version": "0.55.1"`). The bundle ships several copies of each chunk. The live chain is `gemini.js` → `gemini-63IMHOLI.js` → `interactiveCli-4CVVH6KY.js`, plus core in `chunk-32XQ54AJ.js` and settings in `chunk-ODKPTNXF.js`. Bundle line numbers below are `file:line` in these live files.
-- **Source:** `google-gemini/gemini-cli`, tag **v0.55.1**, commit `41327e407da58aa01c409ef6685b7b5d379f295e` (2026-08-11), shallow clone at `C:\Users\samar\AppData\Local\Temp\claude\s\941811401693\scratchpad\gemini-src`. Source paths below are relative to that repo. Every behaviour cited from source was cross-checked against a matching string in the installed bundle.
+- **Source:** `google-gemini/gemini-cli`, tag **v0.55.1**, commit `41327e407da58aa01c409ef6685b7b5d379f295e` (2026-08-11), shallow clone at `C:\Users\dummy\AppData\Local\Temp\claude\s\941811401693\scratchpad\gemini-src`. Source paths below are relative to that repo. Every behaviour cited from source was cross-checked against a matching string in the installed bundle.
 - **Local measurements:** on this machine (Windows 11, Node v22.23.2, pwsh 7 at `C:\Program Files\PowerShell\7\pwsh.exe`, `ComSpec=C:\WINDOWS\system32\cmd.exe`).
 
 ---
@@ -463,7 +463,7 @@ There is **no way to avoid the PowerShell hop**. Pointing `ComSpec` at a fake `p
 
 In both shells, stdin was passed through to the native child intact ("✋ ünï" round-tripped), and argv was intact (`--cfg C:\Users\x y\it's\hook.json`). A path with `[1]` also worked with both shells.
 
-Harness: `C:\Users\samar\AppData\Local\Temp\claude\s\941811401693\scratchpad\hooktest\harness.mjs`.
+Harness: `C:\Users\dummy\AppData\Local\Temp\claude\s\941811401693\scratchpad\hooktest\harness.mjs`.
 
 ### 7.3 Design decision
 

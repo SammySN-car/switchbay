@@ -1,2 +1,2 @@
-"C:\WINDOWS\System32\cmd.exe" /d /v:off /s /c ""C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "argv" "C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s02\newline.Araw.log" "a
+"C:\WINDOWS\System32\cmd.exe" /d /v:off /s /c ""C:\Users\dummy\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "argv" "C:\Users\dummy\Downloads\4-projects\switchbay\spikes\results\s02\newline.Araw.log" "a
 b""

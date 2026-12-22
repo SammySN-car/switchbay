@@ -1,5 +1,5 @@
 Traceback (most recent call last):
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\utils.py", line 14, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\utils.py", line 14, in <module>
     import audioop
 ModuleNotFoundError: No module named 'audioop'
 
@@ -8,27 +8,27 @@ During handling of the above exception, another exception occurred:
 Traceback (most recent call last):
   File "<frozen runpy>", line 198, in _run_module_as_main
   File "<frozen runpy>", line 88, in _run_code
-  File "C:\Users\samar\.local\bin\aider.exe\__main__.py", line 4, in <module>
+  File "C:\Users\dummy\.local\bin\aider.exe\__main__.py", line 4, in <module>
     from aider.main import main
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\main.py", line 24, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\main.py", line 24, in <module>
     from aider.coders import Coder
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\__init__.py", line 1, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\__init__.py", line 1, in <module>
     from .architect_coder import ArchitectCoder
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\architect_coder.py", line 2, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\architect_coder.py", line 2, in <module>
     from .ask_coder import AskCoder
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\ask_coder.py", line 2, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\ask_coder.py", line 2, in <module>
     from .base_coder import Coder
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\base_coder.py", line 33, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\coders\base_coder.py", line 33, in <module>
     from aider.commands import Commands
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\commands.py", line 16, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\commands.py", line 16, in <module>
     from aider import models, prompts, voice
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\voice.py", line 20, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\aider\voice.py", line 20, in <module>
     from pydub import AudioSegment  # noqa
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\__init__.py", line 1, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\__init__.py", line 1, in <module>
     from .audio_segment import AudioSegment
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\audio_segment.py", line 11, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\audio_segment.py", line 11, in <module>
     from .utils import mediainfo_json, fsdecode
-  File "C:\Users\samar\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\utils.py", line 16, in <module>
+  File "C:\Users\dummy\AppData\Roaming\uv\tools\aider-chat\Lib\site-packages\pydub\utils.py", line 16, in <module>
     import pyaudioop as audioop
 ModuleNotFoundError: No module named 'pyaudioop'

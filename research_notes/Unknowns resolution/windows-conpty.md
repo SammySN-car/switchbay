@@ -203,7 +203,7 @@ validation. E = env indirection (`"%SB_ARG_n%"`). D = node-direct (`"node.exe" "
 | bang | `!`, `hi!`, `!PATH!`, `a!b!c` | EXACT | EXACT | EXACT | EXACT |
 | unicode | `café`, `日本語`, `🚀 rocket`, `İstanbul ß` | EXACT | EXACT | EXACT | EXACT |
 | backslash | `C:\dir\`, `a\\b`, `\\server\share\`, `trail\\` | **EXACT** (doubling) | EXACT | MISMATCH | EXACT |
-| percent | `100%`, `%PATH%`, `%NOPE_SB%`, `%%`, `%~dp0`, `50% off %USERNAME%` | REJECTED | **`%PATH%` → full PATH value, `%USERNAME%` → `samar`** | EXACT | EXACT |
+| percent | `100%`, `%PATH%`, `%NOPE_SB%`, `%%`, `%~dp0`, `50% off %USERNAME%` | REJECTED | **`%PATH%` → full PATH value, `%USERNAME%` → `dummy`** | EXACT | EXACT |
 | dquote | `say "hi"`, `"`, `a\"b`, `""` | REJECTED | **`["say hi","\" a\"b \"\""]`** (quoting broken; injectable) | n/a | EXACT |
 | newline | `a\nb` | REJECTED | `["a"]` (truncated) | n/a | EXACT |
 

@@ -1,1 +1,1 @@
-"C:\WINDOWS\System32\cmd.exe" /d /v:off /s /c ""C:\Users\samar\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "argv" "C:\Users\samar\Downloads\4-projects\switchbay\spikes\results\s02\unicode.E.log" "%SB_ARG_2%" "%SB_ARG_3%" "%SB_ARG_4%" "%SB_ARG_5%""
+"C:\WINDOWS\System32\cmd.exe" /d /v:off /s /c ""C:\Users\dummy\Downloads\4-projects\switchbay\spikes\fake-agent\npm-prefix\fakeagent.cmd" "argv" "C:\Users\dummy\Downloads\4-projects\switchbay\spikes\results\s02\unicode.E.log" "%SB_ARG_2%" "%SB_ARG_3%" "%SB_ARG_4%" "%SB_ARG_5%""

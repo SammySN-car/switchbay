@@ -8,7 +8,7 @@ All findings below come from reading the source and from offline `--help` and sc
 | Item | Value |
 |---|---|
 | Installed binary | `codex --version` → `codex-cli 0.174.0` (global npm `@openai/codex`) |
-| Source | `openai/codex`, tag `rust-v0.174.0`, peeled commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` (tag object `1aa9d8b4…`). Shallow sparse clone (`codex-rs/`, `docs/`) at `C:\Users\samar\AppData\Local\Temp\claude\s\941811401693\scratchpad\codex-src` |
+| Source | `openai/codex`, tag `rust-v0.174.0`, peeled commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` (tag object `1aa9d8b4…`). Shallow sparse clone (`codex-rs/`, `docs/`) at `C:\Users\dummy\AppData\Local\Temp\claude\s\941811401693\scratchpad\codex-src` |
 | Help captures | `…\scratchpad\help\*.txt` (`codex --help`, `codex app-server --help`, `proxy`, `daemon`, `generate-*`, `resume`) |
 | Schema output | `codex app-server generate-json-schema --out …\scratchpad\schema` (stable, 39 files), `--experimental --out …\scratchpad\schema-exp`, `codex app-server generate-ts --experimental --out …\scratchpad\ts`. The generators ran with `CODEX_HOME=…\scratchpad\fakehome`, so the user's home was not touched. |
 | Stable surface (0.174.0, non-experimental) | 110 client methods, 87 server notifications, 10 server requests: `account/chatgptAuthTokens/refresh, applyPatchApproval, attestation/generate, execCommandApproval, item/commandExecution/requestApproval, item/fileChange/requestApproval, item/permissions/requestApproval, item/tool/call, item/tool/requestUserInput, mcpServer/elicitation/request` |
