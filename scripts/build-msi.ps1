@@ -12,8 +12,12 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Release payload build failed' }
   $payload = & (Join-Path $PSScriptRoot 'stage-release-payload.ps1')
   $env:SWITCHBAY_BUILD_PAYLOAD_MANIFEST = $payload.Manifest
-  # The Tauri CLI downloads the WiX 3 toolset on first use.
-  pnpm -C app tauri build --bundles msi --config $payload.Config
+  cargo build --release --offline -p switchbay-native
+  if ($LASTEXITCODE -ne 0) { throw 'Window build failed' }
+  Push-Location app/native
+  # The bundler downloads the WiX 3 toolset on first use.
+  npx --yes @tauri-apps/cli@2.13.0 bundle --bundles msi --no-binary-patching --config $payload.Config
+  Pop-Location
   if ($LASTEXITCODE -ne 0) { throw 'MSI bundle build failed' }
   & (Join-Path $PSScriptRoot 'test-msi-bundle.ps1')
 } finally {

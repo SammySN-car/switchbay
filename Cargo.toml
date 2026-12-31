@@ -17,7 +17,6 @@ members = [
   "crates/sb-hook",
   "crates/sb-ctrl",
   "crates/sb-testkit",
-  "app/src-tauri",
   "app/native",
 ]
 
@@ -64,7 +63,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 schemars = "1.2.3"
-ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 tracing-appender = "0.2.5"
@@ -74,17 +72,7 @@ directories = "6.0.0"
 base64 = "0.23.1"
 regex = "1.13.2"
 memchr = "2.8.4"
-# UI shell
-tauri = { version = "2.13.0", features = ["tray-icon"] }
-tauri-build = "2.8.0"
-tauri-plugin-updater = "2.14.1"
-tauri-plugin-notification = "2.8.1"
-tauri-plugin-single-instance = "2.5.5"
-tauri-plugin-dialog = "2.9.0"
-tauri-plugin-autostart = "2.7.0"
-tauri-plugin-global-shortcut = "2.4.1"
-tauri-plugin-window-state = "2.5.1"
-# Native UI. Not on crates.io, so pinned to one commit.
+# The window. Not on crates.io, so pinned to one commit.
 rune = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c" }
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c", default-features = false }

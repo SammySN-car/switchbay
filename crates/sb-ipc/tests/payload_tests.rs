@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 
-use sb_ipc::payload::{PayloadError, PayloadManifest};
+use sb_ipc::payload::{PayloadError, PayloadManifest, ensure_versioned_payload};
 use sb_ipc::security::{current_user_sid, inspect_dacl_sddl, sddl_sid_form, sha256_hex};
-use switchbay_app_lib::payload::ensure_versioned_payload;
 
 #[test]
 fn app_copies_verifies_and_recovers_or_refuses_tampered_payload() {

@@ -1,40 +1,12 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sb_protocol::{
     AgentInfo, Approval, ApprovalRespondParams, DaemonHelloParams, DaemonHelloResult,
     DaemonInfoResult, DaemonShutdownParams, DaemonSubscribeParams, HandoffPrepareParams,
     JsonRpcError, JsonRpcRequest, QuotaEntry, RpcErrorKind, SessionGetResult, SessionLaunchParams,
     SessionMarkSeenResult, SessionSendTextParams, SessionStateChangedNotification, SessionSummary,
-    SessionTimelineResult, TermAttachResult, export_typescript, generate_json_schema_pretty,
+    SessionTimelineResult, TermAttachResult, generate_json_schema_pretty,
 };
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates dir")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
-
-fn read_dir_ts_map(dir: &Path) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).expect("read ts dir") {
-        let entry = entry.expect("dir entry");
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if Path::new(&name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
-        {
-            let content = std::fs::read_to_string(entry.path())
-                .expect("read ts file")
-                .replace("\r\n", "\n");
-            map.insert(name, content);
-        }
-    }
-    map
-}
 
 #[test]
 fn protocol_json_schema_matches_golden() {
@@ -49,36 +21,6 @@ fn protocol_json_schema_matches_golden() {
         committed, generated,
         "protocol.schema.json is out of date; run `cargo run -p sb-protocol --bin gen_protocol`"
     );
-}
-
-#[test]
-fn protocol_typescript_bindings_match_golden() {
-    let committed_dir = repo_root().join("app/src/lib/protocol/generated");
-    let temp_dir = tempfile::Builder::new()
-        .prefix("sb-protocol-ts-test-")
-        .tempdir()
-        .expect("create protocol fixture");
-    export_typescript(temp_dir.path()).expect("export typescript");
-
-    let committed = read_dir_ts_map(&committed_dir);
-    let generated = read_dir_ts_map(temp_dir.path());
-
-    assert!(
-        !generated.is_empty(),
-        "must export generated TypeScript files"
-    );
-    assert_eq!(
-        committed.keys().collect::<Vec<_>>(),
-        generated.keys().collect::<Vec<_>>(),
-        "generated TS file list differs from app/src/lib/protocol/generated/"
-    );
-    for (name, gen_src) in &generated {
-        let com_src = committed.get(name).expect("key checked");
-        assert_eq!(
-            com_src, gen_src,
-            "generated TS file {name} differs; run `cargo run -p sb-protocol --bin gen_protocol`"
-        );
-    }
 }
 
 #[test]

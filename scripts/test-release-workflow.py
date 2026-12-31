@@ -19,7 +19,8 @@ ordered = [
 ]
 assert [index for index in by_id if index in ordered] == ordered
 assert "--no-binary-patching" in by_id["bundle"]["run"]
-assert "--no-bundle" in by_id["build_ui"]["run"]
+assert "cargo build --release --locked -p switchbay-native" in by_id["build_ui"]["run"]
+assert by_id["build_helpers"]["env"] == by_id["build_ui"]["env"]
 assert "--app-version" in by_id["updater_sig"]["run"]
 assert "TAURI_SIGNING_PRIVATE_KEY" in by_id["updater_sig"]["env"]
 assert "latest.json" in by_id["update_feed"]["run"]

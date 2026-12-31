@@ -1,4 +1,4 @@
-//! Integration tests for `switchbay_app_lib::daemon_client` (`U-01`):
+//! Integration tests for `sb_ipc::client` (`U-01`):
 //! auto-spawn (`--started-by ui`), PID & exe path mismatch refusal against `daemon.json`,
 //! JSON-RPC relay, `sb://notify` event relay, binary terminal channels, and reconnect.
 
@@ -10,14 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
+use sb_ipc::client::{DaemonBridge, DaemonMetadataFile, DaemonUiConfig, UiClientError};
 use sb_ipc::frame::Frame;
 use sb_ipc::pipe::{ConnectionHandle, NamedPipeServerListener, RpcHandler, ServerConfig};
 use sb_ipc::security::{create_dir_user_only, current_user_sid, write_file_user_only};
 use sb_protocol::{JsonRpcError, PROTOCOL_VERSION, RpcErrorKind};
 use serde_json::{Value, json};
-use switchbay_app_lib::daemon_client::{
-    DaemonBridge, DaemonMetadataFile, DaemonUiConfig, UiClientError,
-};
 use tokio::sync::watch;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{

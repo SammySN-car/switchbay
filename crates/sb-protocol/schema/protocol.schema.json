@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ProtocolSchemaBundle",
-  "description": "Root bundle containing every Switchbay IPC type for JSON Schema and TypeScript generation.",
+  "description": "Root bundle containing every Switchbay IPC type for JSON Schema generation.",
   "type": "object",
   "properties": {
     "agentId": {

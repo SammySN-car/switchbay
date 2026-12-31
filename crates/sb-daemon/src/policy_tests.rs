@@ -77,7 +77,7 @@ fn shipped_rust_sources() -> Vec<PathBuf> {
         }
     }
     source_files(
-        &root.join("app").join("src-tauri").join("src"),
+        &root.join("app").join("native").join("src"),
         &["rs"],
         &mut files,
     );
@@ -386,7 +386,11 @@ fn policy_ui_login_wording_and_readme_disclaimer() {
     let root = repo_root();
     // NFR-023: "Open <CLI> to sign in", never "Sign in with <vendor>".
     let mut ui = Vec::new();
-    source_files(&root.join("app").join("src"), &["svelte", "ts"], &mut ui);
+    source_files(
+        &root.join("app").join("native").join("src"),
+        &["rs"],
+        &mut ui,
+    );
     let mut has_open_label = false;
     for path in &ui {
         let text = fs::read_to_string(path).expect("read UI source");

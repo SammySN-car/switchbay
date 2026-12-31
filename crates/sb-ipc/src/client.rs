@@ -169,7 +169,7 @@ impl DaemonBridge {
         *guard = Some(cb);
     }
 
-    /// Registers a raw binary stream callback (`tauri::ipc::Channel<Vec<u8>>` adapter) for `stream_id`.
+    /// Registers a raw binary stream callback for `stream_id`.
     pub async fn open_term_channel(&self, stream_id: u32, cb: TerminalFrameCallback) {
         let mut sinks = self.term_sinks.lock().await;
         sinks.insert(stream_id, cb);
@@ -684,7 +684,7 @@ async fn dispatch_term_binary(
 ) {
     let cb = sinks.lock().await.get(&stream_id).cloned();
     if let Some(handler) = cb {
-        // Packet format passed across `tauri::ipc::Channel<Vec<u8>>`:
+        // Packet format handed to the callback:
         // `[tag: u8 (0x10=output, 0x13=snapshot), seq: u64 LE, ...vt_bytes]`.
         let mut packet = Vec::with_capacity(9 + bytes.len());
         packet.push(kind_tag);

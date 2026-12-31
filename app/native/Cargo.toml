@@ -9,6 +9,10 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "Switchbay"
+path = "src/main.rs"
+
 [dependencies]
 base64 = { workspace = true }
 minisign-verify = "=0.3.0"

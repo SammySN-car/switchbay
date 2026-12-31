@@ -26,6 +26,7 @@ Assert-StepOrder $post @('${If} $UpdateMode != 1', 'DeleteRegValue HKCU',
   '${If} ${Silent}', '${un.GetParameters}', '"/PURGE"', '${IfNot} ${Errors}',
   'RMDir /r "$LOCALAPPDATA\Switchbay"', '${ElseIf}', 'MessageBox',
   'RMDir /r "$LOCALAPPDATA\Switchbay"', 'SetErrorLevel 0')
-$app = Get-Content -Raw -LiteralPath (Join-Path $root 'app/src-tauri/src/lib.rs')
-Assert-StepOrder $app @('fn shutdown_for_uninstall(', 'if force {', '"session.list"', '"session.stop"', '"daemon.shutdown"')
+$app = Get-Content -Raw -LiteralPath (Join-Path $root 'app/native/src/uninstall.rs')
+Assert-StepOrder $app @('fn stop_daemon(', 'if force && !stop_sessions(', '"daemon.shutdown"',
+  'fn stop_sessions(', '"session.list"', '"session.stop"')
 Write-Output 'Verified graceful stop before forced shutdown, purge, update protection and the success exit code.'

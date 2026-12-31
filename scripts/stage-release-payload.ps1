@@ -7,7 +7,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $release = (Resolve-Path -LiteralPath $ReleaseDir).Path
 $console = Join-Path $repo '.cache\conpty\1.25.261109001\x64'
 $pins = Get-Content -Raw -LiteralPath (Join-Path $console 'payload-manifest.json') | ConvertFrom-Json
-$config = Get-Content -Raw -LiteralPath (Join-Path $repo 'app\src-tauri\tauri.conf.json') | ConvertFrom-Json
+$config = Get-Content -Raw -LiteralPath (Join-Path $repo 'app\native\tauri.conf.json') | ConvertFrom-Json
 $stage = Join-Path $release 'switchbay-payload'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $hashes = [ordered]@{}
