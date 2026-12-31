@@ -21,7 +21,7 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ### UI-R4 — Handoffs, timeline, profiles, inventory, settings and diagnostics in the native window
 
-- **Spec references.** [09](09-monitor-ui.md) §3, §6, §7, [08](08-handoff.md) §3, [10](10-profiles-accounts.md), [12](12-inventory.md).
+- **Spec references.** [09](09-monitor-ui.md) §3, §6, §7, [08](08-handoff.md) §3, [11](11-quota-inventory-profiles.md).
 - **Current behavior.** The native window hands tasks over, follows a session's timeline, and edits profiles, presets and settings.
 - **Settings.** Only changed values are sent to the daemon. The theme and the shortcuts are kept in `<data>\ui.json`, because no other client needs them.
 - **Screen reader mode.** Has no setting. The window always describes itself to screen readers.
