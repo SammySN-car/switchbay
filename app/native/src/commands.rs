@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::app::{App, Dialog, Screen};
+use crate::chat::Site;
+use crate::context::Size;
 use crate::keys;
 use crate::settings::Tab;
+use crate::shell::Order;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
@@ -37,6 +40,13 @@ pub enum Action {
     Bigger,
     Smaller,
     ResetSize,
+    ClaudeChat,
+    ChatGptChat,
+    CopyScreen,
+    CopyProject,
+    CopySmallProject,
+    CopyLargeProject,
+    Quit,
 }
 
 /// Chords that work everywhere, and those a terminal has for itself.
@@ -96,6 +106,25 @@ const COMMANDS: &[(Action, &str, bool)] = &[
     (Action::Smaller, "Smaller terminal text", false),
     (Action::ResetSize, "Reset the terminal text size", false),
     (Action::FullScreen, "Full screen on or off", false),
+    (Action::ClaudeChat, "Open Claude chat", false),
+    (Action::ChatGptChat, "Open ChatGPT chat", false),
+    (Action::CopyScreen, "Copy this screen for a chat", true),
+    (
+        Action::CopyProject,
+        "Copy project context for a chat, about 15k tokens",
+        true,
+    ),
+    (
+        Action::CopySmallProject,
+        "Copy a small project context, about 4k tokens",
+        true,
+    ),
+    (
+        Action::CopyLargeProject,
+        "Copy a large project context, about 60k tokens",
+        true,
+    ),
+    (Action::Quit, "Quit Switchbay and end its sessions", false),
 ];
 
 /// Commands whose shortcut a person can change.
@@ -213,6 +242,9 @@ impl App {
             Action::Bigger => self.set_font_size(self.font_size() + 1.0),
             Action::Smaller => self.set_font_size(self.font_size() - 1.0),
             Action::ResetSize => self.zoom = 0.0,
+            Action::ClaudeChat => self.shell.send(Order::Chat(Site::Claude)),
+            Action::ChatGptChat => self.shell.send(Order::Chat(Site::ChatGpt)),
+            Action::Quit => self.quit(tx),
             Action::Stop
             | Action::Seen
             | Action::HandOff
@@ -221,7 +253,11 @@ impl App {
             | Action::CopyOrInterrupt
             | Action::Copy
             | Action::Paste
-            | Action::Find => {
+            | Action::Find
+            | Action::CopyScreen
+            | Action::CopyProject
+            | Action::CopySmallProject
+            | Action::CopyLargeProject => {
                 if let Some(id) = open {
                     self.run_in(action, &id, tx);
                 }
@@ -258,6 +294,10 @@ impl App {
                 });
             }
             Action::Find => self.open_find(id, tx),
+            Action::CopyScreen => self.copy_screen(id),
+            Action::CopyProject => self.describe(id, Size::Standard),
+            Action::CopySmallProject => self.describe(id, Size::Small),
+            Action::CopyLargeProject => self.describe(id, Size::Large),
             _ => self.run(action, tx),
         }
     }

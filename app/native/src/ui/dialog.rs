@@ -7,6 +7,7 @@ use super::form::switch;
 use super::parts::{Look, button, icon_button};
 use super::{Page, accounts, handoff, icons, launch, palette, presets};
 use crate::app::{App, Dialog, Notice};
+use crate::model::agent_label;
 use crate::theme::{BODY, CONTROL, PANEL, TITLE, Theme};
 
 pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
@@ -65,6 +66,23 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
                 .to_owned(),
             "Start and check",
         ),
+        Dialog::Quit => {
+            extra = Some(running(app, page));
+            (
+                "Quit Switchbay and end these sessions?".to_owned(),
+                "Closing the window instead keeps them running.".to_owned(),
+                "End and quit",
+            )
+        }
+        Dialog::Restart => {
+            extra = Some(running(app, page));
+            (
+                "Restart to finish the update?".to_owned(),
+                "These sessions end first. You can resume the ones that support it right after."
+                    .to_owned(),
+                "End and restart",
+            )
+        }
         Dialog::Paste { text, .. } => (
             "Paste this much text?".to_owned(),
             format!(
@@ -94,6 +112,8 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
             | Dialog::DeletePackage { .. }
             | Dialog::RemoveProfile { .. }
             | Dialog::RemovePreset { .. }
+            | Dialog::Quit
+            | Dialog::Restart
     ) {
         no = no.autofocus();
     } else {
@@ -111,6 +131,36 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
         .children(extra)
         .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
     over(page, card)
+}
+
+/// The sessions an answer would end.
+fn running(app: &App, page: &Page) -> El {
+    let t = &page.t;
+    let names = app.model.live().into_iter().enumerate().map(|(n, s)| {
+        row()
+            .key(format!("dialog-session-{n}"))
+            .w_full()
+            .gap(12.0)
+            .justify_between()
+            .child(
+                text(s.name.clone())
+                    .font(BODY)
+                    .color(t.text)
+                    .shrink()
+                    .max_lines(1),
+            )
+            .child(text(agent_label(s.agent)).font(BODY).color(t.muted))
+    });
+    // A flood of sessions must not push the answers off the screen.
+    col()
+        .key("dialog-sessions")
+        .w_full()
+        .gap(8.0)
+        .children(names.take(8).collect::<Vec<_>>())
+        .children((app.model.live().len() > 8).then(|| {
+            let more = format!("and {} more", app.model.live().len() - 8);
+            text(more).font(BODY).color(t.muted)
+        }))
 }
 
 fn tell(t: &Theme, report: bool) -> El {

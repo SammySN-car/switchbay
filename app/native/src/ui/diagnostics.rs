@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use rune::{El, col, icon, row, text};
+use rune::{El, LiveRegion, col, icon, row, text};
 use sb_protocol::{
     AgentInfo, AgentSupport, FootprintAttribution, FootprintChangeKind, FootprintResult,
     FootprintVerdict, SelfCheckStatus,
@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::diagnostics::{Check, checks};
 use crate::model::ago;
 use crate::theme::{BODY, LABEL, MONO, Theme};
+use crate::updates::Update;
 
 pub fn tiles(app: &App, page: &Page) -> Vec<El> {
     vec![
@@ -55,6 +56,49 @@ fn about(app: &App, page: &Page) -> El {
         .child(titled(t, "About", ""))
         .child(facts(t, lines))
         .children(upgrade)
+        .child(newer(app, page))
+}
+
+/// What is known about newer versions, and the way to one.
+fn newer(app: &App, page: &Page) -> El {
+    let t = &page.t;
+    let busy = matches!(app.update, Update::Checking | Update::Installing(_));
+    let (words, notes) = match &app.update {
+        _ if !app.checks_updates() => ("Checking for updates is off in the settings.".into(), None),
+        Update::Unknown => ("Not checked for updates yet.".into(), None),
+        Update::Checking => ("Looking for a newer version.".into(), None),
+        Update::Latest => ("This is the latest version.".into(), None),
+        Update::Unreachable(why) => (format!("No update information. {why}"), None),
+        Update::Ready(new) => (
+            format!("Version {} is available.", new.version),
+            Some(new.notes.clone()),
+        ),
+        Update::Installing(new) => (format!("Downloading version {}.", new.version), None),
+    };
+    let action = if matches!(app.update, Update::Ready(_)) {
+        button(t, "about-install", "Install", &Look::Primary, |app, _| {
+            app.install_update();
+        })
+    } else {
+        let check = button(t, "about-check", "Check now", &Look::Secondary, |app, _| {
+            app.check_update();
+        });
+        enabled(check, app.checks_updates() && !busy).busy(busy)
+    };
+    let words = text(words).font(BODY).color(t.text).wrap();
+    let line = row()
+        .w_full()
+        .gaps(12.0, 24.0)
+        .flex_wrap()
+        .center_y()
+        .child(words.live_region(LiveRegion::Polite).w(260.0).grow(1.0))
+        .child(action);
+    let notes = notes.filter(|notes| !notes.trim().is_empty());
+    let notes = notes.map(|notes| {
+        let notes = text(notes).font(BODY).color(t.muted);
+        notes.wrap().wrap_anywhere().max_lines(12)
+    });
+    col().w_full().gap(8.0).child(line).children(notes)
 }
 
 /// A tile's title with what can be done beside it.

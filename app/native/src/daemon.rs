@@ -67,7 +67,7 @@ impl Link {
 }
 
 #[cfg(windows)]
-pub use live::connect;
+pub use live::{connect, ships};
 
 #[cfg(windows)]
 mod live {
@@ -110,9 +110,14 @@ mod live {
     /// The daemon's files as this build shipped them, or nothing in a developer's own build.
     const PAYLOAD: &str = include_str!(concat!(env!("OUT_DIR"), "/switchbay-payload.json"));
 
+    /// Whether a daemon came with this build.
+    pub fn ships() -> bool {
+        !PAYLOAD.is_empty()
+    }
+
     /// Puts the daemon that came with this window where it runs from (SC-H08).
     fn install_daemon() -> Result<(), String> {
-        if PAYLOAD.is_empty() {
+        if !ships() {
             return Ok(());
         }
         let shipped = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -230,27 +235,8 @@ mod live {
         }
     }
 
-    /// Hands over to the daemon that came with this window when an older one is running. One with
-    /// live sessions stays: it takes over the next time nothing runs.
-    async fn upgrade(bridge: &DaemonBridge) {
-        let Ok(running) = bridge.rpc("daemon.ping", serde_json::json!({})).await else {
-            return;
-        };
-        let older = running["version"]
-            .as_str()
-            .is_some_and(|version| crate::model::older(version, env!("CARGO_PKG_VERSION")));
-        if older && !PAYLOAD.is_empty() {
-            let params = serde_json::json!({ "force": false, "reason": "upgrade" });
-            let _ = bridge.rpc("daemon.shutdown", params).await;
-            sleep(CHECK_EVERY).await;
-        }
-    }
-
     async fn keep_connected(bridge: Arc<DaemonBridge>, window: AppHandle<App>) {
         let mut known = None;
-        if bridge.ensure_connected().await.is_ok() {
-            upgrade(&bridge).await;
-        }
         loop {
             let wait = match bridge.ensure_connected().await {
                 Ok(()) => {

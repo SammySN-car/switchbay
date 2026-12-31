@@ -326,6 +326,15 @@ pub fn banners() -> Vec<sb_protocol::DaemonNoticeNotification> {
     }]))
 }
 
+pub fn release() -> crate::updates::Release {
+    crate::updates::Release {
+        version: "0.3.0".into(),
+        notes: "Sessions start faster, and the inbox keeps its place.".into(),
+        url: String::new(),
+        signature: String::new(),
+    }
+}
+
 /// How a session ended that ran when the daemon stopped.
 pub fn lost() -> sb_protocol::SessionExitInfo {
     parse(json!({ "code": null, "reason": "daemon_lost", "at": 1 }))

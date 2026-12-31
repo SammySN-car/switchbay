@@ -4,10 +4,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod accounts;
+mod alerts;
 mod app;
 mod approvals;
 mod banner;
+mod chat;
 mod commands;
+mod context;
 mod daemon;
 mod diagnostics;
 mod handoff;
@@ -21,10 +24,14 @@ mod presets;
 #[cfg(any(test, debug_assertions))]
 mod sample;
 mod settings;
+mod shell;
 mod term;
 mod theme;
 mod timeline;
 mod ui;
+#[cfg(windows)]
+mod uninstall;
+mod updates;
 
 use rune::{App as Window, AppSpec, Titlebar};
 
@@ -114,6 +121,14 @@ const SCENES: &[Scene] = &[
         for session in app.model.sessions.iter_mut().filter(|s| !s.live).take(3) {
             session.exit = Some(sample::lost());
         }
+        app.update = updates::Update::Ready(sample::release());
+    }),
+    ("update-dark", |app| {
+        scene(app, Choice::Dark, None);
+        app.update = updates::Update::Ready(sample::release());
+        app.renewal = updates::Renewal::Asked;
+        app.model.info["daemonVersion"] = "0.1.0".into();
+        app.dialog = Some(Dialog::Restart);
     }),
     ("palette-dark", |app| {
         scene(app, Choice::Dark, Some("ses_01"));
@@ -216,24 +231,65 @@ fn main() {
         min_size: Some((360.0, 480.0)),
         scenes: SCENES,
         on_key: Some(App::shortcut),
+        poll: Some(App::poll),
         ..AppSpec::new("Switchbay", (1280.0, 820.0), App::default, ui::view)
     };
     let window = Window::new(spec)
         .titlebar(Titlebar::new(ui::BAR))
         .on_focus(|app, foreground, _| app.focused(foreground))
         .on_ime(ui::typed);
-    // Scenes show sample sessions, so they leave the daemon alone.
     #[cfg(windows)]
-    let window = if cfg!(debug_assertions) && std::env::args().any(|arg| arg == "--scene") {
-        window
-    } else {
-        let handle = window.handle();
-        window.init(move || {
-            let mut app = App::linked(daemon::connect(handle));
-            let folder = sb_ipc::client::resolve_default_data_dir();
-            app.prefs = prefs::Prefs::read(folder.join("ui.json"));
-            app
-        })
+    let window = match on_windows(window) {
+        Ok(window) => window,
+        Err(code) => std::process::exit(code),
     };
     window.run();
+}
+
+/// Ties the window to its daemon, tray and saved place, or does what its arguments ask for
+/// instead and ends with an exit code.
+#[cfg(windows)]
+fn on_windows(window: Window<App>) -> Result<Window<App>, i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |name: &str| args.iter().any(|arg| arg == name);
+    // Scenes show sample sessions, so they leave the daemon alone.
+    if cfg!(debug_assertions) && has("--scene") {
+        return Ok(window);
+    }
+    if has("--shutdown-daemon") {
+        return Err(uninstall::stop_daemon(has("--force")));
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--chat") {
+        let site = args.get(at + 1).and_then(|name| chat::Site::named(name));
+        return Err(site.map_or(2, |site| i32::from(chat::open(site).is_err())));
+    }
+    if !rune::single_instance(shell::APP_ID) {
+        return Err(0);
+    }
+    shell::introduce();
+    rune::set_app_icon_resource(1);
+    let folder = sb_ipc::client::resolve_default_data_dir();
+    let prefs = prefs::Prefs::read(folder.join("ui.json"));
+    let window = match prefs.window {
+        Some(at) => window.window_placement(at.into()),
+        None => window,
+    };
+    let window = window
+        .on_placement(|app, at, _| {
+            app.moved(at);
+            false
+        })
+        .on_quit(|app, _| app.remember());
+    let handle = window.handle();
+    Ok(window.init(move || App {
+        link: daemon::connect(handle.clone()),
+        shell: shell::start(handle),
+        renewal: if daemon::ships() {
+            updates::Renewal::Due
+        } else {
+            updates::Renewal::Never
+        },
+        prefs,
+        ..App::default()
+    }))
 }

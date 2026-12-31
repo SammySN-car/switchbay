@@ -10,14 +10,28 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+base64 = { workspace = true }
+minisign-verify = "=0.3.0"
 rune = { workspace = true }
 sb-config = { path = "../../crates/sb-config" }
 sb-protocol = { path = "../../crates/sb-protocol" }
+sb-store = { path = "../../crates/sb-store" }
 sb-vt = { path = "../../crates/sb-vt" }
+semver = "=1.0.28"
 serde = { workspace = true }
 serde_json = { workspace = true }
+url = "=2.5.9"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[build-dependencies]
+rune-update = { workspace = true, features = ["win-resources"] }
 
 # The daemon and its named pipe exist on Windows only. Elsewhere the window draws samples.
 [target.'cfg(windows)'.dependencies]
+rune-notify = { workspace = true }
 sb-ipc = { path = "../../crates/sb-ipc" }
+tao = { version = "=0.38.0", default-features = false, features = ["rwh_06"] }
 tokio = { workspace = true }
+wry = { version = "=0.58.2", default-features = false }

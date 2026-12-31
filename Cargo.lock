@@ -733,7 +733,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3645,6 +3645,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=04a5e74c69afd775953856a795c2a9fa5dd2139c#04a5e74c69afd775953856a795c2a9fa5dd2139c"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rune-objc"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=04a5e74c69afd775953856a795c2a9fa5dd2139c#04a5e74c69afd775953856a795c2a9fa5dd2139c"
@@ -3972,6 +3985,11 @@ source = "git+https://github.com/anomalyco/rune?rev=04a5e74c69afd775953856a795c2
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=04a5e74c69afd775953856a795c2a9fa5dd2139c#04a5e74c69afd775953856a795c2a9fa5dd2139c"
 
 [[package]]
 name = "rune-vector"
@@ -4983,14 +5001,24 @@ dependencies = [
 name = "switchbay-native"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
+ "minisign-verify",
  "rune",
+ "rune-notify",
+ "rune-update",
  "sb-config",
  "sb-ipc",
  "sb-protocol",
+ "sb-store",
  "sb-vt",
+ "semver",
  "serde",
  "serde_json",
+ "tao",
+ "tempfile",
  "tokio",
+ "url",
+ "wry",
 ]
 
 [[package]]
