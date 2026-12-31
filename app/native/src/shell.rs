@@ -123,7 +123,7 @@ mod live {
                 });
                 if let Err(error) = opened {
                     window.update(move |app, _| {
-                        app.warn(format!("The chat window did not open: {error}"))
+                        app.warn(format!("The chat window did not open: {error}"));
                     });
                 }
             }
