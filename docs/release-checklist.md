@@ -240,7 +240,7 @@ Automated re-check, 2026-12-13 (web search; the three registers above need JavaS
 
 Summary of the hand search (2026-12-13; not legal advice): no "Switchbay" or "Switch bay" mark in any of the three registers. The closest live mark in classes 9/42 is SWITCHBASE (US, registered 2026-11-03). Two other things to weigh: the unregistered prior use by SwitchBay B.V. (switchbay.com), and the generic switchgear meaning.
 
-Decision (go / rename / ask counsel): ___ (maintainer)
+Decision (go / rename / ask counsel): **go** (2026-12-31, maintainer). The name stays Switchbay. Known risks accepted: SWITCHBASE (Switchbase, Inc., classes 9/42, one letter off) and unregistered prior use by SwitchBay B.V. (switchbay.com, retail). If either party objects, the fallback is a rename; see §5.2 for the names still to reserve.
 
 ### 5.2 Name reservation
 
