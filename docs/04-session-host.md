@@ -315,3 +315,23 @@ All tests run against both hosts in CI (inbox and the pinned OpenConsole, VT-01/
 - IT-PTY-08 throughput 200 MB without loss (checksum).
 - IT-PTY-09 Ctrl+Break helper (port of `spikes/ctrl-break/s11.ps1`): CTRL_BREAK and CTRL_C via group 0 arrive as SIGBREAK/SIGINT, direct and through the shim; the helper exits 0.
 - IT-PTY-10 stdio isolation: with the daemon's stdout redirected, child output appears only in the pseudoconsole.
+
+## 15. Agents inside WSL
+
+An agent can run inside a WSL 2 distribution. The session's folder says so: a `cwd` of the form `\\wsl.localhost\<distribution>\…` (or `\\wsl$\…`) starts the agent in that distribution, and any other folder starts it on Windows. The daemon, its pipe, the terminal host and every file Switchbay keeps stay on Windows.
+
+- **Start.** ConPTY hosts `%SystemRoot%\System32\wsl.exe -d <distribution> --cd <Linux path> --exec <command>`. The command and its arguments are passed one by one, never through a shell. Ending `wsl.exe` ends the Linux processes it started.
+- **Finding agents.** A short probe runs in the user's login shell and reports the home folder and the path and version of each known command. It runs when the user chooses a distribution or starts a session there, never in the background, because it starts the distribution. Distributions are listed from the registry, which starts nothing. Those of Docker Desktop and Rancher Desktop are left out.
+- **Hooks.** The relay is the same `switchbay-hook.exe`, started from Linux through WSL's Windows interop and reached under the distribution's Windows drive mount. When interop or the mount is off, the session runs without hooks and its status comes from the terminal's title and screen.
+- **Environment.** `WSLENV` carries only the variables Switchbay sets for the session and those the profile keeps or defines. Paths are translated on the way.
+- **Profiles.** A profile's own config directories stay on Windows and the agent reaches them through the drive mount. The default profile uses the agent's own directory in the Linux home.
+- **git.** Status and worktree commands run as `git` inside the distribution, so the files have Linux owners and line endings.
+
+| In WSL | Behavior |
+|---|---|
+| Claude Code | Hooks, inbox approvals and handoffs as on Windows. A `statusLine` the user has in Linux is kept, and quota is then not read |
+| Codex CLI | Hooks. No app-server, so approvals are answered in the terminal |
+| Antigravity CLI, Gemini CLI | Status from title and screen |
+| Gemini CLI | Cannot start in a new worktree |
+| Folders under `/mnt/` | Refused, because Windows cannot open them under `\\wsl.localhost`. Such a project is on a Windows drive: run the agent on Windows |
+| Inventory, footprint check | Cover Windows only |

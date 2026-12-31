@@ -42,10 +42,7 @@ pub fn view(app: &App, page: &Page) -> El {
             "New session",
             "Start an agent in a folder. Its terminal stays a normal terminal.",
         ))
-        .children(
-            (!app.model.distros.is_empty()).then(|| named(t, "Run on", place(app, page), None)),
-        )
-        .child(named(t, "Agent", agents(app, page), None))
+        .child(start(app, page))
         .children(
             (kind == Some(AgentId::Gemini)).then(|| text(GEMINI).font(BODY).color(t.muted).wrap()),
         )
@@ -129,6 +126,18 @@ fn foot(app: &App, t: &Theme) -> El {
                 .child(cancel)
                 .child(enabled(start, !form.busy)),
         )
+}
+
+fn start(app: &App, page: &Page) -> El {
+    let t = &page.t;
+    let half = |control: El| control.grow(1.0).min_w(200.0);
+    let place = (!app.model.distros.is_empty()).then(|| place(app, page));
+    row()
+        .w_full()
+        .gaps(20.0, 16.0)
+        .flex_wrap()
+        .children(place.map(|place| half(named(t, "Run on", place, None))))
+        .child(half(named(t, "Agent", agents(app, page), None)))
 }
 
 /// Windows or a WSL distribution. The folder says which.

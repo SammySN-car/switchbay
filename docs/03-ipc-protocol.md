@@ -545,6 +545,13 @@ interface FootprintResult { checkId: string; profileId: string; at: number; base
 
 Params `{ includeLogs: boolean; includeConfig: boolean }` → `{ text: string }`: versions, OS build, agent table, capability flags, last 200 log lines (redacted), config (redacted). The UI puts it on the clipboard; nothing is uploaded (D3).
 
+### 6.27 WSL ([04 §15](04-session-host.md#15-agents-inside-wsl))
+
+- `wsl.list` `{}` → `{ distributions: { name: string; isDefault: boolean }[] }`, the default one first. Empty without WSL. Starts nothing.
+- `wsl.inspect` `{ name: string }` → `{ home: string; agents: AgentInfo[] }`. `home` is the home folder as a Windows path (`\\wsl.localhost\…`). Starts the distribution, which can take up to a minute. Fails with `-32099` when it cannot start.
+
+`session.launch` takes such a folder as `cwd`.
+
 ## 7. Notifications (daemon → client)
 
 Sent only for subscribed topics.
