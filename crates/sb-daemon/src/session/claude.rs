@@ -136,6 +136,23 @@ fn merge(base: &mut Value, new: &Value) {
     }
 }
 
+/// Whether the user has told Claude to trust the folder. Claude keeps that inside a configured
+/// folder, but beside the default one.
+fn trusted(home: Option<&Path>, own: Option<&Path>, cwd: &Path, linux: Option<&Place>) -> bool {
+    if home.is_some_and(|p| same_path(p, cwd)) {
+        return false;
+    }
+    let trust = own.or(home).and_then(|p| read(&p.join(".claude.json")));
+    let projects = trust.as_ref().and_then(|t| t["projects"].as_object());
+    projects.is_some_and(|projects| {
+        projects.iter().any(|(key, value)| {
+            let folder = linux.map_or_else(|| PathBuf::from(key), |place| place.windows(key));
+            value["hasTrustDialogAccepted"] == true
+                && cwd.ancestors().any(|p| same_path(p, &folder))
+        })
+    })
+}
+
 impl Policy {
     /// `linux` is the folder's distribution when the agent runs in one; `env` then names the home
     /// folder there.
@@ -145,7 +162,6 @@ impl Policy {
         version: Option<(u64, u64, u64)>,
         linux: Option<&Place>,
     ) -> Self {
-        let home = env.get("USERPROFILE").map(PathBuf::from);
         let config = config_dir(env);
         let managed_dir = linux.map_or_else(
             || PathBuf::from(r"C:\Program Files\ClaudeCode"),
@@ -197,24 +213,9 @@ impl Policy {
         if linux.is_some() && sources.iter().any(|s| s["statusLine"].is_object()) {
             effective["disableStatuslineInjection"] = Value::Bool(true);
         }
-        // Claude keeps this file inside a configured folder, but beside the default one.
-        let trust = env
-            .get("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| home.clone())
-            .and_then(|p| read(&p.join(".claude.json")));
-        let trusted = !home.as_deref().is_some_and(|p| same_path(p, cwd))
-            && trust
-                .as_ref()
-                .and_then(|trust| trust["projects"].as_object())
-                .is_some_and(|projects| {
-                    projects.iter().any(|(key, value)| {
-                        let folder =
-                            linux.map_or_else(|| PathBuf::from(key), |place| place.windows(key));
-                        value["hasTrustDialogAccepted"] == true
-                            && cwd.ancestors().any(|p| same_path(p, &folder))
-                    })
-                });
+        let folder = |name| env.get(name).map(Path::new);
+        let (home, own) = (folder("USERPROFILE"), folder("CLAUDE_CONFIG_DIR"));
+        let trusted = trusted(home, own, cwd, linux);
         let injection = if version.is_none_or(|v| v < (2, 1, 257)) {
             Injection::None
         } else if managed["disableSideloadFlags"] == true {
@@ -350,4 +351,31 @@ fn same_path(left: &Path, right: &Path) -> bool {
             .to_ascii_lowercase()
     };
     normalize(left) == normalize(right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_is_read_beside_the_default_folder_and_inside_a_configured_one() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (home, own) = (temp.path().join("home"), temp.path().join("own"));
+        let project = home.join("project");
+        let trust = |folder: &Path| {
+            let key = project.to_string_lossy();
+            let file =
+                json!({ "projects": { (key.as_ref()): { "hasTrustDialogAccepted": true } } });
+            std::fs::create_dir_all(folder).expect("folder");
+            std::fs::write(folder.join(".claude.json"), file.to_string()).expect("file");
+        };
+        trust(&home.join(".claude"));
+        assert!(!trusted(Some(&home), None, &project, None));
+        trust(&home);
+        assert!(trusted(Some(&home), None, &project.join("src"), None));
+        assert!(!trusted(Some(&home), None, &home, None));
+        assert!(!trusted(Some(&home), Some(&own), &project, None));
+        trust(&own);
+        assert!(trusted(Some(&home), Some(&own), &project, None));
+    }
 }
