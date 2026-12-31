@@ -6,7 +6,9 @@ use rune::{TextEdit, Tx};
 use sb_protocol::{DaemonNoticeNotification, NoticeLevel, TermClosedNotification};
 use serde_json::{Value, json};
 
+use crate::approvals::{Desk, request_key};
 use crate::daemon::{Answer, Ask, Failure, Link, Stream};
+use crate::launch::Launch;
 use crate::model::Model;
 use crate::pane::{Feed, Find, Mode, Pane};
 use crate::theme::Choice;
@@ -14,6 +16,8 @@ use crate::theme::Choice;
 /// What the daemon serves one connection, less room for the session a person opens.
 const MOST_THUMBNAILS: usize = 24;
 const THUMBNAIL_SIZE: (u16, u16) = (120, 30);
+/// How many sessions fit side by side.
+pub const MOST_BESIDE: usize = 4;
 const NOTICE_MS: i64 = 10_000;
 /// A paste longer than this asks first. The character count is a setting.
 const PASTE_CHARS: u64 = 5000;
@@ -23,6 +27,7 @@ const PASTE_LINES: usize = 50;
 pub enum Screen {
     #[default]
     Fleet,
+    Inbox,
     Session(String),
 }
 
@@ -33,8 +38,10 @@ pub struct Notice {
     pub until: i64,
 }
 
-/// A question the window waits on.
+/// What holds the window until it is answered or closed.
 pub enum Dialog {
+    Launch,
+    Palette,
     Paste { session: String, text: String },
     Stop { session: String },
 }
@@ -48,8 +55,16 @@ pub struct App {
     pub nav_open: bool,
     pub notice: Option<Notice>,
     pub dialog: Option<Dialog>,
-    /// What is typed into the find bar.
-    pub query: TextEdit,
+    /// The control whose list is open, by its key.
+    pub menu: Option<String>,
+    /// What is typed into each field, by the field's key.
+    pub fields: HashMap<String, TextEdit>,
+    /// The sessions side by side, in order. The open one has the keyboard. Empty for just one.
+    pub split: Vec<String>,
+    pub desk: Desk,
+    pub launch: Launch,
+    /// The marked line in the command palette.
+    pub pick: usize,
     /// Points added to the terminal's font size setting.
     pub zoom: f32,
     pub link: Link,
@@ -69,8 +84,15 @@ pub fn now() -> i64 {
         .unwrap_or_default()
 }
 
+/// What the key of every terminal starts with. The session's id follows.
+pub const TERMINAL: &str = "terminal-";
+
 pub fn terminal_key(session: &str) -> String {
-    format!("terminal-{session}")
+    format!("{TERMINAL}{session}")
+}
+
+pub fn find_key(session: &str) -> String {
+    format!("find-{session}")
 }
 
 impl App {
@@ -84,13 +106,35 @@ impl App {
         }
     }
 
+    /// What a person typed into a field, without the space around it.
+    pub fn written(&self, field: &str) -> String {
+        let text = self.fields.get(field).map_or("", |f| f.text.as_str());
+        text.trim().to_owned()
+    }
+
+    pub fn write(&mut self, field: &str, text: &str) {
+        self.fields.insert(field.into(), TextEdit::new(text));
+    }
+
     pub fn go(&mut self, screen: Screen, tx: &mut Tx) {
         self.screen = screen;
         self.nav_open = false;
+        self.menu = None;
+        self.settle();
+        if self.screen == Screen::Inbox {
+            let first = self
+                .shown_requests(now())
+                .first()
+                .map(|a| request_key(&a.approval_id));
+            if let Some(first) = first {
+                tx.focus_when_shown(first, false);
+            }
+        }
         if let Some(id) = self.open_session().map(str::to_owned) {
             tx.focus_when_shown(terminal_key(&id), false);
-            let query = self.model.panes.get(&id).and_then(|p| p.find.as_ref());
-            self.query = TextEdit::new(query.map_or("", |f| f.query.as_str()));
+            if !self.split.contains(&id) {
+                self.split.clear();
+            }
             let news = self.model.session(&id).filter(|s| s.live && !s.state.seen);
             if news.is_some() {
                 self.tell("session.markSeen", json!({ "sessionId": id }));
@@ -103,7 +147,50 @@ impl App {
     pub fn open_session(&self) -> Option<&str> {
         match &self.screen {
             Screen::Session(id) => Some(id),
-            Screen::Fleet => None,
+            Screen::Fleet | Screen::Inbox => None,
+        }
+    }
+
+    /// The sessions on screen: the open one, or it and those beside it.
+    pub fn on_screen(&self) -> Vec<&str> {
+        match self.open_session() {
+            Some(_) if !self.split.is_empty() => self.split.iter().map(String::as_str).collect(),
+            open => open.into_iter().collect(),
+        }
+    }
+
+    /// Shows a session beside the open one.
+    pub fn open_beside(&mut self, id: String, tx: &mut Tx) {
+        let Some(open) = self.open_session().map(str::to_owned) else {
+            return self.go(Screen::Session(id), tx);
+        };
+        if self.split.is_empty() {
+            self.split.push(open);
+        }
+        if !self.split.contains(&id) && self.split.len() < MOST_BESIDE {
+            self.split.push(id.clone());
+        }
+        self.go(Screen::Session(id), tx);
+    }
+
+    /// Takes a session off the screen. It keeps running.
+    pub fn close_beside(&mut self, id: &str, tx: &mut Tx) {
+        self.split.retain(|s| s != id);
+        let open = self.open_session().filter(|open| *open != id);
+        let next = open
+            .map(str::to_owned)
+            .or_else(|| self.split.first().cloned());
+        if self.split.len() < 2 {
+            self.split.clear();
+        }
+        self.go(next.map_or(Screen::Fleet, Screen::Session), tx);
+    }
+
+    /// The person turned to one of the sessions side by side.
+    pub fn turn_to(&mut self, id: &str) {
+        if self.open_session() != Some(id) {
+            self.screen = Screen::Session(id.to_owned());
+            self.tell_focus();
         }
     }
 
@@ -171,16 +258,23 @@ impl App {
             "session.list",
             "approval.list",
             "quota.get",
+            "agents.list",
         ] {
-            self.ask(method, json!({}), move |app, answer, _| match answer {
-                Ok(result) => {
-                    app.model.load(method, result);
-                    app.sync();
-                }
-                Err(failure) => app.warn(failure.message),
-            });
+            self.load(method);
         }
         self.tell_focus();
+    }
+
+    /// Asks for a whole list again.
+    pub fn load(&mut self, method: &'static str) {
+        self.ask(method, json!({}), move |app, answer, _| match answer {
+            Ok(result) => {
+                app.model.load(method, result);
+                app.settle();
+                app.sync();
+            }
+            Err(failure) => app.warn(failure.message),
+        });
     }
 
     pub fn disconnected(&mut self, why: String) {
@@ -212,6 +306,9 @@ impl App {
             }
             _ => self.model.apply(method, params),
         }
+        if method.starts_with("approval.") {
+            self.settle();
+        }
         if !method.starts_with("session.") {
             return;
         }
@@ -219,7 +316,8 @@ impl App {
             .open_session()
             .is_some_and(|id| self.model.session(id).is_none());
         if gone && method == "session.removed" {
-            self.go(Screen::Fleet, tx);
+            let id = self.open_session().unwrap_or_default().to_owned();
+            self.close_beside(&id, tx);
         } else {
             self.sync();
         }
@@ -232,13 +330,13 @@ impl App {
         if self.generation.is_none() {
             return;
         }
-        let wanted: HashMap<String, Mode> = match &self.screen {
-            Screen::Session(id) => HashMap::from([(id.clone(), Mode::Live)]),
-            Screen::Fleet => {
-                let live = self.model.live().into_iter().take(MOST_THUMBNAILS);
-                live.map(|s| (s.session_id.clone(), Mode::Thumbnail))
-                    .collect()
-            }
+        let wanted: HashMap<String, Mode> = if self.screen == Screen::Fleet {
+            let live = self.model.live().into_iter().take(MOST_THUMBNAILS);
+            live.map(|s| (s.session_id.clone(), Mode::Thumbnail))
+                .collect()
+        } else {
+            let open = self.on_screen().into_iter();
+            open.map(|id| (id.to_owned(), Mode::Live)).collect()
         };
         let Model {
             panes, sessions, ..
@@ -404,7 +502,7 @@ impl App {
             Some(Dialog::Stop { session }) => {
                 self.tell("session.stop", json!({ "sessionId": session }));
             }
-            None => {}
+            Some(Dialog::Launch | Dialog::Palette) | None => {}
         }
     }
 
@@ -430,14 +528,16 @@ impl App {
         if pane.find.is_none() {
             pane.find = Some(Find::default());
         }
-        tx.focus_when_shown("find", false);
+        tx.focus_when_shown(find_key(session), false);
     }
 
     pub fn search(&mut self, session: &str) {
+        let query = self.fields.get(&find_key(session));
+        let query = query.map(|f| f.text.clone()).unwrap_or_default();
         if let Some(pane) = self.model.panes.get_mut(session)
             && let Some(find) = &mut pane.find
         {
-            find.query.clone_from(&self.query.text);
+            find.query = query;
             pane.search();
         }
     }
@@ -447,7 +547,7 @@ impl App {
             pane.find = None;
             pane.show_latest();
         }
-        self.query = TextEdit::default();
+        self.fields.remove(&find_key(session));
         tx.focus(terminal_key(session), false);
     }
 }

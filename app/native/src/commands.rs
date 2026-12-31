@@ -8,6 +8,9 @@ use crate::keys;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    New,
+    Inbox,
+    Palette,
     Waiting,
     Fleet,
     Next,
@@ -17,6 +20,7 @@ pub enum Action {
     FullScreen,
     /// A session by its place in the sidebar, from 1.
     Session(usize),
+    Interrupt,
     CopyOrInterrupt,
     Copy,
     Paste,
@@ -29,6 +33,9 @@ pub enum Action {
 /// Chords that work everywhere, and those a terminal has for itself.
 const EVERYWHERE: &[(&str, Action)] = &[
     ("Ctrl+Shift+J", Action::Waiting),
+    ("Ctrl+Shift+N", Action::New),
+    ("Ctrl+Shift+I", Action::Inbox),
+    ("Ctrl+K", Action::Palette),
     ("Ctrl+Shift+F", Action::Fleet),
     ("Ctrl+Tab", Action::Next),
     ("Ctrl+Shift+Tab", Action::Previous),
@@ -49,6 +56,45 @@ const TERMINAL: &[(&str, Action)] = &[
     ("Shift+Insert", Action::Paste),
     ("Ctrl+F", Action::Find),
 ];
+
+/// What the command palette offers, in order, and whether it needs an open session.
+const COMMANDS: &[(Action, &str, bool)] = &[
+    (Action::New, "New session", false),
+    (Action::Waiting, "Go to the next session that waits", false),
+    (Action::Inbox, "Open the inbox", false),
+    (Action::Fleet, "Show all sessions", false),
+    (Action::Next, "Next session", false),
+    (Action::Previous, "Previous session", false),
+    (Action::Seen, "Mark this session as seen", true),
+    (Action::Interrupt, "Interrupt this session", true),
+    (Action::Stop, "Stop this session", true),
+    (Action::Find, "Find in this terminal", true),
+    (Action::Copy, "Copy the selection", true),
+    (Action::Paste, "Paste into this terminal", true),
+    (Action::Bigger, "Larger terminal text", false),
+    (Action::Smaller, "Smaller terminal text", false),
+    (Action::ResetSize, "Reset the terminal text size", false),
+    (Action::FullScreen, "Full screen on or off", false),
+];
+
+/// The first chord that does this, to show beside its name.
+pub fn chord_of(action: Action) -> Option<String> {
+    if let Action::Session(nth @ 1..=9) = action {
+        return Some(format!("Ctrl+Shift+{nth}"));
+    }
+    let mut known = EVERYWHERE.iter().chain(TERMINAL);
+    let known = known.find(|(_, a)| *a == action);
+    known.map(|(chord, _)| (*chord).to_owned())
+}
+
+/// Whether the letters of `query` appear in `name` in that order.
+fn matches(name: &str, query: &str) -> bool {
+    let mut letters = name.chars().flat_map(char::to_lowercase);
+    let query = query.chars().filter(|c| !c.is_whitespace());
+    query
+        .flat_map(char::to_lowercase)
+        .all(|wanted| letters.any(|letter| letter == wanted))
+}
 
 pub fn for_chord(chord: &str, in_terminal: bool) -> Option<Action> {
     let own = if in_terminal { TERMINAL } else { &[] };
@@ -83,6 +129,15 @@ impl App {
                     self.go(Screen::Session(id.to_owned()), tx);
                 }
             }
+            Action::New => self.open_launch(None, tx),
+            Action::Inbox => self.go(Screen::Inbox, tx),
+            Action::Palette => {
+                self.fields.remove("palette");
+                self.pick = 0;
+                self.nav_open = false;
+                self.menu = None;
+                self.dialog = Some(Dialog::Palette);
+            }
             Action::Fleet => self.go(Screen::Fleet, tx),
             Action::Next => self.step(1, tx),
             Action::Previous => self.step(-1, tx),
@@ -99,6 +154,7 @@ impl App {
             Action::ResetSize => self.zoom = 0.0,
             Action::Stop
             | Action::Seen
+            | Action::Interrupt
             | Action::CopyOrInterrupt
             | Action::Copy
             | Action::Paste
@@ -121,6 +177,7 @@ impl App {
             // An ended session has nothing to stop.
             Action::Stop => {}
             Action::Seen => self.tell("session.markSeen", json!({ "sessionId": id })),
+            Action::Interrupt => self.interrupt(id),
             Action::CopyOrInterrupt => {
                 if !self.copy(id, tx) {
                     self.send(id, vec![0x03]);
@@ -138,6 +195,21 @@ impl App {
             Action::Find => self.open_find(id, tx),
             _ => self.run(action, tx),
         }
+    }
+
+    /// The commands and running sessions that fit what is typed into the palette. Names that hold
+    /// it as written come first.
+    pub fn found(&self) -> Vec<(Action, String)> {
+        let query = self.written("palette").to_lowercase();
+        let open = self.open_session().is_some();
+        let listed = self.model.listed().into_iter().enumerate();
+        let sessions = listed.map(|(n, s)| (Action::Session(n + 1), s.name.clone()));
+        let commands = COMMANDS.iter().filter(|(_, _, needs)| open || !needs);
+        let commands = commands.map(|(action, name, _)| (*action, (*name).to_owned()));
+        let mut found: Vec<_> = sessions.chain(commands).collect();
+        found.retain(|(_, name)| matches(name, &query));
+        found.sort_by_key(|(_, name)| !name.to_lowercase().contains(&query));
+        found
     }
 
     /// Goes round the sessions in the order the sidebar lists them.
@@ -199,5 +271,17 @@ mod tests {
         assert_eq!(for_chord("Ctrl+Shift+J", true), Some(Action::Waiting));
         assert_eq!(for_chord("Ctrl+Shift+3", false), Some(Action::Session(3)));
         assert_eq!(for_chord("Ctrl+Shift+0", false), None);
+    }
+
+    #[test]
+    fn a_few_letters_in_order_find_a_command() {
+        assert!(matches("New session", "nses"));
+        assert!(matches("New session", "NEW S"));
+        assert!(!matches("New session", "wen"));
+        assert_eq!(chord_of(Action::New).as_deref(), Some("Ctrl+Shift+N"));
+        assert_eq!(
+            chord_of(Action::Session(3)).as_deref(),
+            Some("Ctrl+Shift+3")
+        );
     }
 }

@@ -4,6 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, icon, row, text};
 use sb_protocol::SessionSummary;
 
 use super::{Page, icons, parts};
+use crate::commands::{Action, chord_of};
 use crate::model::state_label;
 use crate::theme::{BODY, LABEL, Theme};
 use crate::{App, Screen};
@@ -15,11 +16,44 @@ pub fn view(app: &App, page: &Page) -> El {
         .label("Fleet")
         .child(icon(&icons::LAYOUT_GRID, 16.0).color(t.muted).a11y_hidden())
         .child(text("Fleet").font(LABEL).color(t.text).nowrap());
-    let screens =
-        col()
-            .role("navigation")
-            .gap(4.0)
-            .child(marked(t, fleet, app.screen == Screen::Fleet));
+    let waiting = model.requests(page.now).len();
+    let count = (waiting > 0).then(|| waiting.to_string());
+    let inbox = item(t, "nav-inbox", |app, tx| app.go(Screen::Inbox, tx))
+        .label(match waiting {
+            0 => "Inbox".into(),
+            n => format!("Inbox, {n} waiting"),
+        })
+        .child(icon(&icons::INBOX, 16.0).color(t.muted).a11y_hidden())
+        .child(text("Inbox").font(LABEL).color(t.text).grow(1.0).nowrap())
+        .children(count.map(|n| {
+            text(n)
+                .font(LABEL)
+                .color(t.text)
+                .font_features([(*b"tnum", 1)])
+        }));
+    let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
+        .label("New session")
+        .fill(t.surface_2)
+        .border(1.0, t.line)
+        .child(icon(&icons::PLUS, 16.0).color(t.text).a11y_hidden())
+        .child(text("New session").font(LABEL).color(t.text).nowrap());
+    let find = item(t, "find-or-run", |app, tx| app.run(Action::Palette, tx))
+        .label("Find or run")
+        .child(icon(&icons::SEARCH, 16.0).color(t.muted).a11y_hidden())
+        .child(
+            text("Find or run")
+                .font(LABEL)
+                .color(t.text)
+                .grow(1.0)
+                .nowrap(),
+        )
+        .children(chord_of(Action::Palette).map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+    let screens = col()
+        .role("navigation")
+        .gap(4.0)
+        .child(find)
+        .child(marked(t, inbox, app.screen == Screen::Inbox))
+        .child(marked(t, fleet, app.screen == Screen::Fleet));
 
     let repos = model.by_repo().into_iter().map(|(repo, sessions)| {
         let name = text(repo.to_owned()).font(LABEL).color(t.muted).truncate();
@@ -45,7 +79,7 @@ pub fn view(app: &App, page: &Page) -> El {
         .min_h(0.0)
         .padding(12.0)
         .gap(24.0)
-        .child(screens)
+        .child(col().gap(12.0).child(new).child(screens))
         .child(
             col()
                 .key("sidebar-sessions")

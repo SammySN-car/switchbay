@@ -76,6 +76,15 @@ pub fn pressable(
         .on_press(press)
 }
 
+/// Dims a control that cannot be used right now.
+pub fn enabled(control: El, yes: bool) -> El {
+    if yes {
+        control
+    } else {
+        control.disabled(true).opacity(0.5)
+    }
+}
+
 fn state_mark(t: &Theme, state: StateName) -> (&'static Icon, Color) {
     match state {
         StateName::NeedsYou => (&icons::CIRCLE_ALERT, t.accent),

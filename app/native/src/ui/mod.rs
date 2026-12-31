@@ -1,20 +1,27 @@
 //! The window: a title bar, the sidebar, and one screen.
 
+mod approval;
 mod dialog;
 mod fleet;
+mod form;
 mod icons;
+mod inbox;
+mod launch;
+mod palette;
 mod parts;
 mod session;
 mod sidebar;
 
+use std::cell::RefCell;
+
 use rune::{Align, Cx, El, Ime, Tx, col, el, row, text};
 use sb_protocol::SessionSummary;
 
-use crate::app::{App, terminal_key};
+use crate::app::{App, Screen, TERMINAL};
 use crate::model::Model;
 use crate::term::Metrics;
 use crate::theme::{BODY, CARD, HEADING, LABEL, PANEL, Theme};
-use parts::icon_button;
+use parts::{Look, button, icon_button};
 
 pub const BAR: f32 = 44.0;
 const SIDEBAR: f32 = 248.0;
@@ -31,6 +38,9 @@ struct Page {
     width: f32,
     /// The margin the title bar and the screen share.
     edge: f32,
+    window: (f32, f32),
+    /// Open lists. They lie over everything else, dialogs too.
+    over: RefCell<Vec<El>>,
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
@@ -46,6 +56,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .any(|a| a.expires_at.is_some_and(|at| at > now));
     let step = if counting { SECOND } else { 60 * SECOND };
     cx.wake_at_unix(now - now % step + step);
+    if now < app.armed_at() {
+        cx.wake_at_unix(app.armed_at());
+    }
 
     let wide = cx.window_width() >= WIDE;
     let beside = if wide { SIDEBAR } else { 0.0 };
@@ -55,24 +68,36 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         now,
         width: cx.window_width() - beside,
         edge: if wide { 24.0 } else { 16.0 },
+        window: (cx.window_width(), cx.window_height()),
+        over: RefCell::default(),
     };
     let open = app.open_session().and_then(|id| app.model.session(id));
-    let screen = match open {
+    let screen = match (&app.screen, open) {
         _ if app.model.daemon.is_none() => {
             let hint = "Sessions keep running in the background and appear here once it answers.";
             let hint = match &app.model.trouble {
                 Some(why) => format!("{hint}\n{why}"),
                 None => hint.into(),
             };
-            empty(&t, "Not connected to the daemon", hint)
+            empty(&t, "Not connected to the daemon", hint, None)
         }
-        Some(open) => session::view(app, open, &page),
-        None if app.model.sessions.is_empty() => empty(
+        (Screen::Inbox, _) => inbox::view(app, &page),
+        (_, Some(_)) => session::view(app, &page),
+        _ if app.model.sessions.is_empty() => empty(
             &t,
             "No sessions yet",
             "Start an agent in a repository and it appears here.".into(),
+            Some(button(
+                &t,
+                "empty-new",
+                "New session",
+                &Look::Primary,
+                |app, tx| {
+                    app.open_launch(None, tx);
+                },
+            )),
         ),
-        None => fleet::view(&app.model, &page),
+        _ => fleet::view(&app.model, &page),
     };
 
     let insets = cx.chrome_insets();
@@ -94,26 +119,22 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     }
     let menu =
         (!wide && app.nav_open).then(|| drawer(&t, sidebar::view(app, &page), cx.window_height()));
-    let question = app
-        .dialog
-        .as_ref()
-        .map(|d| dialog::question(app, d, &page, cx));
+    let dialog = app.dialog.as_ref().map(|d| dialog::view(app, d, &page));
     root.children(menu)
-        .children(news.map(|n| dialog::notice(n, &page, cx)))
-        .children(question)
+        .children(dialog)
+        .children(news.map(|n| dialog::notice(n, &page)))
+        .children(page.over.take())
 }
 
-/// Text from an input method, which reaches the open terminal while that has the keyboard.
+/// Text from an input method, which reaches the terminal that has the keyboard.
 // shortcut: text still being composed shows only in the input method's own window, draw it at the
 // caret if that is not enough.
 pub fn typed(app: &mut App, event: &Ime, tx: &mut Tx) -> bool {
-    let (Ime::Commit(text), Some(id)) = (event, app.open_session().map(str::to_owned)) else {
+    let focused = tx.focused().and_then(|key| key.strip_prefix(TERMINAL));
+    let (Ime::Commit(text), Some(id)) = (event, focused) else {
         return false;
     };
-    if tx.focused() != Some(terminal_key(&id).as_str()) {
-        return false;
-    }
-    app.send(&id, text.clone().into_bytes());
+    app.send(id, text.clone().into_bytes());
     true
 }
 
@@ -164,7 +185,7 @@ fn drawer(t: &Theme, sidebar: El, window: f32) -> El {
         .child(sidebar.w_full().grow(1.0))
 }
 
-fn empty(t: &Theme, title: &'static str, hint: String) -> El {
+fn empty(t: &Theme, title: &'static str, hint: String, action: Option<El>) -> El {
     col()
         .w_full()
         .h_full()
@@ -179,6 +200,7 @@ fn empty(t: &Theme, title: &'static str, hint: String) -> El {
                 .wrap()
                 .align(Align::Center),
         )
+        .children(action.map(|a| row().pt(12.0).child(a)))
 }
 
 /// A tile: the card every screen builds from.
@@ -204,7 +226,7 @@ mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     use super::*;
-    use crate::app::{Dialog, Screen};
+    use crate::app::Dialog;
     use crate::daemon::{Ask, Link};
 
     /// What the window asked the daemon for, in order.
@@ -215,10 +237,15 @@ mod tests {
         let log = asked.clone();
         let mut app = App::default();
         app.model = crate::sample::model(1_800_000_000_000);
+        app.foreground = true;
         app.link = Link::new(move |ask| {
             log.borrow_mut().push(match ask {
                 Ask::Call { method, params, .. } => {
-                    format!("{method} {}", params["sessionId"].as_str().unwrap_or("-"))
+                    let named = ["sessionId", "approvalId", "cwd"];
+                    let about = named.iter().find_map(|key| params[*key].as_str());
+                    let option = params["option"].as_str().unwrap_or_default();
+                    let line = format!("{method} {} {option}", about.unwrap_or("-"));
+                    line.trim_end().to_owned()
                 }
                 Ask::Input(_, bytes) => format!("input {}", bytes.escape_ascii()),
                 Ask::Attach { session, .. } => format!("attach {session}"),
@@ -297,15 +324,15 @@ mod tests {
     fn stopping_a_session_asks_first() {
         let (mut window, asked) = window(1440.0);
         press(&mut window, "tile-ses_01");
-        press(&mut window, "interrupt");
-        press(&mut window, "stop");
+        press(&mut window, "interrupt-ses_01");
+        press(&mut window, "stop-ses_01");
         assert!(matches!(window.state.dialog, Some(Dialog::Stop { .. })));
         press(&mut window, "dialog-no");
         assert!(window.state.dialog.is_none());
         let sent = |what: &str| asked.borrow().iter().any(|a| a == what);
         assert!(sent("session.interrupt ses_01"));
         assert!(!sent("session.stop ses_01"));
-        press(&mut window, "stop");
+        press(&mut window, "stop-ses_01");
         press(&mut window, "dialog-yes");
         assert!(sent("session.stop ses_01"));
     }
@@ -325,11 +352,11 @@ mod tests {
         };
         let (last, count) = at(&window).expect("the find bar is open");
         assert!(count > 1 && last == count - 1, "starts at the latest");
-        press(&mut window, "find-previous");
+        press(&mut window, "find-previous-ses_01");
         assert_eq!(at(&window), Some((last - 1, count)));
-        press(&mut window, "find-next");
+        press(&mut window, "find-next-ses_01");
         assert_eq!(at(&window), Some((last, count)));
-        press(&mut window, "find-close");
+        press(&mut window, "find-close-ses_01");
         assert_eq!(at(&window), None);
         asked.borrow_mut().clear();
         strike(&mut window, Key::Text("y".into()), Mods::default());
@@ -364,5 +391,146 @@ mod tests {
         press(&mut window, "nav-fleet");
         assert_eq!(count("attach ses_01"), 2, "live, then as a thumbnail");
         assert_eq!(count("attach ses_02"), 1);
+    }
+
+    fn write(window: &mut Runtime<App>, text: &str) {
+        for letter in text.chars() {
+            strike(window, Key::Text(letter.into()), Mods::default());
+        }
+    }
+
+    fn answers(asked: &Asked) -> Vec<String> {
+        let asked = asked.borrow();
+        let sent = asked.iter().filter(|a| a.starts_with("approval.respond"));
+        sent.cloned().collect()
+    }
+
+    /// Longer than a request needs to stand still before it takes an answer.
+    fn settle(window: &mut Runtime<App>) {
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        window.frame(1.0);
+    }
+
+    #[test]
+    fn a_request_takes_no_answer_until_it_stood_still() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-inbox");
+        press(&mut window, "allow-apr_1");
+        assert!(answers(&asked).is_empty(), "it only just appeared");
+        settle(&mut window);
+        press(&mut window, "allow-apr_1");
+        press(&mut window, "allow-apr_1");
+        assert_eq!(answers(&asked), ["approval.respond apr_1 allow_once"]);
+    }
+
+    #[test]
+    fn a_window_in_the_background_answers_nothing() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-inbox");
+        settle(&mut window);
+        window.state.foreground = false;
+        press(&mut window, "allow-apr_1");
+        assert!(answers(&asked).is_empty());
+        assert!(window.state.notice.is_some());
+    }
+
+    #[test]
+    fn a_held_key_answers_one_request() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-inbox");
+        settle(&mut window);
+        write(&mut window, "ddd");
+        let sent = answers(&asked);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].ends_with(" deny"));
+    }
+
+    #[test]
+    fn a_wide_session_rule_is_read_before_it_is_allowed() {
+        let (mut window, asked) = window(1440.0);
+        let request = window.state.model.approvals.iter_mut();
+        let request = request.into_iter().find(|a| a.approval_id == "apr_1");
+        request.expect("a request").suggestions = Some(vec![serde_json::json!({
+            "type": "addRules", "behavior": "allow",
+            "rules": [{ "toolName": "Bash", "ruleContent": "git push:*" }],
+        })]);
+        press(&mut window, "nav-inbox");
+        settle(&mut window);
+        press(&mut window, "allow-session-apr_1");
+        settle(&mut window);
+        assert!(answers(&asked).is_empty());
+        press(&mut window, "allow-session-apr_1");
+        assert_eq!(answers(&asked), ["approval.respond apr_1 allow_session"]);
+    }
+
+    #[test]
+    fn a_denial_with_a_message_needs_the_message() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "tile-ses_01");
+        settle(&mut window);
+        press(&mut window, "deny-message-apr_1");
+        settle(&mut window);
+        press(&mut window, "refusal-send");
+        assert!(answers(&asked).is_empty());
+        press(&mut window, "refusal");
+        write(&mut window, "Use a temp dir");
+        press(&mut window, "refusal-send");
+        assert_eq!(
+            answers(&asked),
+            ["approval.respond apr_1 deny_with_message"]
+        );
+    }
+
+    #[test]
+    fn the_new_session_form_starts_what_it_says() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "tile-ses_05");
+        press(&mut window, "new-session");
+        press(&mut window, "launch.agent");
+        press(&mut window, "launch.agent-item-1");
+        let agent = window.state.launch_agent().map(|a| a.agent);
+        assert_eq!(agent, Some(sb_protocol::AgentId::Codex));
+        press(&mut window, "dialog-yes");
+        press(&mut window, "dialog-yes");
+        let sent: Vec<_> = asked.borrow().clone();
+        let sent: Vec<_> = sent
+            .iter()
+            .filter(|a| a.starts_with("session.launch"))
+            .collect();
+        assert_eq!(
+            sent,
+            [r"session.launch C:\work\web-app"],
+            "once, in this folder"
+        );
+    }
+
+    #[test]
+    fn the_palette_goes_to_a_session_by_a_few_letters() {
+        let (mut window, _) = window(1440.0);
+        strike(&mut window, Key::Command('k'), ctrl());
+        window.frame(1.0);
+        write(&mut window, "vitest");
+        strike(&mut window, Key::Enter, Mods::default());
+        assert!(window.state.dialog.is_none());
+        assert_eq!(window.state.screen, Screen::Session("ses_05".into()));
+    }
+
+    #[test]
+    fn sessions_side_by_side_each_have_a_stream_and_one_has_the_keyboard() {
+        let (mut window, asked) = window(1440.0);
+        window.state.connected(1);
+        press(&mut window, "tile-ses_01");
+        asked.borrow_mut().clear();
+        press(&mut window, "beside-ses_01");
+        press(&mut window, "beside-ses_01-item-0");
+        window.frame(1.0);
+        let split = window.state.split.clone();
+        assert_eq!(split.len(), 2);
+        assert!(asked.borrow().contains(&format!("attach {}", split[1])));
+        assert_eq!(window.state.open_session(), Some(split[1].as_str()));
+        press(&mut window, "terminal-ses_01");
+        assert_eq!(window.state.open_session(), Some("ses_01"));
+        press(&mut window, "close-ses_01");
+        assert_eq!(window.state.on_screen(), [split[1].as_str()]);
     }
 }
