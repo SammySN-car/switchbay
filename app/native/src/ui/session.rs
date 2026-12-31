@@ -56,7 +56,7 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
         if pane.scrolled() {
             let latest = move |app: &mut App, tx: &mut Tx| {
                 if let Some(pane) = app.model.panes.get_mut(&id) {
-                    pane.to_latest();
+                    pane.show_latest();
                 }
                 tx.focus(terminal_key(&id), false);
             };

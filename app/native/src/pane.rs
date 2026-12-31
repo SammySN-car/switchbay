@@ -195,12 +195,16 @@ impl Pane {
         self.parser.screen_mut().set_scrollback(to);
     }
 
-    pub fn to_latest(&mut self) {
+    pub fn show_latest(&mut self) {
         self.parser.screen_mut().set_scrollback(0);
     }
 
     /// Turns the wheel by points. Returns what to send when the program scrolls for itself.
     pub fn wheel(&mut self, dy: f32, cell_h: f32, (col, row): (u16, u16)) -> Vec<u8> {
+        // Turning back starts afresh, not from what was left of the other way.
+        if self.wheel * dy < 0.0 {
+            self.wheel = 0.0;
+        }
         self.wheel += dy;
         #[allow(clippy::cast_possible_truncation)]
         let lines = (self.wheel / cell_h).trunc() as i32;
@@ -573,7 +577,7 @@ mod tests {
         pane.take(&packet(OUTPUT, 0, "first\r\nabcdefg\r\nlast"));
         pane.scroll(9);
         pane.select((1, 0));
-        pane.to_latest();
+        pane.show_latest();
         pane.select_to((2, 1));
         assert_eq!(pane.selected_text().as_deref(), Some("irst\nabcdefg\nla"));
         assert!(!pane.scrolled(), "copying leaves the view where it was");
@@ -618,7 +622,7 @@ mod tests {
     fn the_wheel_scrolls_history_unless_the_program_does() {
         let mut pane = live(10, 2);
         pane.take(&packet(OUTPUT, 0, "1\r\n2\r\n3\r\n4"));
-        assert!(pane.wheel(10.0, 18.0, (0, 0)).is_empty());
+        assert_eq!(pane.wheel(10.0, 18.0, (0, 0)), b"");
         assert!(!pane.scrolled(), "half a line is not a line yet");
         pane.wheel(10.0, 18.0, (0, 0));
         assert!(pane.scrolled());

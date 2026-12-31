@@ -281,7 +281,9 @@ mod tests {
         strike(&mut window, Key::Text("y".into()), Mods::default());
         strike(&mut window, Key::Enter, Mods::default());
         strike(&mut window, Key::Command('c'), ctrl());
-        window.ime(Ime::Commit("日".into()));
+        window.update(|app, tx| {
+            assert!(typed(app, &Ime::Commit("日".into()), tx));
+        });
         let typed = [
             "input y",
             "input \\r",

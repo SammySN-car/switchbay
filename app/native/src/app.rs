@@ -357,7 +357,7 @@ impl App {
         };
         if let Some(stream) = pane.stream().filter(|_| !bytes.is_empty()) {
             pane.unselect();
-            pane.to_latest();
+            pane.show_latest();
             self.link.send(Ask::Input(stream, bytes));
         }
     }
@@ -435,7 +435,7 @@ impl App {
     pub fn close_find(&mut self, session: &str, tx: &mut Tx) {
         if let Some(pane) = self.model.panes.get_mut(session) {
             pane.find = None;
-            pane.to_latest();
+            pane.show_latest();
         }
         self.query = TextEdit::default();
         tx.focus(terminal_key(session), false);
