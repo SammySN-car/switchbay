@@ -89,7 +89,7 @@ mod live {
     const RESIZE_AFTER: Duration = Duration::from_millis(100);
     const CHECK_EVERY: Duration = Duration::from_secs(1);
     const RETRY_AFTER: Duration = Duration::from_secs(5);
-    /// The largest TERM_INPUT frame the daemon takes (docs/03 §2).
+    /// The largest `TERM_INPUT` frame the daemon takes (docs/03 §2).
     const INPUT_CHUNK: usize = 64 * 1024;
 
     impl From<UiClientError> for Failure {

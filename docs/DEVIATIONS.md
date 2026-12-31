@@ -11,6 +11,16 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Layout differences from 09.** Screens are listed in the sidebar, not in title-bar tabs. The sidebar groups running sessions by repository. The status line sits at the foot of the sidebar. Ended sessions share one Fleet tile.
 - **Dependency.** Rune is not on crates.io, so it is pinned to one git commit and allowed by name in `deny.toml`. Its `rune-text-fonts` crate carries the Inter font, so that crate alone may use OFL-1.1. Icons come from Lucide 0.460.0.
 
+### UI-R2 — Live sessions in the native window
+
+- **Spec references.** [03](03-ipc-protocol.md) §2, [04](04-session-host.md) §8, [09](09-monitor-ui.md) §8.
+- **Current behavior.** The native window connects to the daemon, shows its sessions, and draws a live terminal with input, paste, selection, search and scrollback.
+- **Next and previous.** Ctrl+Tab goes round the sidebar in the order it lists sessions. The order of last use is gone, so the key always lands where the list says.
+- **Terminal size.** Every session on screen is resized to the room it has. No other window can hold it at another size.
+- **`terminal.font_family`.** Not read. The window draws with the fixed-width font it finds on the machine.
+- **Links.** A web address that wraps to a second line opens only up to the line's end.
+- **Daemon files.** The daemon ships in a `payload` folder beside the window and is copied to `<data>\bin\<version>` on start, with the hash checks of SC-H08.
+
 ### E2E-12 — Desktop accessibility audit (resolved)
 
 - Wave 12 pins `axe-core` 4.14.1 as an app dev dependency from the npm registry. Lockfile integrity is `sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==`.
