@@ -283,15 +283,14 @@ fn on_windows(window: Window<App>) -> Result<Window<App>, i32> {
         })
         .on_quit(|app, _| app.remember());
     let handle = window.handle();
-    Ok(window.init(move || App {
-        link: daemon::connect(handle.clone()),
-        shell: shell::start(handle),
-        renewal: if daemon::ships() {
-            updates::Renewal::Due
-        } else {
-            updates::Renewal::Never
-        },
-        prefs,
-        ..App::default()
+    Ok(window.init(move || {
+        let mut app = App::default();
+        app.link = daemon::connect(handle.clone());
+        app.shell = shell::start(handle);
+        app.prefs = prefs;
+        if daemon::ships() {
+            app.renewal = updates::Renewal::Due;
+        }
+        app
     }))
 }
