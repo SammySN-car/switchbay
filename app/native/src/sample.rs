@@ -8,6 +8,7 @@ use crate::daemon::Stream;
 use crate::inventory::Stock;
 use crate::model::Model;
 use crate::pane::{Mode, Pane};
+use crate::wsl::Distro;
 
 const MINUTE: i64 = 60_000;
 
@@ -19,6 +20,7 @@ pub fn model(now: i64) -> Model {
         quota: parse(quota(now)),
         profiles: parse(profiles(now)),
         agents: parse(agents()),
+        distros: distros(),
         handoffs: parse(handoffs(now)),
         panes: panes(),
         config: config(),
@@ -121,6 +123,16 @@ pub fn footprints(now: i64) -> Vec<sb_protocol::FootprintResult> {
             "attribution": "agent_or_user",
         }],
     }]))
+}
+
+fn distros() -> Vec<Distro> {
+    let guest = json!({ "home": r"\\wsl.localhost\Ubuntu\home\sam", "agents": agents() });
+    let distro = |name: &str, guest| Distro {
+        name: name.into(),
+        guest,
+        ..Distro::default()
+    };
+    vec![distro("Ubuntu", Some(parse(guest))), distro("Debian", None)]
 }
 
 fn agents() -> Value {

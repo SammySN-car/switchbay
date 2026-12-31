@@ -357,6 +357,7 @@ impl App {
             "approval.list",
             "quota.get",
             "agents.list",
+            "wsl.list",
             "handoff.list",
         ] {
             self.load(method);
@@ -388,6 +389,8 @@ impl App {
                 app.settle();
                 app.sync();
             }
+            // A daemon of an earlier version does not know of WSL.
+            Err(_) if method == "wsl.list" => {}
             Err(failure) => app.warn(failure.message),
         });
     }

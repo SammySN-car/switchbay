@@ -121,7 +121,7 @@ impl Model {
             let window = self.quota.iter().find(own).and_then(fullest);
             window.map_or(UNKNOWN_USE, |w| w.used_percent)
         };
-        let mut targets: Vec<_> = self.launchable();
+        let mut targets: Vec<_> = self.launchable(&source.cwd);
         targets.retain(|a| matches!(a.supported, AgentSupport::Yes | AgentSupport::Degraded));
         targets.sort_by(|a, b| {
             let same = (a.agent == source.agent).cmp(&(b.agent == source.agent));
@@ -184,11 +184,7 @@ impl App {
         let Some(session) = self.model.session(source) else {
             return;
         };
-        let target = self
-            .model
-            .targets(session, reason)
-            .first()
-            .map(|a| choice_id(a));
+        let folder = session.cwd.clone();
         self.fields.retain(|key, _| !key.starts_with("handoff."));
         let own = self.model.setting("handoff.summary_prompt");
         let own = own.and_then(Value::as_str).filter(|s| !s.trim().is_empty());
@@ -198,10 +194,8 @@ impl App {
         self.handing = Some(Handing {
             source: source.to_owned(),
             reason,
-            error: target
-                .is_none()
-                .then(|| "No other agent can run on this computer.".into()),
-            target,
+            error: None,
+            target: None,
             profile: DEFAULT_PROFILE.into(),
             draft: None,
             preview: String::new(),
@@ -213,6 +207,31 @@ impl App {
             turn: 0,
         });
         self.dialog = Some(Dialog::Handoff);
+        self.model.look_again();
+        self.look_in(&folder);
+        self.aim_handoff();
+    }
+
+    /// Chooses the first agent the task can go to, once it is known which ones there are.
+    pub fn aim_handoff(&mut self) {
+        let form = self.handing.as_ref().filter(|form| form.target.is_none());
+        let Some(form) = form else { return };
+        let Some(source) = self.model.session(&form.source) else {
+            return;
+        };
+        let targets = self.model.targets(source, form.reason);
+        let target = targets.first().map(|a| choice_id(a));
+        let distro = self.model.distro(&source.cwd);
+        let error = match distro {
+            _ if target.is_some() => None,
+            Some(distro) if distro.looking => None,
+            Some(distro) if distro.error.is_some() => distro.error.clone(),
+            _ => Some(format!("{}.", self.model.no_agent(&source.cwd))),
+        };
+        if let Some(form) = &mut self.handing {
+            form.target = target;
+            form.error = error;
+        }
         self.prepare_handoff();
     }
 
@@ -242,8 +261,10 @@ impl App {
 
     #[must_use]
     pub fn handoff_target(&self) -> Option<&AgentInfo> {
-        let wanted = self.handing.as_ref()?.target.as_deref()?;
-        let agents = self.model.launchable();
+        let form = self.handing.as_ref()?;
+        let wanted = form.target.as_deref()?;
+        let source = self.model.session(&form.source)?;
+        let agents = self.model.launchable(&source.cwd);
         agents.into_iter().find(|a| choice_id(a) == wanted)
     }
 

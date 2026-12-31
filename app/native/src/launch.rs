@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::app::{App, Dialog, Screen};
 use crate::model::Model;
+use crate::wsl::distro;
 
 pub const DEFAULT_PROFILE: &str = "prf_default";
 const RECENT: usize = 12;
@@ -54,8 +55,13 @@ pub fn can_run(agent: &AgentInfo) -> bool {
 }
 
 /// Whether the agent can make a worktree for its session. The others have no such flag.
-pub fn makes_trees(agent: AgentId) -> bool {
-    !matches!(agent, AgentId::Agy | AgentId::Generic)
+/// Gemini CLI does it only with a setting that a session in WSL cannot get.
+pub fn makes_trees(agent: AgentId, folder: &str) -> bool {
+    match agent {
+        AgentId::Agy | AgentId::Generic => false,
+        AgentId::Gemini => distro(folder).is_none(),
+        AgentId::Claude | AgentId::Codex => true,
+    }
 }
 
 impl Model {
@@ -74,9 +80,9 @@ impl Model {
         folders
     }
 
-    /// Agents and custom commands in one steady order.
-    pub fn launchable(&self) -> Vec<&AgentInfo> {
-        let mut agents: Vec<_> = self.agents.iter().collect();
+    /// Agents and custom commands for a folder in one steady order.
+    pub fn launchable(&self, folder: &str) -> Vec<&AgentInfo> {
+        let mut agents: Vec<_> = self.agents_for(folder).iter().collect();
         agents.sort_by_key(|a| match a.agent {
             AgentId::Claude => 0,
             AgentId::Codex => 1,
@@ -97,10 +103,12 @@ impl App {
         let folder = folder
             .or(here)
             .or_else(|| self.model.recent_folders().into_iter().next());
+        self.model.look_again();
         if let Some(folder) = folder {
-            self.write("launch.folder", &folder);
+            self.set_folder(&folder);
         }
         self.load("agents.list");
+        self.load("wsl.list");
         self.nav_open = false;
         self.dialog = Some(Dialog::Launch);
         tx.focus_when_shown("launch.agent", false);
@@ -108,7 +116,7 @@ impl App {
 
     #[must_use]
     pub fn launch_agent(&self) -> Option<&AgentInfo> {
-        let agents = self.model.launchable();
+        let agents = self.model.launchable(&self.written("launch.folder"));
         let chosen = self.launch.agent.as_deref();
         match chosen {
             Some(id) => agents.into_iter().find(|a| choice_id(a) == id),
@@ -118,7 +126,13 @@ impl App {
 
     pub fn set_agent(&mut self, id: String) {
         self.launch.agent = Some(id);
-        let makes = self.launch_agent().is_some_and(|a| makes_trees(a.agent));
+        self.fit_tree();
+    }
+
+    fn fit_tree(&mut self) {
+        let folder = self.written("launch.folder");
+        let agent = self.launch_agent();
+        let makes = agent.is_none_or(|a| makes_trees(a.agent, &folder));
         if self.launch.tree == Tree::New && !makes {
             self.launch.tree = Tree::AsIs;
         }
@@ -155,9 +169,16 @@ impl App {
     pub fn set_folder(&mut self, folder: &str) {
         self.fields
             .insert("launch.folder".into(), TextEdit::new(folder));
+        self.folder_changed();
         if self.launch.tree == Tree::Existing {
             self.find_trees();
         }
+    }
+
+    /// Another folder can be on another system, with other agents.
+    pub fn folder_changed(&mut self) {
+        self.look_in(&self.written("launch.folder"));
+        self.fit_tree();
     }
 
     pub fn set_tree(&mut self, tree: Tree) {

@@ -34,6 +34,7 @@ mod ui;
 mod uninstall;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod updates;
+mod wsl;
 
 use rune::{App as Window, AppSpec, Titlebar};
 
@@ -95,6 +96,12 @@ const SCENES: &[Scene] = &[
         app.write("launch.folder", r"C:\work\switchbay");
         app.dialog = Some(Dialog::Launch);
         app.menu = Some("launch.agent".into());
+    }),
+    ("launch-wsl", |app| {
+        scene(app, Choice::Dark, None);
+        app.run_on(Some("Ubuntu"));
+        app.launch.more = true;
+        app.dialog = Some(Dialog::Launch);
     }),
     ("handoff-light", |app| {
         scene(app, Choice::Light, Some("ses_01"));

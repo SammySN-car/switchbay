@@ -8,7 +8,7 @@ use super::form::{Item, area, input, item, menu, named, segmented, select};
 use super::parts::{Look, button, enabled, icon_button, trouble};
 use super::{Page, icons};
 use crate::app::App;
-use crate::launch::{Tree, can_run, choice_id};
+use crate::launch::{Tree, can_run, choice_id, makes_trees};
 use crate::theme::{BODY, Theme};
 
 const GEMINI: &str = "Google stopped serving Gemini CLI for personal Google accounts on 18 June \
@@ -24,7 +24,10 @@ pub fn view(app: &App, page: &Page) -> El {
     let agent = app.launch_agent();
     let kind = agent.map(|a| a.agent);
 
-    let trouble = form.error.as_ref().map(|why| trouble(t, why));
+    let distro = app.model.distro(&app.written("launch.folder"));
+    let why = form.error.as_ref();
+    let why = why.or_else(|| distro.and_then(|d| d.error.as_ref()));
+    let trouble = why.map(|why| trouble(t, why));
     let submit = |app: &mut App, _: &mut rune::Tx| app.start_session();
     floating(page)
         .key("dialog")
@@ -39,6 +42,9 @@ pub fn view(app: &App, page: &Page) -> El {
             "New session",
             "Start an agent in a folder. Its terminal stays a normal terminal.",
         ))
+        .children(
+            (!app.model.distros.is_empty()).then(|| named(t, "Run on", place(app, page), None)),
+        )
         .child(named(t, "Agent", agents(app, page), None))
         .children(
             (kind == Some(AgentId::Gemini)).then(|| text(GEMINI).font(BODY).color(t.muted).wrap()),
@@ -125,7 +131,25 @@ fn foot(app: &App, t: &Theme) -> El {
         )
 }
 
+/// Windows or a WSL distribution. The folder says which.
+fn place(app: &App, page: &Page) -> El {
+    let distros = app.model.distros.iter();
+    let distros = distros.map(|d| item(Some(d.name.clone()), format!("{} (WSL)", d.name)));
+    let items = std::iter::once(item(None, "Windows")).chain(distros);
+    let folder = app.written("launch.folder");
+    let chosen = app.model.distro(&folder).map(|d| d.name.clone());
+    select(
+        app,
+        page,
+        ("launch.place", "Run on"),
+        items.collect(),
+        (Some(&chosen), "Windows"),
+        |app, place, _| app.run_on(place.as_deref()),
+    )
+}
+
 fn agents(app: &App, page: &Page) -> El {
+    let folder = app.written("launch.folder");
     let label = |a: &AgentInfo| {
         let version = a.version.as_ref().map(|v| format!(" {v}"));
         let note = match a.supported {
@@ -136,7 +160,7 @@ fn agents(app: &App, page: &Page) -> El {
         };
         format!("{}{}{note}", a.display_name, version.unwrap_or_default())
     };
-    let items = app.model.launchable().into_iter().map(|a| Item {
+    let items = app.model.launchable(&folder).into_iter().map(|a| Item {
         value: choice_id(a),
         label: label(a),
         enabled: can_run(a),
@@ -147,7 +171,7 @@ fn agents(app: &App, page: &Page) -> El {
         page,
         ("launch.agent", "Agent"),
         items.collect(),
-        (chosen.as_ref(), "No agent found on this computer"),
+        (chosen.as_ref(), &app.model.no_agent(&folder)),
         |app, id, _| app.set_agent(id),
     )
 }
@@ -156,7 +180,8 @@ fn folder(app: &App, page: &Page) -> El {
     let t = &page.t;
     let recent = app.model.recent_folders();
     let field = input(app, t, "launch.folder", "Folder", r"C:\path\to\project")
-        .on_submit(|app: &mut App, _| app.start_session());
+        .on_submit(|app: &mut App, _| app.start_session())
+        .on_input_change(|app: &mut App, _: &mut rune::Tx| app.folder_changed());
     let mut line = row()
         .w_full()
         .gap(8.0)
@@ -212,7 +237,8 @@ fn worktree(app: &App, kind: Option<AgentId>, page: &Page) -> El {
     let t = &page.t;
     let form = &app.launch;
     let mut choices = vec![(Tree::AsIs, "None")];
-    if kind.is_some_and(crate::launch::makes_trees) {
+    let folder = app.written("launch.folder");
+    if kind.is_some_and(|agent| makes_trees(agent, &folder)) {
         choices.push((Tree::New, "New"));
     }
     choices.push((Tree::Existing, "Existing"));
