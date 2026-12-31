@@ -2,7 +2,7 @@ name: Native UI
 
 on:
   push:
-    branches: ["feat/rune-ui"]
+    branches: ["feat/rune-ui", "native/**"]
   workflow_dispatch:
 
 permissions:
@@ -78,6 +78,9 @@ jobs:
           }
           ./build/switchbay-native.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path shots/windows-session-dark.png)) { throw 'The build did not render.' }
+      - name: Press the real window with a real mouse
+        shell: pwsh
+        run: ./scripts/click-native.ps1 -Exe build/switchbay-native.exe -Shots shots
       - uses: actions/upload-artifact@v4
         with:
           name: switchbay-native-windows

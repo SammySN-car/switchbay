@@ -1,30 +1,65 @@
 //! Turns a terminal screen into rows Rune can draw.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{Color, El, GridRow, Span, TextStyle, grid};
 use sb_vt::vt100;
 
+use crate::pane::Pane;
 use crate::theme::{MONO, Theme};
 
 /// One mono cell, on whole device pixels so columns stay sharp and never drift.
 #[derive(Clone, Copy)]
 pub struct Metrics {
     style: TextStyle,
-    cell_w: f32,
-    cell_h: f32,
+    pub cell_w: f32,
+    pub cell_h: f32,
 }
 
 impl Metrics {
-    pub fn new(scale: f32) -> Metrics {
-        let advance = rune::text::advance("0", MONO);
+    pub fn new(scale: f32, size: f32) -> Metrics {
+        let line = (size * MONO.line_height / MONO.size).round();
+        let style = TextStyle { size, ..MONO }.lh(line);
+        let advance = rune::text::advance("0", style);
         let cell_w = (advance * scale).round() / scale;
         Metrics {
-            style: MONO.tracking(cell_w - advance),
+            style: style.tracking(cell_w - advance),
             cell_w,
-            cell_h: MONO.line_px(),
+            cell_h: line,
         }
     }
+
+    /// Columns and rows that fit a space.
+    pub fn fit(&self, width: f32, height: f32) -> (u16, u16) {
+        (
+            cells(width / self.cell_w).max(2),
+            cells(height / self.cell_h).max(1),
+        )
+    }
+
+    /// The cell under a point.
+    pub fn cell(&self, x: f32, y: f32) -> (u16, u16) {
+        (cells(x / self.cell_w), cells(y / self.cell_h))
+    }
+
+    /// The cell boundary nearest to a point, where a selection starts or ends.
+    pub fn boundary(&self, x: f32, y: f32) -> (u16, u16) {
+        (cells(x / self.cell_w + 0.5), cells(y / self.cell_h))
+    }
+}
+
+/// Whole cells in a length counted in cells, none for a point left of or above the first.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn cells(length: f32) -> u16 {
+    length as u16
+}
+
+/// The rows drawn last. A row that reads the same is handed back as it was, already shaped.
+#[derive(Default)]
+pub struct Drawn {
+    style: Option<TextStyle>,
+    rows: Vec<(Line, Rc<GridRow>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,12 +72,13 @@ struct Pen {
 
 /// A screen row before it is shaped: runs of plain text, characters pinned to a column, and
 /// background runs. Columns and widths count cells; `spans` count bytes of `text`.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Line {
     text: String,
     spans: Vec<(usize, usize, Pen)>,
     pinned: Vec<(u16, u16, String, Pen)>,
     fills: Vec<(u16, u16, Color)>,
+    wraps: bool,
 }
 
 fn color(theme: &Theme, color: vt100::Color, default: Color) -> Color {
@@ -63,7 +99,10 @@ fn color(theme: &Theme, color: vt100::Color, default: Color) -> Color {
 }
 
 fn line(screen: &vt100::Screen, row: u16, theme: &Theme) -> Line {
-    let mut line = Line::default();
+    let mut line = Line {
+        wraps: screen.row_wrapped(row),
+        ..Line::default()
+    };
     let cols = screen.size().1.get();
     let mut col = 0;
     while let Some(cell) = (col < cols).then(|| screen.cell(row, col)).flatten() {
@@ -124,22 +163,21 @@ fn styled(start: usize, end: usize, pen: Pen) -> Span {
     span
 }
 
-fn grid_row(screen: &vt100::Screen, row: u16, theme: &Theme, style: TextStyle) -> GridRow {
-    let line = line(screen, row, theme);
+fn grid_row(line: &Line, style: TextStyle) -> GridRow {
     let spans = line.spans.iter().map(|&(s, e, pen)| styled(s, e, pen));
-    let mut out = GridRow::new(line.text, spans.collect(), style).wraps(screen.row_wrapped(row));
-    for (start, end, fill) in line.fills {
+    let mut out = GridRow::new(line.text.clone(), spans.collect(), style).wraps(line.wraps);
+    for &(start, end, fill) in &line.fills {
         out = out.fill(start, end, fill);
     }
-    for (col, width, text, pen) in line.pinned {
-        let span = styled(0, text.len(), pen);
-        out = out.cell_rich(col, width, text, vec![span], style, pen.ink);
+    for (col, width, text, pen) in &line.pinned {
+        let span = styled(0, text.len(), *pen);
+        out = out.cell_rich(*col, *width, text.clone(), vec![span], style, pen.ink);
     }
     out
 }
 
 /// The rows a glance needs: the last `count` that end at the cursor or at the last text.
-fn tail(screen: &vt100::Screen, count: u16) -> std::ops::Range<u16> {
+fn tail(screen: &vt100::Screen, count: u16) -> Range<u16> {
     let cols = screen.size().1.get();
     let used = screen
         .rows(0, cols)
@@ -152,32 +190,56 @@ fn tail(screen: &vt100::Screen, count: u16) -> std::ops::Range<u16> {
     end.saturating_sub(count)..end
 }
 
-// shortcut: every row is rebuilt on every view, keep unchanged rows once output is live.
-pub fn view(screen: &vt100::Screen, theme: &Theme, metrics: Metrics) -> El {
-    let rows = 0..screen.size().0.get();
-    let (row, col) = screen.cursor_position();
-    let el = draw(screen, rows, theme, metrics);
-    if screen.hide_cursor() {
+/// The terminal itself, with what is selected and found marked in it.
+pub fn view(pane: &Pane, theme: &Theme, metrics: Metrics) -> El {
+    let screen = pane.screen();
+    let el = draw(pane, 0..screen.size().0.get(), theme, metrics);
+    if screen.hide_cursor() || pane.scrolled() {
         return el;
     }
-    el.grid_caret(col, row).grid_caret_color(theme.accent)
+    let (row, col) = screen.cursor_position();
+    el.grid_caret(col, row)
+        .grid_caret_color(theme.accent)
+        .ime_cursor()
 }
 
-pub fn thumbnail(screen: &vt100::Screen, count: u16, theme: &Theme, metrics: Metrics) -> El {
-    draw(screen, tail(screen, count), theme, metrics)
+pub fn thumbnail(pane: &Pane, count: u16, theme: &Theme, metrics: Metrics) -> El {
+    draw(pane, tail(pane.screen(), count), theme, metrics)
 }
 
-fn draw(screen: &vt100::Screen, rows: std::ops::Range<u16>, theme: &Theme, metrics: Metrics) -> El {
-    let rows = rows
-        .map(|row| Rc::new(grid_row(screen, row, theme, metrics.style)))
-        .collect();
+fn draw(pane: &Pane, rows: Range<u16>, theme: &Theme, metrics: Metrics) -> El {
+    let screen = pane.screen();
+    let mut drawn = pane.drawn.borrow_mut();
+    let mut old = std::mem::take(&mut drawn.rows);
+    if drawn.style.replace(metrics.style) != Some(metrics.style) {
+        old.clear();
+    }
+    for row in rows {
+        let mut line = line(screen, row, theme);
+        for (from, to, current) in pane.hits_in(row) {
+            let strength = if current { 0.5 } else { 0.2 };
+            line.fills.push((from, to, theme.accent.alpha(strength)));
+        }
+        if let Some((from, to)) = pane.selected_in(row) {
+            line.fills.push((from, to, theme.accent.alpha(0.3)));
+        }
+        // Rows mostly stay put or move up together, so the old one is looked for by content.
+        let known = old.iter().find(|(known, _)| *known == line);
+        let shaped = known.map_or_else(
+            || Rc::new(grid_row(&line, metrics.style)),
+            |(_, shaped)| shaped.clone(),
+        );
+        drawn.rows.push((line, shaped));
+    }
+    let shaped = drawn.rows.iter().map(|(_, shaped)| shaped.clone());
     let cols = screen.size().1.get();
-    grid(cols, metrics.cell_w, metrics.cell_h, rows).color(theme.text)
+    grid(cols, metrics.cell_w, metrics.cell_h, shaped.collect()).color(theme.text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pane::Mode;
     use std::num::NonZeroU16;
 
     fn screen(rows: u16, cols: u16, bytes: &str) -> vt100::Parser {
@@ -210,6 +272,31 @@ mod tests {
         assert_eq!(line.spans[1].2.ink, theme.surface);
         assert_eq!(line.fills.len(), 1);
         assert_eq!(line.fills[0], (2, 4, theme.text));
+    }
+
+    #[test]
+    fn rows_that_scrolled_keep_their_shaped_layout() {
+        let metrics = Metrics {
+            style: MONO,
+            cell_w: 8.0,
+            cell_h: 18.0,
+        };
+        let shaped = |pane: &Pane| -> Vec<Rc<GridRow>> {
+            view(pane, &Theme::dark(), metrics);
+            let drawn = pane.drawn.borrow();
+            drawn.rows.iter().map(|(_, row)| row.clone()).collect()
+        };
+        let mut pane = Pane::new(Mode::Live, (10, 3), 10);
+        let mut output = vec![0x10, 0, 0, 0, 0, 0, 0, 0, 0];
+        output.extend(b"one\r\ntwo\r\nthree");
+        pane.take(&output);
+        let before = shaped(&pane);
+        output.truncate(9);
+        output.extend(b"\r\nfour");
+        pane.take(&output);
+        let after = shaped(&pane);
+        assert!(Rc::ptr_eq(&before[1], &after[0]) && Rc::ptr_eq(&before[2], &after[1]));
+        assert!(!Rc::ptr_eq(&before[2], &after[2]));
     }
 
     #[test]

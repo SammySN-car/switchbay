@@ -3,10 +3,16 @@
 use std::collections::{BTreeMap, HashMap};
 
 use sb_protocol::{
-    AgentId, Approval, ApprovalKind, ApprovalStatus, Profile, QuotaEntry, QuotaStatus, QuotaWindow,
-    SessionSummary, StateName,
+    AgentId, Approval, ApprovalEventNotification, ApprovalKind, ApprovalListResult, ApprovalStatus,
+    ConfigResult, DaemonInfoResult, Profile, ProfileListResult, QuotaEntry, QuotaGetResult,
+    QuotaStatus, QuotaUpdatedNotification, QuotaWindow, SelfCheckStatus, SessionEventNotification,
+    SessionExitedNotification, SessionListResult, SessionRemovedNotification,
+    SessionStateChangedNotification, SessionSummary, StateName,
 };
-use sb_vt::vt100;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::pane::Pane;
 
 const MINUTE: i64 = 60_000;
 
@@ -18,10 +24,172 @@ pub struct Model {
     pub approvals: Vec<Approval>,
     pub quota: Vec<QuotaEntry>,
     pub profiles: Vec<Profile>,
-    pub terminals: HashMap<String, vt100::Parser>,
+    /// The daemon's settings by their dotted path in `config.toml`.
+    pub config: Value,
+    /// Why there is no daemon, in its client's own words.
+    pub trouble: Option<String>,
+    pub panes: HashMap<String, Pane>,
 }
 
 impl Model {
+    /// Takes in what the daemon said unasked. Methods and shapes this version does not know are
+    /// left alone, so a newer daemon still works.
+    pub fn apply(&mut self, method: &str, params: Value) {
+        match method {
+            "session.created" | "session.updated" => {
+                if let Some(SessionEventNotification { session }) = read(params) {
+                    self.put_session(session);
+                }
+            }
+            "session.stateChanged" => {
+                if let Some(SessionStateChangedNotification {
+                    session_id, state, ..
+                }) = read(params)
+                    && let Some(session) = self.session_mut(&session_id)
+                {
+                    session.state = state;
+                }
+            }
+            "session.exited" => {
+                if let Some(event) = read::<SessionExitedNotification>(params)
+                    && let Some(session) = self.session_mut(&event.session_id)
+                {
+                    // A run that ended after the session was resumed says nothing about it now.
+                    let current = session.current_run_id.as_ref();
+                    if current.is_none_or(|run| *run == event.run_id) {
+                        session.live = false;
+                        session.exit = Some(event.exit);
+                        session.resumable = event.resumable;
+                    }
+                }
+            }
+            "session.removed" => {
+                if let Some(SessionRemovedNotification { session_id }) = read(params) {
+                    self.sessions.retain(|s| s.session_id != session_id);
+                    self.approvals.retain(|a| a.session_id != session_id);
+                }
+            }
+            "approval.created" | "approval.resolved" => {
+                if let Some(ApprovalEventNotification { approval }) = read(params) {
+                    let same = |a: &Approval| a.approval_id == approval.approval_id;
+                    match self.approvals.iter().position(same) {
+                        Some(at) => self.approvals[at] = approval,
+                        None => self.approvals.push(approval),
+                    }
+                }
+            }
+            "quota.updated" => {
+                if let Some(QuotaUpdatedNotification { entry }) = read(params) {
+                    let same =
+                        |q: &QuotaEntry| q.agent == entry.agent && q.profile_id == entry.profile_id;
+                    match self.quota.iter().position(same) {
+                        Some(at) => self.quota[at] = entry,
+                        None => self.quota.push(entry),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes in a whole list the window asked for.
+    pub fn load(&mut self, method: &str, result: Value) {
+        match method {
+            "daemon.info" => {
+                if let Some(info) = read::<DaemonInfoResult>(result) {
+                    self.daemon = Some(format!("Daemon {}", info.daemon_version));
+                }
+            }
+            "session.list" => {
+                if let Some(SessionListResult { sessions }) = read(result) {
+                    self.sessions = sessions;
+                }
+            }
+            "approval.list" => {
+                if let Some(ApprovalListResult { approvals }) = read(result) {
+                    self.approvals = approvals;
+                }
+            }
+            "quota.get" => {
+                if let Some(QuotaGetResult { entries }) = read(result) {
+                    self.quota = entries;
+                }
+            }
+            "profile.list" => {
+                if let Some(ProfileListResult { profiles }) = read(result) {
+                    self.profiles = profiles;
+                }
+            }
+            "config.get" => {
+                if let Some(ConfigResult { config, .. }) = read(result) {
+                    self.config = config;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn disconnected(&mut self, why: String) {
+        self.daemon = None;
+        self.trouble = Some(why);
+    }
+
+    /// A setting such as `terminal.font_size`.
+    pub fn setting(&self, path: &str) -> Option<&Value> {
+        path.split('.')
+            .try_fold(&self.config, |at, key| at.get(key))
+    }
+
+    /// What makes a new line inside this session's prompt instead of sending it (docs/04).
+    pub fn new_line(&self, session: &SessionSummary) -> &'static str {
+        let checks = &session.capabilities.self_checks;
+        // Claude Code reads a line feed as Enter where this check failed.
+        if session.agent == AgentId::Claude
+            && checks.get("SC-C11") == Some(&SelfCheckStatus::Fallback)
+        {
+            return "\\\r";
+        }
+        let keys = self.setting("terminal.shift_enter");
+        match keys.and_then(|keys| keys.get(agent_id(session.agent))?.as_str()) {
+            Some("lf") => "\n",
+            Some("esc_cr") => "\x1b\r",
+            Some("backslash_cr") => "\\\r",
+            _ => "\r",
+        }
+    }
+
+    pub fn put_session(&mut self, session: SessionSummary) {
+        match self.session_mut(&session.session_id) {
+            Some(known) => *known = session,
+            None => self.sessions.push(session),
+        }
+    }
+
+    fn session_mut(&mut self, id: &str) -> Option<&mut SessionSummary> {
+        self.sessions.iter_mut().find(|s| s.session_id == id)
+    }
+
+    /// The session to jump to after `current`: whatever waits for a person, longest first.
+    pub fn next_waiting(&self, current: Option<&str>) -> Option<&str> {
+        let waits = |s: &&SessionSummary| {
+            matches!(
+                s.state.state,
+                StateName::NeedsYou | StateName::Error | StateName::Done
+            )
+        };
+        let waiting: Vec<_> = self.live().into_iter().filter(waits).collect();
+        let at = waiting
+            .iter()
+            .position(|s| Some(s.session_id.as_str()) == current);
+        let next = at.map_or(0, |at| (at + 1) % waiting.len());
+        waiting.get(next).map(|s| s.session_id.as_str())
+    }
+
+    /// Running sessions in the order the sidebar lists them.
+    pub fn listed(&self) -> Vec<&SessionSummary> {
+        self.by_repo().into_values().flatten().collect()
+    }
+
     pub fn session(&self, id: &str) -> Option<&SessionSummary> {
         self.sessions.iter().find(|s| s.session_id == id)
     }
@@ -87,6 +255,10 @@ impl Model {
     }
 }
 
+fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
+    serde_json::from_value(value).ok()
+}
+
 pub fn fullest(entry: &QuotaEntry) -> Option<&QuotaWindow> {
     entry
         .windows
@@ -117,6 +289,17 @@ pub fn state_label(state: StateName) -> &'static str {
         StateName::Idle => "Idle",
         StateName::Starting => "Starting",
         StateName::Exited => "Exited",
+    }
+}
+
+/// The name the daemon and its settings use.
+pub fn agent_id(agent: AgentId) -> &'static str {
+    match agent {
+        AgentId::Claude => "claude",
+        AgentId::Codex => "codex",
+        AgentId::Gemini => "gemini",
+        AgentId::Agy => "agy",
+        AgentId::Generic => "generic",
     }
 }
 
@@ -273,6 +456,55 @@ mod tests {
             model.live().len() + model.ended().len(),
             model.sessions.len()
         );
+    }
+
+    #[test]
+    fn the_daemons_news_reaches_the_right_session() {
+        let mut model = crate::sample::model(NOW);
+        let session = model.sessions[0].clone();
+        let id = session.session_id.clone();
+        let exited = |run: &str| {
+            serde_json::json!({
+                "sessionId": id, "runId": run, "resumable": true,
+                "exit": { "reason": "exited", "code": 0, "at": NOW },
+            })
+        };
+        let run = session.current_run_id.clone().unwrap_or_default();
+        model.sessions[0].current_run_id = Some("run_2".into());
+        model.apply("session.exited", exited(&run));
+        assert!(model.sessions[0].live, "an older run ended, not this one");
+        model.apply("session.exited", exited("run_2"));
+        assert!(!model.sessions[0].live && model.sessions[0].resumable);
+
+        let renamed = SessionSummary {
+            name: "renamed".into(),
+            ..session
+        };
+        let count = model.sessions.len();
+        model.apply("session.updated", serde_json::json!({ "session": renamed }));
+        assert_eq!(model.sessions[0].name, "renamed");
+        assert_eq!(model.sessions.len(), count);
+
+        model.apply("session.removed", serde_json::json!({ "sessionId": id }));
+        assert!(model.session(&id).is_none());
+        // News from a newer daemon, and news that makes no sense.
+        model.apply("session.sang", Value::Null);
+        model.apply("session.updated", serde_json::json!({ "session": 4 }));
+        assert_eq!(model.sessions.len(), count - 1);
+    }
+
+    #[test]
+    fn jumping_to_the_next_waiting_session_goes_round() {
+        let model = crate::sample::model(NOW);
+        let first = model.next_waiting(None).expect("samples wait for a person");
+        let mut at = first;
+        let mut seen = Vec::new();
+        while !seen.contains(&at) {
+            seen.push(at);
+            at = model.next_waiting(Some(at)).expect("the round goes on");
+        }
+        assert_eq!(at, first);
+        assert!(seen.len() > 1);
     }
 
     #[test]

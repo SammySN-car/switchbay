@@ -4984,10 +4984,12 @@ name = "switchbay-native"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "sb-ipc",
  "sb-protocol",
  "sb-vt",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

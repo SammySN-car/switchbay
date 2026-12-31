@@ -1,9 +1,10 @@
 //! Small pieces every screen shares.
 
-use rune::{Color, El, Icon, el, hex, icon, row, text};
+use rune::{Color, El, Icon, Tx, el, hex, icon, row, text};
 use sb_protocol::{Profile, QuotaEntry, QuotaStatus, StateName};
 
 use super::icons;
+use crate::app::App;
 use crate::model::{fullest, state_label};
 use crate::theme::{BODY, CONTROL, LABEL, Theme};
 
@@ -14,20 +15,27 @@ pub enum Look {
     Quiet,
 }
 
-/// A 32-point button. The caller adds what pressing it does.
-pub fn button(t: &Theme, key: &'static str, label: &'static str, look: &Look) -> El {
+/// A 32-point button. Like every control here it takes what pressing it does, so none can be drawn
+/// that does nothing.
+pub fn button(
+    t: &Theme,
+    key: impl Into<String>,
+    label: &str,
+    look: &Look,
+    press: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
     let (ink, fill, edge) = match look {
         Look::Primary => (t.on_accent, Some(t.accent), None),
         Look::Secondary => (t.text, Some(t.surface_2), Some(t.line)),
         Look::Quiet => (t.text, None, None),
     };
-    let mut button = pressable(t, key)
-        .label(label)
+    let mut button = pressable(t, key, press)
+        .label(label.to_owned())
         .h(32.0)
         .px(12.0)
         .gap(8.0)
         .center()
-        .child(text(label).font(LABEL).color(ink).nowrap());
+        .child(text(label.to_owned()).font(LABEL).color(ink).nowrap());
     if let Some(fill) = fill {
         button = button.fill(fill);
     }
@@ -37,15 +45,26 @@ pub fn button(t: &Theme, key: &'static str, label: &'static str, look: &Look) ->
     button
 }
 
-pub fn icon_button(t: &Theme, key: &'static str, label: &'static str, glyph: &'static Icon) -> El {
-    pressable(t, key)
-        .label(label)
+pub fn icon_button(
+    t: &Theme,
+    key: impl Into<String>,
+    label: &str,
+    glyph: &'static Icon,
+    press: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    pressable(t, key, press)
+        .label(label.to_owned())
+        .help(label.to_owned())
         .size(32.0, 32.0)
         .center()
         .child(icon(glyph, 16.0).color(t.muted))
 }
 
-pub fn pressable(t: &Theme, key: impl Into<String>) -> El {
+pub fn pressable(
+    t: &Theme,
+    key: impl Into<String>,
+    press: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
     row()
         .key(key.into())
         .role("button")
@@ -54,6 +73,7 @@ pub fn pressable(t: &Theme, key: impl Into<String>) -> El {
         .hover(t.text.alpha(0.06))
         .press(t.text.alpha(0.1))
         .press_scale(0.97)
+        .on_press(press)
 }
 
 fn state_mark(t: &Theme, state: StateName) -> (&'static Icon, Color) {
