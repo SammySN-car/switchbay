@@ -1,5 +1,5 @@
-//! UI shell daemon lifecycle manager, pipe client, PID/exe anti-squatting verification,
-//! JSON-RPC command bridge, `sb://notify` relay, and per-stream binary channel mux (`U-01`).
+//! The desktop window's side of the daemon connection: spawning, identity checks against pipe
+//! squatting, JSON-RPC calls, notifications, and one binary channel per terminal stream (`U-01`).
 
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::frame::{Frame, read_frame, write_frame};
+use crate::pipe::{IpcClient, IpcError};
+use crate::security::current_user_sid;
 use bytes::Bytes;
-use sb_ipc::frame::{Frame, read_frame, write_frame};
-use sb_ipc::pipe::{IpcClient, IpcError};
-use sb_ipc::security::current_user_sid;
 use sb_protocol::{
     ClientKind, JsonRpcError, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, PROTOCOL_MAJOR,
     PROTOCOL_VERSION,
@@ -143,7 +143,7 @@ impl ActiveConnection {
     }
 }
 
-/// Multiplexed, auto-reconnecting named-pipe bridge owned by `app/src-tauri` (`U-01`, `09 §1`).
+/// Multiplexed, auto-reconnecting named-pipe bridge owned by the window (`U-01`, `09 §1`).
 pub struct DaemonBridge {
     cfg: DaemonUiConfig,
     conn: Mutex<Option<ActiveConnection>>,
@@ -202,6 +202,15 @@ impl DaemonBridge {
         let active = self.connect_or_spawn_inner().await?;
         *guard = Some(active);
         Ok(())
+    }
+
+    /// The live connection's number. It changes with every reconnect, and streams belong to one.
+    pub async fn generation(&self) -> Option<u64> {
+        let guard = self.conn.lock().await;
+        guard
+            .as_ref()
+            .filter(|c| c.is_alive())
+            .map(|c| c.generation)
     }
 
     /// Drops the active connection cleanly (e.g., for testing reconnect).
