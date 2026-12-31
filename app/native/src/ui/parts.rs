@@ -180,7 +180,7 @@ pub fn facts(t: &Theme, facts: impl IntoIterator<Item = (String, String)>) -> El
             .w_full()
             .gap(16.0)
             .child(muted(t, name).w(128.0).wrap())
-            .child(value.grow(1.0).min_w(0.0).wrap())
+            .child(value.grow(1.0).min_w(0.0).wrap_anywhere())
     });
     col().w_full().gap(8.0).children(lines)
 }

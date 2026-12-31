@@ -97,7 +97,7 @@ fn agent(t: &Theme, agent: &AgentInfo) -> El {
     let version = agent.version.as_ref().map(|v| format!("version {v}"));
     let about: Vec<_> = [Some(standing), version].into_iter().flatten().collect();
     let path = agent.path.as_ref();
-    let path = path.map(|path| muted(t, path).selectable(true).wrap());
+    let path = path.map(|path| muted(t, path).selectable(true).wrap_anywhere());
     let name = text(agent.display_name.clone()).font(LABEL).color(t.text);
     let line = row()
         .w_full()
@@ -212,7 +212,13 @@ fn outcome(t: &Theme, result: &FootprintResult, now: i64) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(text(path).font(BODY).color(t.text).selectable(true).wrap())
+            .child(
+                text(path)
+                    .font(BODY)
+                    .color(t.text)
+                    .selectable(true)
+                    .wrap_anywhere(),
+            )
             .children(lines)
     });
     let changes = result.changes.iter();

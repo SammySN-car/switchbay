@@ -159,7 +159,7 @@ fn about(t: &Theme, item: &InventoryItem, standing: String) -> El {
         .gap(4.0)
         .child(name.font(TITLE).color(t.text).wrap())
         .child(text(standing).font(BODY).color(t.text).wrap())
-        .child(muted(t, path).selectable(true).wrap());
+        .child(muted(t, path).selectable(true).wrap_anywhere());
     tile(t).w_full().gap(12.0).child(head)
 }
 
@@ -183,7 +183,7 @@ fn loaded(app: &App, page: &Page, agent: AgentId) -> Vec<El> {
     tiles.extend(problems);
     tiles.extend(items.iter().map(|item| {
         let more = described(item);
-        let more = (!more.is_empty()).then(|| muted(t, more).selectable(true).wrap());
+        let more = (!more.is_empty()).then(|| muted(t, more).selectable(true).wrap_anywhere());
         about(t, item, standing(item)).children(more)
     }));
     if items.is_empty() {

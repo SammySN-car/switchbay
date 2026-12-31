@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(window.state.recording, None);
         assert_eq!(window.state.prefs.keys, [(Action::New, "Ctrl+J".into())]);
         press(&mut window, "key-reset-0");
-        assert_eq!(window.state.prefs.keys, [(Action::New, String::new()); 0]);
+        assert_eq!(window.state.prefs.keys.len(), 0);
     }
 
     #[test]
