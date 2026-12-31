@@ -41,6 +41,9 @@ const sessions: SessionSummary[] = [
   } as Partial<SessionSummary>),
   session(7, 'Trust prompt', 'codex', 'prf_default', 'web-app', 'main', 'starting', undefined),
   session(8, 'Old spike', 'claude', 'prf_default', 'scratch', 'main', 'exited', undefined),
+  ...['Add retry to uploader', 'Tidy CI cache keys', 'Rename config keys', 'Write migration guide', 'Profile cold start'].map((name, i) =>
+    session(9 + i, name, i % 2 ? 'codex' : 'claude', 'prf_default', 'web-app', `task/${i}`, 'exited', undefined,
+      { exit: { reason: 'daemon_lost', at: minutes(30 + i) } } as unknown as Partial<SessionSummary>)),
 ];
 
 const profiles: Profile[] = [

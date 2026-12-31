@@ -65,6 +65,11 @@
     }
   }
 
+  function topWindow(entry: QuotaEntry) {
+    return entry.windows.reduce<QuotaEntry['windows'][number] | undefined>(
+      (best, window) => (!best || window.usedPercent > best.usedPercent ? window : best), undefined);
+  }
+
   function totalCost(entry: QuotaEntry) {
     return (entry.sessionCostUsd ?? []).reduce((sum, cost) => sum + cost.usd, 0);
   }
@@ -87,6 +92,21 @@
   {#if entries.length === 0}
     <span class="muted">Quota: no data yet</span>
   {:else}
+    <details class="qd">
+      <summary>
+        <span class="qd-title">Usage</span>
+        {#each entries as entry (`${entry.agent}:${entry.profileId}`)}
+          {@const top = topWindow(entry)}
+          <span class="chip-q" class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}
+            style:--dot={$profilesById[entry.profileId]?.color ?? 'var(--sb-border-strong)'} aria-hidden="true">
+            <i></i>{AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` · ${$profilesById[entry.profileId]?.name ?? ''}`}
+            <b>{top ? `${Math.round(top.usedPercent)}%` : '–'}</b>
+            {#if top}<meter min="0" max="100" value={top.usedPercent} tabindex="-1"></meter>{/if}
+          </span>
+        {/each}
+        <span class="qd-toggle" aria-hidden="true">Details</span>
+      </summary>
+      <div class="qd-body">
     {#each entries as entry (`${entry.agent}:${entry.profileId}`)}
       {@const account = $profilesById[entry.profileId]}
       <div class="q" class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}>
@@ -140,14 +160,34 @@
         {/if}
       </div>
     {/each}
+      </div>
+    </details>
   {/if}
 </div>
 
 <style>
-  .quota-strip {
-    display: flex; align-items: flex-start; gap: var(--sb-space-2); padding: var(--sb-space-2) var(--sb-space-4);
-    background: var(--sb-bg); border-bottom: 1px solid var(--sb-border); overflow-x: auto;
+  .quota-strip { background: var(--sb-bg); border-bottom: 1px solid var(--sb-border); }
+  .qd > summary {
+    display: flex; align-items: center; gap: var(--sb-space-2); padding: 6px var(--sb-space-4); list-style: none;
+    cursor: pointer; overflow-x: auto; font-weight: 400;
   }
+  .qd > summary::-webkit-details-marker { display: none; }
+  .qd-title { font-size: var(--sb-text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--sb-muted); margin-inline-end: var(--sb-space-1); }
+  .chip-q {
+    display: inline-flex; align-items: center; gap: .4rem; padding: 2px .7rem 2px .55rem; white-space: nowrap;
+    background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: 99px; font-size: var(--sb-text-sm);
+  }
+  .chip-q i { inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--dot); flex: none; }
+  .chip-q b { font-weight: 650; }
+  .chip-q meter { inline-size: 2.6rem; }
+  .chip-q.warn { border-color: color-mix(in srgb, var(--sb-state-needs) 60%, var(--sb-border)); }
+  .chip-q.limit { border-color: color-mix(in srgb, var(--sb-state-error) 70%, var(--sb-border)); }
+  .chip-q.warn b { color: var(--sb-state-needs); }
+  .chip-q.limit b { color: var(--sb-state-error); }
+  .qd-toggle { margin-inline-start: auto; color: var(--sb-accent); font-size: var(--sb-text-sm); font-weight: 600; white-space: nowrap; }
+  .qd-toggle::after { content: " ▾"; }
+  .qd[open] .qd-toggle::after { content: " ▴"; }
+  .qd-body { display: flex; align-items: flex-start; gap: var(--sb-space-2); padding: 0 var(--sb-space-4) var(--sb-space-3); overflow-x: auto; }
   .q {
     display: grid; align-content: start; gap: 3px; inline-size: 17.5rem; flex: none;
     padding: var(--sb-space-2) var(--sb-space-3); background: var(--sb-surface);

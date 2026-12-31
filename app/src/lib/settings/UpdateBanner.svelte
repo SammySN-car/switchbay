@@ -99,7 +99,7 @@
 </script>
 
 {#if checkEnabled && (available || updateError)}
-  <section aria-label="Switchbay update">
+  <section class="notice" aria-label="Switchbay update">
     {#if available}
       <span>Switchbay {available.version} is available.</span>
       <button type="button" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install update'}</button>
@@ -109,7 +109,7 @@
   </section>
 {/if}
 {#if oldDaemon || resume.length || daemonError}
-  <section aria-label="Daemon update">
+  <section class="notice" aria-label="Daemon update">
     {#if oldDaemon}
       <span>Daemon update pending ({liveSessions.length} live sessions)</span>
       {#if confirming}
@@ -130,8 +130,3 @@
     {#if daemonError}<p role="status">{daemonError}</p>{/if}
   </section>
 {/if}
-
-<style>
-  section { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--sb-border); }
-  button, details { margin-inline-start: 0.5rem; }
-</style>

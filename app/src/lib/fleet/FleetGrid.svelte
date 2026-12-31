@@ -137,11 +137,11 @@
 
 <style>
   .fleet-controls {
-    display: flex; flex-wrap: wrap; align-items: end; gap: var(--sb-space-3); margin-block: 0 var(--sb-space-4);
-    padding: var(--sb-space-3); background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius);
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--sb-space-2) var(--sb-space-4);
+    margin-block: 0 var(--sb-space-4); padding-block-end: var(--sb-space-3); border-bottom: 1px solid var(--sb-border);
   }
-  .fleet-controls label { display: grid; gap: 2px; font-size: var(--sb-text-xs); text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
-  .fleet-controls select { max-width: 18rem; min-height: 1.85rem; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: var(--sb-text-sm); }
+  .fleet-controls label { display: flex; align-items: center; gap: var(--sb-space-2); font-size: var(--sb-text-sm); color: var(--sb-muted); }
+  .fleet-controls select { max-width: 14rem; min-height: 1.75rem; font-size: var(--sb-text-sm); padding-block: .15rem; }
   .fleet-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));

@@ -43,39 +43,33 @@
 </script>
 
 {#if lost.length}
-  <section aria-labelledby="restore-heading">
-    <header>
+  <section class="notice" aria-labelledby="restore-heading">
+    <div class="notice-main">
       <h2 id="restore-heading">Restore sessions</h2>
-      <div>
-        {#if lost.some((session) => session.resumable)}
-          <button type="button" disabled={busy} onclick={(event) => resume(event, lost)}>Resume all</button>
-        {/if}
-        <button type="button" disabled={busy} onclick={() => dismissed = [...dismissed, ...lost.map(key)]}>Dismiss</button>
-      </div>
-    </header>
-    <p>{lost.length === 1 ? 'One session was' : `${lost.length} sessions were`} running when Switchbay stopped.</p>
-    <ul>
-      {#each lost as session (key(session))}
-        <li>
-          <span>{session.name}</span>
-          {#if session.resumable}
-            <button type="button" disabled={busy} aria-label={`Resume ${session.name}`}
-              onclick={(event) => resume(event, [session])}>{resuming === session.sessionId ? 'Resuming…' : 'Resume'}</button>
-          {:else}
-            <span>Native resume unavailable</span>
-          {/if}
-          {#if failures[key(session)]}<span role="alert">{failures[key(session)]}</span>{/if}
-        </li>
-      {/each}
-    </ul>
+      <p>{lost.length === 1 ? 'One session was' : `${lost.length} sessions were`} running when Switchbay stopped.</p>
+    </div>
+    <div class="notice-actions">
+      {#if lost.some((session) => session.resumable)}
+        <button type="button" class="primary" disabled={busy} onclick={(event) => resume(event, lost)}>Resume all</button>
+      {/if}
+      <button type="button" class="quiet" disabled={busy} onclick={() => dismissed = [...dismissed, ...lost.map(key)]}>Dismiss</button>
+    </div>
+    <details open={lost.length <= 3}>
+      <summary>{lost.length === 1 ? 'Show session' : `Show ${lost.length} sessions`}</summary>
+      <ul>
+        {#each lost as session (key(session))}
+          <li>
+            <span>{session.name}</span>
+            {#if session.resumable}
+              <button type="button" disabled={busy} aria-label={`Resume ${session.name}`}
+                onclick={(event) => resume(event, [session])}>{resuming === session.sessionId ? 'Resuming…' : 'Resume'}</button>
+            {:else}
+              <span class="muted">Native resume unavailable</span>
+            {/if}
+            {#if failures[key(session)]}<span role="alert">{failures[key(session)]}</span>{/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
   </section>
 {/if}
-
-<style>
-  section { border-block-end: 1px solid var(--sb-muted, GrayText); padding: .6rem .8rem; }
-  header, li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-  h2, p { margin: 0; }
-  h2 { font-size: 1.1rem; }
-  ul { list-style: none; padding: 0; margin: .4rem 0 0; }
-  li { padding-block: .18rem; }
-</style>
