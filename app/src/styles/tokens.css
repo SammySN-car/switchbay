@@ -289,6 +289,14 @@ hr { border: 0; border-top: 1px solid var(--sb-border); margin-block: var(--sb-s
 }
 .pane-head .title { font-weight: 650; margin-inline-end: auto; }
 
+.skip-link {
+  position: absolute; inset-block-start: var(--sb-space-2); inset-inline-start: var(--sb-space-2); z-index: 20;
+  padding: var(--sb-space-2) var(--sb-space-4); border-radius: var(--sb-radius); background: var(--sb-accent); color: var(--sb-on-accent);
+  font-weight: 650; text-decoration: none; transform: translateY(-300%);
+}
+.skip-link:focus { transform: none; }
+.content:focus { outline: none; }
+
 /* Shared form pieces ------------------------------------------------------------------------- */
 label.check { display: flex; align-items: center; gap: var(--sb-space-3); color: var(--sb-fg); font-size: var(--sb-text); }
 input.switch {

@@ -269,12 +269,13 @@
 <svelte:window onkeydown={shortcuts} onkeyup={finishCycle} />
 
 <div class="app-shell">
+  <a class="skip-link" href="#main-content" onclick={(event) => { event.preventDefault(); document.getElementById('main-content')?.focus(); }}>Skip to content</a>
   <span class="visually-hidden" aria-live="polite">{liveAnnouncement}</span>
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} {sessions} />
   <div class="body">
     <Sidebar sessions={stores.sessions} {layout} />
-    <div class="content">
+    <div class="content" id="main-content" tabindex="-1">
       <div class="notices">
         {#each quotaOffers as notice (notice.seq)}
           <aside class="notice warn" aria-label="Quota handoff offer">

@@ -131,4 +131,4 @@ Fixed: X1 (fleet cards fit their column), X2 and X5 (sidebar runs full height, s
 
 Not changed on purpose: X9 (the status bar counts live sessions and the wording is quoted in docs/09 §2 and its test), X10 (profile colour comes from the profile's own setting), the Grid filter popover (the filters wrap on narrow windows, which is acceptable for now).
 
-Still to do: verify keyboard order and focus rings (X11), the light and high-contrast themes on the new screens, and the real-app check of the focus pane height after the next installer build.
+Verified afterwards: X11. A scripted Tab walk through all seven screens (36 to 91 stops each) found a visible focus change on every stop, nothing off-screen and no trap; the launch, palette and handoff dialogs keep focus inside. One real finding, fixed: Tab went through the whole sidebar before the page, so a "Skip to content" link now appears on focus. Light and high-contrast themes were checked on Settings, Profiles, About and Handoffs. The focus pane height was confirmed in the installed app (terminal bottom 788 px, status bar 812 px).
