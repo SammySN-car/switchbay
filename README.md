@@ -1,111 +1,128 @@
+<div align="center">
+
+<img src="app/native/icons/128x128.png" width="72" alt="">
+
 # Switchbay
 
-**One window for all your coding agents.** Switchbay is a free, open-source (Apache-2.0), Windows-first desktop app that runs the coding-agent CLIs you already use (Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, or any other terminal agent) side by side, shows which one needs you, gathers their approval prompts into one inbox, and hands a task from one agent to another when you hit a limit.
+**One window for all your coding agents.**
 
-It adds no AI of its own. It never calls a vendor API and never touches your logins. It only uses each agent's official hooks, plugins, settings flags and documented interfaces.
+Run Claude Code, Codex, Antigravity, Gemini or any other terminal agent side by side.<br>
+See which one needs you, answer it, and move the work on when one hits a limit.
 
-> **Status: v0.1.0, the first release.** The Windows installer is on the [Releases page](https://github.com/SammySN-car/switchbay/releases). The automated suite passes (500+ tests: 380 Rust, 146 UI), but the manual release checklist ([docs/release-checklist.md](docs/release-checklist.md)) is not finished, so expect rough edges. You can also [build it from source](#build-from-source).
+Windows 11 and WSL 2 · Free and open source · No account, no telemetry
+
+[Install](#install) · [What it does](#what-it-does) · [Supported agents](#supported-agents) · [Privacy](#privacy) · [Build from source](#build-from-source)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/fleet-light.png">
+  <img src="docs/images/fleet-dark.png" alt="The fleet: two sessions need an answer, each shown with the end of its terminal, next to the quota of every account">
+</picture>
+
+Switchbay runs the agent CLIs you already have, unmodified, in real terminals. It adds no AI of its own, never calls a vendor's API and never touches your logins.
 
 ## Install
 
-1. Download `Switchbay_0.1.0_x64-setup.exe` from the [latest release](https://github.com/SammySN-car/switchbay/releases/latest).
-2. [Verify it](#verifying-a-release) (SHA-256 and attestation). Windows may warn because the installer is not Authenticode-signed yet.
-3. Run it. It installs for your user only, needs no administrator rights, and puts Switchbay in the Start menu. Your agents' logins stay where they are.
-4. Install the agent CLIs you want to use; Switchbay finds them. Uninstalling keeps your data unless you tick the box to delete it.
+1. Download the setup file from the [latest release](https://github.com/SammySN-car/switchbay/releases/latest) and [verify it](#verifying-a-release).
+2. Run it. It installs for your user only and needs no administrator rights.
+3. Open Switchbay and choose **New session**. It finds the agents you have installed.
 
-Switchbay checks this repository's Releases page for updates (on by default; turn it off in Settings, Updates) and verifies each update's signature before installing.
+> [!NOTE]
+> The window and WSL support shown here are version 0.2.0, which is not released yet. The release page has 0.1.0, with the earlier window. Until 0.2.0 is out, [build it from source](#build-from-source).
 
 ## What it does
 
-| | |
-|---|---|
-| **Run agents in real terminals** | Each agent's own TUI runs unmodified in a ConPTY pane (xterm.js), hosted by a background daemon. Close the window and the agents keep running; reopen and the panes reattach with scrollback. |
-| **See who needs you** | A fleet view shows every session as `Working`, `Needs you`, `Idle`, `Done` or `Error`, with the source of that status (hook, app-server, window title, OSC) always visible. Windows toasts and a global shortcut jump you to the one that is waiting. |
-| **One approval inbox** | Where the agent exposes an official approval channel (Claude Code hooks, the Codex app-server), you can allow or deny from the inbox. Where it does not (Antigravity, Gemini, generic CLIs), you get an alert that jumps to the pane. Approvals always need a human click: Switchbay never auto-approves and never passes bypass flags. |
-| **See your quota** | A strip shows the usage numbers each vendor itself reports (Claude statusline, Codex rate limits, Antigravity usage), each labelled with its source. Nothing is guessed. |
-| **Hand off between agents** | When a limit hits, Switchbay writes a `HANDOFF.md` package (last message, git status, diff stat, branch, commit) into the worktree and starts the next agent on it. You can resume the original session afterwards. |
-| **Free chat windows** | **Open Claude chat** and **Open ChatGPT chat** open the websites in their own sign-in windows, with your own accounts and nothing shared with the agents. **Copy project context for chat** puts a redacted snapshot of the git-tracked files (small, standard or large) on the clipboard so you can paste it into either chat. Both are optional pages you open yourself. |
-| **Profiles and worktrees** | Run separate accounts you own (work and personal) side by side through each CLI's own config-dir variable (Claude Code, Codex, Gemini CLI; Antigravity CLI through Google Application Default Credentials), see whether each is signed in, and start sessions in fresh git worktrees. |
-| **Easy on the eyes** | A black-and-gold dark theme, plus light and high-contrast themes. Settings use plain titles, hints and units, and every screen works from the keyboard (Tab shows a visible focus, and a Skip to content link jumps past the sidebar). |
-| **Zero footprint** | A built-in check hashes the agents' config files before and after sessions and reports anything Switchbay changed. The answer should be "0 changes". |
+### Answer every agent from one inbox
+
+Approval prompts from Claude Code and Codex arrive in one list, with the command or the change they are about. Allow or deny them there, or open the terminal. For other agents you get an alert that takes you to the right terminal. Every approval is your decision: Switchbay never answers for you.
+
+![The inbox: one request to change a file and one to run a command, each with its answers](docs/images/inbox-dark.png)
+
+### Hand work over when a limit hits
+
+Switchbay writes what the next agent needs to know into the worktree: the last message, the branch, the commit and the uncommitted changes. Then it starts that agent there. The first session can be resumed later.
+
+![The handoff dialog: the next agent, the profile, a note, and what goes along](docs/images/handoff-dark.png)
+
+### Run agents on Windows or inside WSL
+
+Choose where a session runs. Agents in a WSL 2 distribution use the Linux tools and files you have there, and show up in the same fleet, inbox and handoffs. [What works in WSL](docs/04-session-host.md#15-agents-inside-wsl) differs a little for each agent.
+
+![The new session dialog with Ubuntu in WSL chosen as the place to run](docs/images/launch-wsl.png)
+
+### And the rest
+
+- **Sessions outlive the window.** A background service owns the terminals. Close the window and the agents keep working. Open it again and everything is where it was.
+- **Quota in view.** The usage numbers each vendor reports itself, with their source. Nothing is guessed.
+- **Profiles.** Keep your own work and personal accounts apart, each with its own sign-in.
+- **Worktrees.** Start a session in a fresh git worktree, so agents don't get in each other's way.
+- **Notifications.** A Windows notification or a global shortcut takes you to the session that waits.
+- **Chat windows.** Open Claude or ChatGPT on the web in a window of its own, and copy a redacted snapshot of your project to paste there.
+- **Nothing left behind.** A built-in check compares the agents' own config files before and after a session and reports any change.
 
 ## Supported agents
 
-| Agent | Status source | Approvals from the inbox | Quota source |
+| Agent | How its status is known | Approvals | Quota |
 |---|---|---|---|
-| Claude Code | Hooks (injected per session with `--plugin-dir`/`--settings`) | Yes | Claude statusline |
-| Codex CLI | `codex app-server` (pinned to 0.177.1) | Yes, with a TUI fallback that alerts only | Codex rate limits |
-| Antigravity CLI (`agy`) | `status_cmd` title command | Alert only | `agy usage` and title |
-| Gemini CLI | Window title, screen dialogs and OSC 9 (hooks need the optional `scripts\gemini-hooks.ps1 install` on 0.73+, see [DEVIATIONS](docs/DEVIATIONS.md)) | Alert only | Daily-limit dialog only |
-| Any other CLI (`opencode`, `aider`, ...) | OSC 7501, 9 and 777, plus labelled heuristics | Alert only | None |
+| Claude Code | Hooks, added for each session | In the inbox | From its status line |
+| Codex CLI | Its app-server (0.177.1) | In the inbox. In WSL, in the terminal | From its rate limits |
+| Antigravity CLI | Its title command | Alert, then in the terminal | From `agy usage` |
+| Gemini CLI | Window title and screen | Alert, then in the terminal | Only when the daily limit is reached |
+| Any other CLI | Terminal notifications and screen | Alert, then in the terminal | None |
 
-Details, exact argv templates and the runtime self-checks that decide each fallback are in [docs/05](docs/05-agent-adapters.md) and [docs/16](docs/16-runtime-self-checks.md).
+The exact commands are in [docs/05](docs/05-agent-adapters.md), and the checks that choose each fallback in [docs/16](docs/16-runtime-self-checks.md).
+
+## Privacy
+
+- **No telemetry and no cloud.** Switchbay itself connects only to GitHub, to check for a new release. You can turn that off. Updates are installed only if their signature is valid.
+- **No credentials.** Agent logins, tokens and keys are never read, stored or passed on. You sign in inside each vendor's own CLI.
+- **Only on your machine.** The service listens on loopback and on a pipe that only your Windows user can open.
+- **You approve.** Switchbay never approves by itself and refuses flags that would skip approvals.
+
+The threat model is in [docs/12](docs/12-security-privacy.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## How it fits together
 
-```
- Switchbay.exe (Tauri 2 + Svelte + xterm.js)        <- stateless window, can close
-        |   named-pipe JSON-RPC  (\\.\pipe\switchbay-<SID>)
-        v
- switchbayd.exe (Rust daemon: tokio, SQLite)        <- owns every session
-   |-- ConPTY panes (OpenConsole host, inbox conhost fallback), one Job Object per run
-   |-- hook receivers on 127.0.0.1 (per session)  <-- switchbay-hook.exe, run by the agent
-   |-- Codex app-server client (answers approvals)
-   `-- quota, inventory, handoff and footprint services
+```mermaid
+flowchart LR
+  W["Switchbay.exe<br>the window, can close"] <-- "named pipe" --> D["switchbayd.exe<br>the service, owns every session"]
+  D --> T["Agents in Windows terminals"]
+  D --> L["Agents in WSL"]
+  T -- "hooks" --> D
+  L -- "hooks" --> D
 ```
 
-The helpers are `switchbay-hook.exe` (forwards agent hooks to the daemon) and `switchbay-ctrl.exe` (sends Ctrl+C or Ctrl+Break to a session). The full design is in [docs/02-architecture.md](docs/02-architecture.md).
-
-## Privacy and safety
-
-- **No telemetry, no account, no cloud.** The only network use by Switchbay itself is the update check against this repository's GitHub Releases, verified with a minisign signature. The optional **Open Claude chat** and **Open ChatGPT chat** actions show claude.ai or chatgpt.com in a separate window that you sign in to yourself; Switchbay never reads or drives it.
-- **No credentials.** Switchbay never reads, stores or forwards agent logins, tokens or API keys. Profiles keep only the *names* of environment variables to pass through and, for an Antigravity account, the path of a Google credentials file that you create (Switchbay never opens it). You sign in inside each vendor's own CLI.
-- **Local only.** Hook receivers listen on loopback; the daemon pipe is restricted to your Windows user and needs a per-run token.
-- **Human approval only.** No auto-approve, no `--dangerously-skip-permissions`, `--yolo` or similar flags; user-supplied extra arguments are checked against a forbidden list.
-
-The threat model is in [docs/12-security-privacy.md](docs/12-security-privacy.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+All of it is Rust. The window is drawn natively with [Rune](https://github.com/anomalyco/rune), without a browser. Only the two chat windows use WebView2. The design is in [docs/02](docs/02-architecture.md).
 
 ## Build from source
 
-Requirements: Windows 11, Rust 1.100.1 (pinned by `rust-toolchain.toml`), Visual Studio 2022 Build Tools with the C++ workload and Windows 11 SDK, Node 22, pnpm 12.26 (via Corepack) and Git. Installed agent CLIs are only needed to use Switchbay, not to build or test it.
+You need Windows 11, Rust 1.100.1 (picked up from `rust-toolchain.toml`), Visual Studio 2022 Build Tools with the C++ workload and a Windows 11 SDK, Git, and Node 22, which only runs the installer packager and one test.
 
 ```powershell
 git clone https://github.com/SammySN-car/switchbay.git
 cd switchbay
-
-pnpm -C app install --frozen-lockfile
-pwsh scripts/fetch-conpty.ps1        # pinned OpenConsole payload from nuget.org, SHA-512/SHA-256 checked, never committed
+pwsh scripts/fetch-conpty.ps1   # the pinned terminal host from nuget.org, checked by hash
 cargo fetch
-pwsh scripts/build-nsis.ps1          # builds the daemon and helpers, the UI and the NSIS installer
+pwsh scripts/build-nsis.ps1     # the service, the window and the installer
 ```
 
-Run the checks the project uses:
+To run the checks:
 
 ```powershell
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
-cargo test --workspace --no-fail-fast -- --test-threads=1   # real ConPTY and named-pipe tests: run unsandboxed
-pnpm -C app test
+cargo test --workspace --no-fail-fast -- --test-threads=1
 ```
 
-The tests use fake agents from `sb-testkit` and temporary directories. They never start a real agent CLI and never write to your real `~/.claude`, `~/.codex` or `~/.gemini`.
+The tests use fake agents and temporary folders. They never start a real agent and never write to your agents' own config.
 
-## Repository layout
-
-| Path | What is in it |
-|---|---|
-| `crates/` | The Rust workspace: `sb-daemon`, `sb-pty` and `sb-vt` (terminal host), `sb-adapters` (one module per agent), `sb-state`, `sb-store` (SQLite), `sb-ipc` and `sb-protocol` (named-pipe JSON-RPC), `sb-hook`, `sb-ctrl`, `sb-codex-proto` and `sb-testkit` (fake agents and test harness) |
-| `app/` | The Tauri 2 + Svelte desktop UI |
-| `docs/` | The engineering spec (start at [docs/00-README.md](docs/00-README.md)), [DEVIATIONS.md](docs/DEVIATIONS.md) and the [release checklist](docs/release-checklist.md) |
-| `research_notes/`, `spikes/` | The evidence behind the design decisions and the original measurement harnesses |
-| `packaging/`, `scripts/` | Installer, winget and Scoop manifests, and the build scripts |
-
-[DECISIONS.md](DECISIONS.md) holds the product decisions. [AGENTS.md](AGENTS.md) lists the standing rules for coding agents working in this repo.
+To look at the window with sample data, on Linux too: `cargo run -p switchbay-native -- --scene fleet-dark`.
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: behaviour changes update the matching doc in the same PR, and a change is done when its test passes. Never include credentials or real agent config in an issue or a test.
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [spec](docs/00-README.md). [DECISIONS.md](DECISIONS.md) says why things are the way they are, and [DEVIATIONS.md](docs/DEVIATIONS.md) where the code differs from the spec. Never put credentials or real agent config in an issue or a test.
 
 ## Verifying a release
 
