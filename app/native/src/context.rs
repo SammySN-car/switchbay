@@ -249,6 +249,22 @@ fn write_file_map(out: &mut String, tracked: &[String], scope: &str) {
     }
 }
 
+/// The uncommitted changes, without the files that may hold secrets.
+fn diff_of(root: &Path, changed: &[String], tracked: &[String]) -> String {
+    let shown: Vec<&str> = changed
+        .iter()
+        .filter(|path| !excluded(path) && tracked.contains(path))
+        .map(String::as_str)
+        .collect();
+    if shown.is_empty() {
+        return String::new();
+    }
+    let mut args = vec!["--literal-pathspecs", "diff", "HEAD", "--no-color"];
+    args.extend(["--no-ext-diff", "--no-textconv", "--unified=2", "--"]);
+    args.extend(shown);
+    git(root, &args).unwrap_or_default()
+}
+
 /// Builds the context block for the git project containing `cwd`.
 ///
 /// # Errors
@@ -280,19 +296,7 @@ pub fn build(cwd: &Path, limits: Limits) -> Result<Bundle, String> {
     let branch = git(&root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let head = git(&root, &["log", "-1", "--format=%h %s"]).unwrap_or_default();
     let stat = git(&root, &["diff", "HEAD", "--stat"]).unwrap_or_default();
-    let shown: Vec<&str> = changed
-        .iter()
-        .filter(|path| !excluded(path) && tracked.contains(path))
-        .map(String::as_str)
-        .collect();
-    let diff = if shown.is_empty() {
-        String::new()
-    } else {
-        let mut args = vec!["--literal-pathspecs", "diff", "HEAD", "--no-color"];
-        args.extend(["--no-ext-diff", "--no-textconv", "--unified=2", "--"]);
-        args.extend(shown);
-        git(&root, &args).unwrap_or_default()
-    };
+    let diff = diff_of(&root, &changed, &tracked);
 
     let mut out = String::new();
     let _ = write!(out, "# Project context: {project}\n\n");

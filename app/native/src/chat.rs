@@ -1,4 +1,4 @@
-//! The Claude and ChatGPT chat windows: each site in a window of its own, in its own process.
+//! The chat windows of Claude and `ChatGPT`: each site in a window and a process of its own.
 //!
 //! Switchbay runs no script in them and reads nothing from them (docs/09 §14).
 

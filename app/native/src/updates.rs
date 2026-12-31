@@ -194,6 +194,7 @@ impl App {
 
     // The daemon keeps running while the window is replaced, so it can be behind.
 
+    #[must_use]
     pub fn daemon_is_older(&self) -> bool {
         let version = self.model.info["daemonVersion"].as_str();
         self.model.daemon.is_some()

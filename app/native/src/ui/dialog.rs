@@ -11,8 +11,7 @@ use crate::model::agent_label;
 use crate::theme::{BODY, CONTROL, PANEL, TITLE, Theme};
 
 pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
-    let mut extra = None;
-    let (title, detail, yes) = match dialog {
+    match dialog {
         Dialog::Launch => return over(page, launch::view(app, page)),
         Dialog::Palette => return over(page, palette::view(app, page)),
         Dialog::Profile => return over(page, accounts::form(app, page)),
@@ -20,8 +19,49 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
         Dialog::Handoff => return over(page, handoff::view(app, page)),
         Dialog::Chain(chain) => return over(page, handoff::chain(app, chain, page)),
         Dialog::Package { text } => return over(page, handoff::package(text, page)),
-        Dialog::ResumeSource { report, dirty, .. } => {
-            extra = Some(tell(&page.t, *report));
+        _ => {}
+    }
+    let extra = match dialog {
+        Dialog::ResumeSource { report, .. } => Some(tell(&page.t, *report)),
+        Dialog::Quit | Dialog::Restart => Some(running(app, page)),
+        _ => None,
+    };
+    let (title, detail, yes) = question(app, dialog);
+    let cancel = |app: &mut App, _: &mut Tx| app.dialog = None;
+    let mut no = button(&page.t, "dialog-no", "Cancel", &Look::Secondary, cancel);
+    let mut go = button(&page.t, "dialog-yes", yes, &Look::Primary, App::confirm);
+    // Enter should not end or delete anything by accident.
+    if matches!(
+        dialog,
+        Dialog::Stop { .. }
+            | Dialog::DeletePackage { .. }
+            | Dialog::RemoveProfile { .. }
+            | Dialog::RemovePreset { .. }
+            | Dialog::Quit
+            | Dialog::Restart
+    ) {
+        no = no.autofocus();
+    } else {
+        go = go.autofocus();
+    }
+    let card = floating(page)
+        .key("dialog")
+        .role("dialog")
+        .label(title.clone())
+        .w((page.window.0 - 32.0).min(400.0))
+        .padding(24.0)
+        .gap(24.0)
+        .modal(true, |app: &mut App| app.dialog = None)
+        .child(heading(&page.t, &title, &detail))
+        .children(extra)
+        .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
+    over(page, card)
+}
+
+/// What a dialog asks: its title, what follows from a yes, and the words on the button.
+fn question(app: &App, dialog: &Dialog) -> (String, String, &'static str) {
+    match dialog {
+        Dialog::ResumeSource { dirty, .. } => {
             let detail = if *dirty {
                 "Its folder has uncommitted changes. The agent continues with them in place."
             } else {
@@ -66,23 +106,17 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
                 .to_owned(),
             "Start and check",
         ),
-        Dialog::Quit => {
-            extra = Some(running(app, page));
-            (
-                "Quit Switchbay and end these sessions?".to_owned(),
-                "Closing the window instead keeps them running.".to_owned(),
-                "End and quit",
-            )
-        }
-        Dialog::Restart => {
-            extra = Some(running(app, page));
-            (
-                "Restart to finish the update?".to_owned(),
-                "These sessions end first. You can resume the ones that support it right after."
-                    .to_owned(),
-                "End and restart",
-            )
-        }
+        Dialog::Quit => (
+            "Quit Switchbay and end these sessions?".to_owned(),
+            "Closing the window instead keeps them running.".to_owned(),
+            "End and quit",
+        ),
+        Dialog::Restart => (
+            "Restart to finish the update?".to_owned(),
+            "These sessions end first. You can resume the ones that support it right after."
+                .to_owned(),
+            "End and restart",
+        ),
         Dialog::Paste { text, .. } => (
             "Paste this much text?".to_owned(),
             format!(
@@ -101,36 +135,8 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
                 "Stop session",
             )
         }
-    };
-    let cancel = |app: &mut App, _: &mut Tx| app.dialog = None;
-    let mut no = button(&page.t, "dialog-no", "Cancel", &Look::Secondary, cancel);
-    let mut go = button(&page.t, "dialog-yes", yes, &Look::Primary, App::confirm);
-    // Enter should not end or delete anything by accident.
-    if matches!(
-        dialog,
-        Dialog::Stop { .. }
-            | Dialog::DeletePackage { .. }
-            | Dialog::RemoveProfile { .. }
-            | Dialog::RemovePreset { .. }
-            | Dialog::Quit
-            | Dialog::Restart
-    ) {
-        no = no.autofocus();
-    } else {
-        go = go.autofocus();
+        _ => (String::new(), String::new(), ""),
     }
-    let card = floating(page)
-        .key("dialog")
-        .role("dialog")
-        .label(title.clone())
-        .w((page.window.0 - 32.0).min(400.0))
-        .padding(24.0)
-        .gap(24.0)
-        .modal(true, |app: &mut App| app.dialog = None)
-        .child(heading(&page.t, &title, &detail))
-        .children(extra)
-        .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
-    over(page, card)
 }
 
 /// The sessions an answer would end.

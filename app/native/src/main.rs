@@ -10,6 +10,7 @@ mod approvals;
 mod banner;
 mod chat;
 mod commands;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod context;
 mod daemon;
 mod diagnostics;
@@ -31,6 +32,7 @@ mod timeline;
 mod ui;
 #[cfg(windows)]
 mod uninstall;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod updates;
 
 use rune::{App as Window, AppSpec, Titlebar};
