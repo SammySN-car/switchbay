@@ -51,3 +51,39 @@ jobs:
         with:
           name: shots
           path: shots
+
+  windows:
+    name: Windows test build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # The C runtime goes into the exe, so it starts on a machine without the VC++ package.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      # Release speed, with the sample sessions that a shipped build leaves out.
+      - run: cargo build -p switchbay-native --profile perf --locked
+      - name: Render one frame, then pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory build, shots | Out-Null
+          Copy-Item target/perf/switchbay-native.exe, LICENSE, THIRD_PARTY_NOTICES.md build
+          foreach ($scene in 'fleet-light', 'fleet-dark', 'session-light', 'session-dark') {
+            # The console stays open after a crash, so its message can be read.
+            Set-Content "build/$scene.cmd" "@`"%~dp0switchbay-native.exe`" --scene $scene`r`n@if errorlevel 1 pause"
+          }
+          ./build/switchbay-native.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path shots/windows-session-dark.png)) { throw 'The build did not render.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switchbay-native-windows
+          path: build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-windows
+          path: shots
