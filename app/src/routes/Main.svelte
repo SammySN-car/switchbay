@@ -253,6 +253,14 @@
     void rpc('session.markSeen', { sessionId }).catch(() => {});
   }
 
+  if (import.meta.env.DEV) {
+    const open = new URLSearchParams(location.search).get('open');
+    if (open === 'launch') showLaunch = true;
+    else if (open === 'palette') showPalette = true;
+    else if (open === 'timeline') timelineId = 'ses_01';
+    else if (open === 'handoff') handoffId = 'ses_01';
+  }
+
   const screenTitle: Record<string, string> = {
     profiles: 'Profiles',
   };

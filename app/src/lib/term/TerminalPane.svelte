@@ -289,8 +289,9 @@
 </div>
 
 <style>
-  .terminal-shell { position: relative; display: grid; min-height: 14rem; min-width: 0; flex: 1; overflow: hidden; }
+  .terminal-shell { position: relative; display: grid; min-height: 14rem; min-width: 0; flex: 1; overflow: hidden; border: 1px solid var(--sb-border); border-radius: var(--sb-radius); background: var(--sb-bg); }
+  .terminal-shell:focus-within { border-color: var(--sb-border-strong); box-shadow: 0 0 0 1px var(--sb-gold-soft); }
   .terminal-host { position: absolute; inset: 0; overflow: hidden; background: var(--sb-bg, #141c29); }
   .terminal-search, .terminal-error { z-index: 1; padding: 0.35rem; background: var(--sb-bg, #141c29); }
-  .terminal-search { position: absolute; right: 0.5rem; top: 0.5rem; }
+  .terminal-search { position: absolute; right: 0.5rem; top: 0.5rem; border: 1px solid var(--sb-border-strong); border-radius: var(--sb-radius-sm); background: var(--sb-surface); }
 </style>

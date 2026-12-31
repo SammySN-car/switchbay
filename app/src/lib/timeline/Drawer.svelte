@@ -56,7 +56,7 @@
 </script>
 
 <aside aria-label="Session timeline">
-  <header><h2>Timeline · {name}</h2><button type="button" onclick={onclose}>Close timeline</button></header>
+  <header><h2>Timeline · {name}</h2><button type="button" class="quiet" onclick={onclose}>Close timeline</button></header>
   <form onsubmit={(event) => { event.preventDefault(); query = search.trim(); }}>
     <label>Event kind
       <select bind:value={selected}>
@@ -90,12 +90,17 @@
 </aside>
 
 <style>
-  aside { padding: .75rem; border: 1px solid var(--sb-muted, GrayText); }
-  header, form { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-  h2 { font-size: 1.1rem; margin: 0 auto 0 0; }
-  ol { max-height: 45vh; overflow: auto; padding-inline-start: 1.5rem; }
-  li { padding-block: .2rem; }
-  li span { margin-inline: .4rem; }
-  details { display: inline-block; margin-inline: .4rem; }
-  p { white-space: pre-wrap; overflow-wrap: anywhere; }
+  aside { display: grid; gap: var(--sb-space-3); padding: var(--sb-space-4) var(--sb-space-5); border-top: 1px solid var(--sb-border); background: var(--sb-surface); }
+  header, form { display: flex; align-items: end; gap: var(--sb-space-3); flex-wrap: wrap; }
+  header { align-items: center; }
+  h2 { font-size: var(--sb-text); margin: 0 auto 0 0; }
+  form label { display: grid; gap: var(--sb-space-1); font-size: var(--sb-text-xs); color: var(--sb-muted); font-weight: 600; }
+  ol { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow: auto; border: 1px solid var(--sb-border); border-radius: var(--sb-radius); background: var(--sb-bg); }
+  li { display: grid; grid-template-columns: 5.5rem 9rem auto 1fr; align-items: baseline; gap: var(--sb-space-1) var(--sb-space-3); padding: var(--sb-space-2) var(--sb-space-3); border-bottom: 1px solid var(--sb-border); font-size: var(--sb-text-sm); }
+  li:last-child { border-bottom: 0; }
+  time { color: var(--sb-muted); font-family: var(--sb-mono); font-size: var(--sb-text-xs); }
+  li > span { font-weight: 600; }
+  details { display: inline-block; }
+  details > summary { font-weight: 400; color: var(--sb-muted); font-size: var(--sb-text-xs); }
+  p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sb-fg); }
 </style>

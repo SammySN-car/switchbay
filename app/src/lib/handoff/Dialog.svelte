@@ -174,7 +174,8 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="handoff-title" oncancel={(event) => { event.preventDefault(); void cancel(); }}>
-  <h2 id="handoff-title">Hand off {source.name}</h2>
+  <header class="dlg-head"><h2 id="handoff-title">Hand off {source.name}</h2><p>Pick where the work continues. Nothing is sent until you launch.</p></header>
+  <div class="row">
   <label>Target agent
     <select bind:value={selection} onchange={prepare} disabled={busy || awaiting}>
       {#each targets as entry (idOf(entry))}<option value={idOf(entry)}>{entry.displayName} {entry.version ?? ''}</option>{/each}
@@ -190,19 +191,20 @@
       {/if}
     </select>
   </label>
+  </div>
   {#if handoff}
-    <p>{handoff.worktreePath}{handoff.branch ? ` · ${handoff.branch}` : ''}</p>
+    <p class="where">{handoff.worktreePath}{handoff.branch ? ` · ${handoff.branch}` : ''}</p>
     {#if handoff.dirtyCount > 0}
-      <label><input type="checkbox" bind:checked={confirmDirty} /> {handoff.dirtyCount} uncommitted changes will be visible to {target?.displayName} as-is</label>
+      <label class="check"><input type="checkbox" bind:checked={confirmDirty} /> {handoff.dirtyCount} uncommitted changes will be visible to {target?.displayName} as-is</label>
     {/if}
-    <label><input type="checkbox" bind:checked={askSummary} /> Ask the source agent to write a summary first</label>
+    <label class="check"><input type="checkbox" bind:checked={askSummary} /> Ask the source agent to write a summary first</label>
     {#if askSummary}
       <label>Summary request<textarea bind:value={summaryPrompt} maxlength="8000"></textarea></label>
       <button type="button" onclick={requestSummary} disabled={busy || awaiting || !source.live}>Send summary request</button>
       {#if manualSummary}
         <label>Copy the agent’s reply into this box<textarea bind:value={summaryText}></textarea></label>
       {/if}
-      <label><input type="checkbox" bind:checked={includeSummary} /> Include summary</label>
+      <label class="check"><input type="checkbox" bind:checked={includeSummary} /> Include summary</label>
     {/if}
     {#if awaiting}<p role="status">Waiting for the source agent’s summary…</p>{/if}
     {#if handoff.error}<p role="status">{handoff.error}</p>{/if}
@@ -214,15 +216,23 @@
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <footer>
-    <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
-    <button type="button" disabled={!handoff || busy || awaiting || !validPrompt || (handoff.dirtyCount > 0 && !confirmDirty)} onclick={launch}>Launch handoff</button>
+    <button type="button" class="quiet" disabled={busy} onclick={cancel}>Cancel</button>
+    <button type="button" class="primary" disabled={!handoff || busy || awaiting || !validPrompt || (handoff.dirtyCount > 0 && !confirmDirty)} onclick={launch}>Launch handoff</button>
   </footer>
 </dialog>
 
 <style>
-  dialog { width: min(38rem, 90vw); max-height: 90vh; }
-  label { display: block; margin-block: .5rem; }
-  textarea { display: block; width: 100%; }
-  .preview { display: block; inline-size: 100%; max-block-size: 14rem; font-family: ui-monospace, monospace; }
-  footer { display: flex; justify-content: flex-end; gap: .4rem; }
+  dialog { width: min(40rem, 92vw); max-height: 92vh; }
+  dialog[open] { display: grid; gap: var(--sb-space-4); }
+  .dlg-head { display: grid; gap: 2px; padding-block-end: var(--sb-space-3); border-bottom: 1px solid var(--sb-border); }
+  .dlg-head h2 { margin: 0; font-size: 1.2rem; }
+  .dlg-head p { margin: 0; color: var(--sb-muted); font-size: var(--sb-text-sm); }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sb-space-4); }
+  label { display: grid; gap: var(--sb-space-1); margin: 0; font-size: var(--sb-text-sm); color: var(--sb-muted); font-weight: 600; }
+  label.check { display: flex; align-items: center; gap: var(--sb-space-2); color: var(--sb-fg); font-weight: 400; }
+  textarea { display: block; width: 100%; color: var(--sb-fg); }
+  p { margin: 0; }
+  .where { font-family: var(--sb-mono); font-size: var(--sb-text-xs); color: var(--sb-muted); padding: var(--sb-space-2) var(--sb-space-3); background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-sm); overflow-wrap: anywhere; }
+  .preview { display: block; inline-size: 100%; max-block-size: 14rem; font-family: var(--sb-mono); font-size: var(--sb-text-xs); }
+  footer { display: flex; justify-content: flex-end; gap: var(--sb-space-2); padding-block-start: var(--sb-space-3); border-top: 1px solid var(--sb-border); }
 </style>

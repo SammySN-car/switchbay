@@ -73,17 +73,23 @@
     <section class="pane" aria-label={header(s)}>
       <div class="pane-head">
         <span class="title">{header(s)}</span>
-        {#if account && s.profileId !== 'prf_default'}
-          <span style:border-inline-start={`3px solid ${account.color}`} style:padding-inline-start="0.35rem">{account.name}</span>
-        {/if}
-        {#if s.worktree && !s.worktree.isMain}
-          <span title={s.worktree.path}>{s.agent === 'codex' && !s.branch && s.worktree.createdBy === 'agent_flag'
-            ? 'Codex worktree (detached)' : 'Worktree'}{s.dirtyCount ? ` · ${s.dirtyCount} changed` : ''}</span>
-        {/if}
         <Chip info={s.state} history={historyOf(s.sessionId)} id="chip-{s.sessionId}" />
-        {#if ontimeline}<button type="button" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
-        {#if onnewprofile && s.agent !== 'agy' && s.agent !== 'generic'}<button type="button" onclick={() => onnewprofile?.(s.sessionId)}>New in another profile</button>{/if}
-        {#if onhandoff}<button type="button" onclick={() => onhandoff?.(s.sessionId)}>Hand off</button>{/if}
+        {#if (account && s.profileId !== 'prf_default') || (s.worktree && !s.worktree.isMain)}
+          <span class="meta">
+            {#if account && s.profileId !== 'prf_default'}
+              <span class="tag" style:--dot={account.color}>{account.name}</span>
+            {/if}
+            {#if s.worktree && !s.worktree.isMain}
+              <span class="tag" title={s.worktree.path}>{s.agent === 'codex' && !s.branch && s.worktree.createdBy === 'agent_flag'
+                ? 'Codex worktree (detached)' : 'Worktree'}{s.dirtyCount ? ` · ${s.dirtyCount} changed` : ''}</span>
+            {/if}
+          </span>
+        {/if}
+        <span class="pane-actions">
+          {#if ontimeline}<button type="button" class="quiet" onclick={() => ontimeline?.(s.sessionId)}>Timeline</button>{/if}
+          {#if onnewprofile && s.agent !== 'agy' && s.agent !== 'generic'}<button type="button" class="quiet" onclick={() => onnewprofile?.(s.sessionId)}>New in another profile</button>{/if}
+          {#if onhandoff}<button type="button" onclick={() => onhandoff?.(s.sessionId)}>Hand off</button>{/if}
+        </span>
       </div>
       {#key s.currentRunId ?? s.sessionId}
         <TerminalPane session={s} focused={$layout.focused === s.sessionId} />
@@ -116,9 +122,14 @@
 
 <style>
   .workspace { min-width: 0; flex: 1; }
-  .pane { display: flex; flex-direction: column; min-width: 0; min-height: 15rem; }
+  .pane { display: flex; flex-direction: column; gap: var(--sb-space-3); min-width: 0; min-height: 15rem; }
   .workspace > .pane { min-height: 60vh; }
-  .pane-head { display: flex; gap: 0.5rem; align-items: center; }
-  .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; min-height: 60vh; }
+  .pane-head { display: flex; gap: var(--sb-space-3); align-items: center; }
+  .pane-head .title { margin-inline-end: 0; }
+  .meta { display: inline-flex; gap: var(--sb-space-2); flex-wrap: wrap; }
+  .tag { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--sb-text-xs); color: var(--sb-muted); }
+  .tag[style*="--dot"]::before { content: ""; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--dot); }
+  .pane-actions { display: inline-flex; gap: var(--sb-space-2); margin-inline-start: auto; }
+  .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sb-space-4); min-height: 60vh; }
   .split-1 { grid-template-columns: minmax(0, 1fr); }
 </style>
