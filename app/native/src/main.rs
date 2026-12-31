@@ -73,10 +73,7 @@ fn main() {
         window
     } else {
         let handle = window.handle();
-        window.init(move || App {
-            link: daemon::connect(handle),
-            ..App::default()
-        })
+        window.init(move || App::linked(daemon::connect(handle)))
     };
     window.run();
 }

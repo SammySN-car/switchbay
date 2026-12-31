@@ -259,6 +259,19 @@ fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
     serde_json::from_value(value).ok()
 }
 
+/// Whether one "0.2.0" came before another. Anything that is not a version is not older.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn older(version: &str, than: &str) -> bool {
+    let parts = |v: &str| {
+        let core = v.split(['-', '+']).next().unwrap_or(v);
+        let numbers: Result<Vec<u64>, _> = core.split('.').map(str::parse).collect();
+        numbers.ok()
+    };
+    parts(version)
+        .zip(parts(than))
+        .is_some_and(|(version, than)| version < than)
+}
+
 pub fn fullest(entry: &QuotaEntry) -> Option<&QuotaWindow> {
     entry
         .windows
@@ -519,6 +532,14 @@ mod tests {
         assert_eq!(runs_out_at(&window(30.0, 280), NOW), None);
         assert_eq!(runs_out_at(&window(100.0, 100), NOW), None);
         assert_eq!(runs_out_at(&window(80.0, -1), NOW), None);
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(older("0.9.0", "0.10.0"));
+        assert!(!older("0.10.0", "0.9.0"));
+        assert!(!older("0.2.0", "0.2.0"));
+        assert!(!older("next", "0.2.0"));
     }
 
     #[test]

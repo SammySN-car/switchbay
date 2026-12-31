@@ -74,6 +74,15 @@ pub fn terminal_key(session: &str) -> String {
 }
 
 impl App {
+    /// A window that follows the daemon at the other end of `link`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn linked(link: Link) -> App {
+        App {
+            link,
+            ..App::default()
+        }
+    }
+
     pub fn go(&mut self, screen: Screen, tx: &mut Tx) {
         self.screen = screen;
         self.nav_open = false;

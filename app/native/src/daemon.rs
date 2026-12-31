@@ -76,7 +76,8 @@ mod live {
     use std::time::Duration;
 
     use rune::AppHandle;
-    use sb_ipc::client::{DaemonBridge, DaemonUiConfig, UiClientError};
+    use sb_ipc::client::{DaemonBridge, DaemonUiConfig, UiClientError, resolve_default_data_dir};
+    use sb_ipc::payload::{PayloadManifest, ensure_versioned_payload};
     use sb_protocol::{TermAttachResult, TermSize};
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
@@ -106,10 +107,31 @@ mod live {
         }
     }
 
+    /// The daemon's files as this build shipped them, or nothing in a developer's own build.
+    const PAYLOAD: &str = include_str!(concat!(env!("OUT_DIR"), "/switchbay-payload.json"));
+
+    /// Puts the daemon that came with this window where it runs from (SC-H08).
+    fn install_daemon() -> Result<(), String> {
+        if PAYLOAD.is_empty() {
+            return Ok(());
+        }
+        let shipped = std::env::current_exe().map_err(|error| error.to_string())?;
+        let shipped = shipped.with_file_name("payload");
+        let installed = resolve_default_data_dir().join("bin");
+        PayloadManifest::from_json_str(PAYLOAD)
+            .and_then(|manifest| ensure_versioned_payload(&shipped, &installed, &manifest))
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
     /// Starts the daemon if needed, keeps the connection up, and answers the window's asks.
     pub fn connect(window: AppHandle<App>) -> Link {
         let (asks, inbox) = unbounded_channel();
         std::thread::spawn(move || {
+            if let Err(why) = install_daemon() {
+                window.update(move |app, _| app.disconnected(why));
+                return;
+            }
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -208,8 +230,27 @@ mod live {
         }
     }
 
+    /// Hands over to the daemon that came with this window when an older one is running. One with
+    /// live sessions stays: it takes over the next time nothing runs.
+    async fn upgrade(bridge: &DaemonBridge) {
+        let Ok(running) = bridge.rpc("daemon.ping", serde_json::json!({})).await else {
+            return;
+        };
+        let older = running["version"]
+            .as_str()
+            .is_some_and(|version| crate::model::older(version, env!("CARGO_PKG_VERSION")));
+        if older && !PAYLOAD.is_empty() {
+            let params = serde_json::json!({ "force": false, "reason": "upgrade" });
+            let _ = bridge.rpc("daemon.shutdown", params).await;
+            sleep(CHECK_EVERY).await;
+        }
+    }
+
     async fn keep_connected(bridge: Arc<DaemonBridge>, window: AppHandle<App>) {
         let mut known = None;
+        if bridge.ensure_connected().await.is_ok() {
+            upgrade(&bridge).await;
+        }
         loop {
             let wait = match bridge.ensure_connected().await {
                 Ok(()) => {
