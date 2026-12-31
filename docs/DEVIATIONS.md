@@ -18,6 +18,14 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Next and previous.** Ctrl+Tab goes round the sidebar in the order it lists sessions. The order of last use is gone, so the key always lands where the list says.
 - **Terminal size.** Every session on screen is resized to the room it has. No other window can hold it at another size.
 - **`terminal.font_family`.** Not read. The window draws with the fixed-width font it finds on the machine.
+
+### UI-R3 — Inbox, new session, commands and split view in the native window
+
+- **Spec references.** [09](09-monitor-ui.md) §2, §4, §5, §8.
+- **Current behavior.** The native window answers requests, starts sessions, runs commands from the palette and shows up to four sessions side by side.
+- **Answer keys.** The letters that answer a request work only in the inbox. In a session every letter goes to the agent.
+- **History.** Lists the latest answered requests without the date and session filters. The palette finds a session faster than a filter does.
+- **Wide session rules.** "Allow for session" shows the exact rule first and takes a second press when the rule covers more than the request.
 - **Links.** A web address that wraps to a second line opens only up to the line's end.
 - **Daemon files.** The daemon ships in a `payload` folder beside the window and is copied to `<data>\bin\<version>` on start, with the hash checks of SC-H08.
 
