@@ -264,53 +264,59 @@
   <span class="visually-hidden" aria-live="polite">{liveAnnouncement}</span>
   <TitleBar {layout} pendingApprovals={stores.pendingApprovals} onnew={() => showLaunch = true} onpalette={() => showPalette = true} />
   <QuotaStrip quota={stores.quota} {sessions} />
-  {#each quotaOffers as notice (notice.seq)}
-    <aside class="session-notice" aria-label="Quota handoff offer">
-      <span aria-live="polite">{notice.message}</span>
-      <button type="button" onclick={(event) => {
-        if (event.isTrusted && notice.sessionId) handoff(notice.sessionId, 'limit_hit');
-      }}>Hand off…</button>
-      <button type="button" onclick={() => notices.update((current) => current.filter((entry) => entry.seq !== notice.seq))}>Dismiss</button>
-    </aside>
-  {/each}
-  <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
-  <UpdateBanner {sessions} {version} {daemonVersion} onresume={(session) => layout.focusSession(session.sessionId)} />
-  {#if chatCopyNotice}
-    <aside class="session-notice" aria-label="Chat context copied">
-      <span role="status">{chatCopyNotice}</span>
-      <button type="button" onclick={() => chatCopyNotice = ''}>Dismiss</button>
-    </aside>
-  {/if}
-  {#if consumerNotice}
-    <aside class="session-notice" aria-label="Gemini CLI account notice">
-      <span aria-live="polite">{consumerNotice.message}</span>
-      <button type="button" onclick={dismissConsumerNotice}>Dismiss</button>
-    </aside>
-  {/if}
   <div class="body">
     <Sidebar sessions={stores.sessions} {layout} />
-    {#if $layout.screen === 'fleet'}
-      <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
-        quotas={stores.quota} timelines={stores.timelines} {layout}
-        ontimeline={(id) => timelineId = id} onhandoff={handoff} onnewprofile={newInAnotherProfile} />
-    {:else if $layout.screen === 'handoffs'}
-      <main class="workspace"><HandoffBoard handoffs={stores.handoffs} {sessions}
-        onjump={(id) => layout.focusSession(id)} onresume={(session) => sessionLaunched(session)} /></main>
-    {:else if $layout.screen === 'inventory'}
-      <main class="workspace"><Inventory inventory={stores.inventory} {sessions} /></main>
-    {:else if $layout.screen === 'inbox'}
-      <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
-    {:else if $layout.screen === 'profiles'}
-      <main class="workspace"><Profiles onlaunch={sessionLaunched} onchange={refreshProfiles} /></main>
-    {:else if $layout.screen === 'settings'}
-      <main class="workspace"><Settings /></main>
-    {:else if $layout.screen === 'diagnostics'}
-      <main class="workspace"><Diagnostics {sessions} /><FootprintPanel footprint={stores.footprint} /></main>
-    {:else}
-      <main class="workspace">
-        <h1>{screenTitle[$layout.screen]}</h1>
-      </main>
-    {/if}
+    <div class="content">
+      <div class="notices">
+        {#each quotaOffers as notice (notice.seq)}
+          <aside class="notice warn" aria-label="Quota handoff offer">
+            <div class="notice-main"><span aria-live="polite">{notice.message}</span></div>
+            <div class="notice-actions">
+              <button type="button" class="primary" onclick={(event) => {
+                if (event.isTrusted && notice.sessionId) handoff(notice.sessionId, 'limit_hit');
+              }}>Hand off…</button>
+              <button type="button" class="quiet" onclick={() => notices.update((current) => current.filter((entry) => entry.seq !== notice.seq))}>Dismiss</button>
+            </div>
+          </aside>
+        {/each}
+        <RestoreBanner {sessions} onresume={(session) => layout.focusSession(session.sessionId)} />
+        <UpdateBanner {sessions} {version} {daemonVersion} onresume={(session) => layout.focusSession(session.sessionId)} />
+        {#if chatCopyNotice}
+          <aside class="notice" aria-label="Chat context copied">
+            <div class="notice-main"><span role="status">{chatCopyNotice}</span></div>
+            <div class="notice-actions"><button type="button" class="quiet" onclick={() => chatCopyNotice = ''}>Dismiss</button></div>
+          </aside>
+        {/if}
+        {#if consumerNotice}
+          <aside class="notice" aria-label="Gemini CLI account notice">
+            <div class="notice-main"><span aria-live="polite">{consumerNotice.message}</span></div>
+            <div class="notice-actions"><button type="button" class="quiet" onclick={dismissConsumerNotice}>Dismiss</button></div>
+          </aside>
+        {/if}
+      </div>
+      {#if $layout.screen === 'fleet'}
+        <Workspace sessions={stores.sessions} lastClaims={stores.lastClaims}
+          quotas={stores.quota} timelines={stores.timelines} {layout}
+          ontimeline={(id) => timelineId = id} onhandoff={handoff} onnewprofile={newInAnotherProfile} />
+      {:else if $layout.screen === 'handoffs'}
+        <main class="workspace"><HandoffBoard handoffs={stores.handoffs} {sessions}
+          onjump={(id) => layout.focusSession(id)} onresume={(session) => sessionLaunched(session)} /></main>
+      {:else if $layout.screen === 'inventory'}
+        <main class="workspace"><Inventory inventory={stores.inventory} {sessions} /></main>
+      {:else if $layout.screen === 'inbox'}
+        <main class="workspace"><Inbox {stores} onjump={answerInPane} /></main>
+      {:else if $layout.screen === 'profiles'}
+        <main class="workspace"><Profiles onlaunch={sessionLaunched} onchange={refreshProfiles} /></main>
+      {:else if $layout.screen === 'settings'}
+        <main class="workspace"><Settings /></main>
+      {:else if $layout.screen === 'diagnostics'}
+        <main class="workspace"><Diagnostics {sessions} /><FootprintPanel footprint={stores.footprint} /></main>
+      {:else}
+        <main class="workspace">
+          <h1>{screenTitle[$layout.screen]}</h1>
+        </main>
+      {/if}
+    </div>
     {#if timelineId && $sessions[timelineId]}
       {#key timelineId}
         <TimelineDrawer sessionId={timelineId} name={$sessions[timelineId].name} onclose={() => timelineId = undefined} />
@@ -333,14 +339,3 @@
       onlaunch={(session) => { sessionLaunched(session); handoffId = undefined; }} />
   {/key}
 {/if}
-
-<style>
-  .session-notice {
-    align-items: center;
-    border-bottom: 1px solid currentColor;
-    display: flex;
-    gap: 1rem;
-    justify-content: space-between;
-    padding: 0.5rem 0.875rem;
-  }
-</style>

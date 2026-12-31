@@ -26,6 +26,7 @@
   let restarting = $state(false);
   let confirming = $state(false);
   let resume = $state<SessionSummary[]>([]);
+  let infoDismissed = $state(false);
 
   $effect(() => {
     if (isTauri() && !checked && checkEnabled) {
@@ -98,35 +99,50 @@
   }
 </script>
 
-{#if checkEnabled && (available || updateError)}
-  <section class="notice" aria-label="Switchbay update">
+{#if checkEnabled && (available || (updateError && !infoDismissed))}
+  <section class="notice {available ? 'update' : 'info'}" aria-label="Switchbay update">
     {#if available}
-      <span>Switchbay {available.version} is available.</span>
-      <button type="button" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install update'}</button>
-      {#if available.notes}<details><summary>Release notes</summary><p>{available.notes}</p></details>{/if}
+      <div class="notice-main">
+        <h2>Switchbay {available.version} is available</h2>
+        {#if available.notes}<details><summary>Release notes</summary><p>{available.notes}</p></details>{/if}
+      </div>
+      <div class="notice-actions">
+        <button type="button" class="primary" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install update'}</button>
+      </div>
     {/if}
-    {#if updateError}<p role="status">{updateError}</p>{/if}
+    {#if updateError}
+      <div class="notice-main"><p role="status">{updateError}</p></div>
+      <div class="notice-actions"><button type="button" class="quiet" onclick={() => infoDismissed = true}>Dismiss</button></div>
+    {/if}
   </section>
 {/if}
 {#if oldDaemon || resume.length || daemonError}
-  <section class="notice" aria-label="Daemon update">
+  <section class="notice update" aria-label="Daemon update">
     {#if oldDaemon}
-      <span>Daemon update pending ({liveSessions.length} live sessions)</span>
-      {#if confirming}
-        <p>Stop these sessions before restarting the daemon?</p>
-        <ul>{#each liveSessions as session (session.sessionId)}<li>{session.name}</li>{/each}</ul>
-        <button type="button" onclick={(event) => { if (event.isTrusted) void restart([...liveSessions]); }}>Stop sessions and restart</button>
-        <button type="button" onclick={() => confirming = false}>Cancel</button>
-      {:else}
-        <button type="button" disabled={restarting} onclick={(event) => {
-          if (!event.isTrusted) return;
-          if (liveSessions.length) confirming = true;
-          else void restart();
-        }}>Restart daemon now</button>
-      {/if}
+      <div class="notice-main">
+        <h2>Daemon update pending</h2>
+        <p>{liveSessions.length} live {liveSessions.length === 1 ? 'session' : 'sessions'} running.</p>
+        {#if confirming}
+          <p>Stop these sessions before restarting the daemon?</p>
+          <ul>{#each liveSessions as session (session.sessionId)}<li>{session.name}</li>{/each}</ul>
+        {/if}
+      </div>
+      <div class="notice-actions">
+        {#if confirming}
+          <button type="button" class="primary" onclick={(event) => { if (event.isTrusted) void restart([...liveSessions]); }}>Stop sessions and restart</button>
+          <button type="button" class="quiet" onclick={() => confirming = false}>Cancel</button>
+        {:else}
+          <button type="button" class="primary" disabled={restarting} onclick={(event) => {
+            if (!event.isTrusted) return;
+            if (liveSessions.length) confirming = true;
+            else void restart();
+          }}>Restart daemon now</button>
+        {/if}
+      </div>
     {:else if daemonVersion && resume.length}
-      <button type="button" disabled={restarting} onclick={resumeStopped}>Resume all</button>
+      <div class="notice-main"><h2>Sessions stopped for the update</h2></div>
+      <div class="notice-actions"><button type="button" class="primary" disabled={restarting} onclick={resumeStopped}>Resume all</button></div>
     {/if}
-    {#if daemonError}<p role="status">{daemonError}</p>{/if}
+    {#if daemonError}<div class="notice-main"><p role="status">{daemonError}</p></div>{/if}
   </section>
 {/if}

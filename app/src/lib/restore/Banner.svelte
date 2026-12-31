@@ -43,7 +43,7 @@
 </script>
 
 {#if lost.length}
-  <section class="notice" aria-labelledby="restore-heading">
+  <section class="notice restore" aria-labelledby="restore-heading">
     <div class="notice-main">
       <h2 id="restore-heading">Restore sessions</h2>
       <p>{lost.length === 1 ? 'One session was' : `${lost.length} sessions were`} running when Switchbay stopped.</p>
