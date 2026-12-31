@@ -250,7 +250,7 @@ Decision (go / rename / ask counsel): **go** (2026-12-31, maintainer). The name 
 | `switchbay-daemon` | crates.io | 0.0.0 | | [ ] |
 | `switchbay-hook` | crates.io | 0.0.0 | | [ ] |
 | `switchbay` | npm | 0.0.0 | | [ ] |
-| `switchbay-app` | GitHub organisation | — | | [ ] |
+| `switchbay-app` | GitHub organisation | — | SammySN-car (owner) | [x] 2026-12-31 |
 
 The workspace crates are `publish = false`; the placeholders are separate, empty packages published by a maintainer by hand.
 
