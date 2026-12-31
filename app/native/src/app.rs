@@ -1,17 +1,23 @@
 //! What the window holds, and how it follows the daemon. Presses and keys end in methods here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{TextEdit, Tx};
-use sb_protocol::{DaemonNoticeNotification, NoticeLevel, TermClosedNotification};
+use sb_protocol::{
+    DaemonNoticeNotification, HandoffChainResult, HandoffUpdatedNotification, NoticeLevel,
+    TermClosedNotification,
+};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::approvals::{Desk, request_key};
 use crate::daemon::{Answer, Ask, Failure, Link, Stream};
+use crate::handoff::{Handing, Which};
 use crate::launch::Launch;
 use crate::model::Model;
 use crate::pane::{Feed, Find, Mode, Pane};
 use crate::theme::Choice;
+use crate::timeline::Log;
 
 /// What the daemon serves one connection, less room for the session a person opens.
 const MOST_THUMBNAILS: usize = 24;
@@ -28,6 +34,7 @@ pub enum Screen {
     #[default]
     Fleet,
     Inbox,
+    Handoffs,
     Session(String),
 }
 
@@ -42,8 +49,28 @@ pub struct Notice {
 pub enum Dialog {
     Launch,
     Palette,
-    Paste { session: String, text: String },
-    Stop { session: String },
+    Paste {
+        session: String,
+        text: String,
+    },
+    Stop {
+        session: String,
+    },
+    Handoff,
+    Chain(HandoffChainResult),
+    Package {
+        text: String,
+    },
+    /// `report` asks for a package that tells the source agent what happened since, and `dirty`
+    /// says its folder has uncommitted changes to accept.
+    ResumeSource {
+        handoff: String,
+        report: bool,
+        dirty: bool,
+    },
+    DeletePackage {
+        handoff: String,
+    },
 }
 
 #[derive(Default)]
@@ -63,6 +90,15 @@ pub struct App {
     pub split: Vec<String>,
     pub desk: Desk,
     pub launch: Launch,
+    pub handing: Option<Handing>,
+    /// Which handoffs the board lists.
+    pub which: Which,
+    /// The timeline beside the open session.
+    pub log: Option<Log>,
+    /// News that stays until a person deals with it.
+    pub banners: Vec<DaemonNoticeNotification>,
+    /// Runs a person decided not to bring back, by session and run.
+    pub let_go: HashSet<String>,
     /// The marked line in the command palette.
     pub pick: usize,
     /// Points added to the terminal's font size setting.
@@ -82,6 +118,15 @@ pub fn now() -> i64 {
         .ok()
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or_default()
+}
+
+/// What the daemon answered, or why there is nothing to show for it.
+pub fn read<T: DeserializeOwned>(answer: Answer) -> Result<T, String> {
+    let result = answer.map_err(|failure| failure.message)?;
+    serde_json::from_value(result).map_err(|_| {
+        "The daemon's answer could not be read. The window and the daemon may be different versions."
+            .into()
+    })
 }
 
 /// What the key of every terminal starts with. The session's id follows.
@@ -141,6 +186,7 @@ impl App {
                 self.tell("session.markSeen", json!({ "sessionId": id }));
             }
         }
+        self.follow_timeline();
         self.tell_focus();
         self.sync();
     }
@@ -149,7 +195,7 @@ impl App {
     pub fn open_session(&self) -> Option<&str> {
         match &self.screen {
             Screen::Session(id) => Some(id),
-            Screen::Fleet | Screen::Inbox => None,
+            _ => None,
         }
     }
 
@@ -192,6 +238,7 @@ impl App {
     pub fn turn_to(&mut self, id: &str) {
         if self.open_session() != Some(id) {
             self.screen = Screen::Session(id.to_owned());
+            self.follow_timeline();
             self.tell_focus();
         }
     }
@@ -261,6 +308,7 @@ impl App {
             "approval.list",
             "quota.get",
             "agents.list",
+            "handoff.list",
         ] {
             self.load(method);
         }
@@ -269,7 +317,11 @@ impl App {
 
     /// Asks for a whole list again.
     pub fn load(&mut self, method: &'static str) {
-        self.ask(method, json!({}), move |app, answer, _| match answer {
+        let params = match method {
+            "handoff.list" => json!({ "limit": 500 }),
+            _ => json!({}),
+        };
+        self.ask(method, params, move |app, answer, _| match answer {
             Ok(result) => {
                 app.model.load(method, result);
                 app.settle();
@@ -302,8 +354,18 @@ impl App {
             }
             "daemon.notice" => {
                 if let Ok(notice) = serde_json::from_value::<DaemonNoticeNotification>(params) {
-                    self.notify(notice.level, notice.message);
+                    self.heard(notice);
                 }
+                return;
+            }
+            "handoff.updated" => {
+                if let Ok(event) = serde_json::from_value::<HandoffUpdatedNotification>(params) {
+                    self.handoff_changed(event.handoff);
+                }
+                return;
+            }
+            "timeline.appended" => {
+                self.logged(params);
                 return;
             }
             _ => self.model.apply(method, params),
@@ -505,7 +567,15 @@ impl App {
             Some(Dialog::Stop { session }) => {
                 self.tell("session.stop", json!({ "sessionId": session }));
             }
-            Some(Dialog::Launch | Dialog::Palette) | None => {}
+            Some(Dialog::ResumeSource {
+                handoff,
+                report,
+                dirty,
+            }) => self.resume_source(handoff, report, dirty),
+            Some(Dialog::DeletePackage { handoff }) => {
+                self.change_handoff("handoff.deletePackage", &handoff);
+            }
+            _ => {}
         }
     }
 

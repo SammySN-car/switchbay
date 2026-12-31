@@ -1,16 +1,16 @@
 //! Every request in one list, the longest wait first, and the answers given before.
 
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, col, row, text};
 use sb_protocol::{AgentId, Approval};
 
 use super::approval::{Place, card, status_label};
 use super::form::{Item, item, segmented, select};
 use super::parts::{Look, button, enabled};
-use super::{Page, tile};
+use super::{Page, sheet, tile};
 use crate::app::App;
 use crate::approvals::History;
 use crate::model::{agent_label, request_line, span};
-use crate::theme::{BODY, HEADING, LABEL, MONO};
+use crate::theme::{BODY, LABEL, MONO};
 
 const AGENTS: [AgentId; 5] = [
     AgentId::Claude,
@@ -19,8 +19,6 @@ const AGENTS: [AgentId; 5] = [
     AgentId::Gemini,
     AgentId::Generic,
 ];
-/// Lines longer than this are tiring to read, and buttons drift away from what they answer.
-const WIDTH: f32 = 880.0;
 
 pub fn view(app: &App, page: &Page) -> El {
     let t = &page.t;
@@ -30,11 +28,6 @@ pub fn view(app: &App, page: &Page) -> El {
         1 => "1 request waits for you".into(),
         n => format!("{n} requests wait for you"),
     };
-    let title = text(title)
-        .role("heading")
-        .level(1)
-        .font(HEADING)
-        .color(t.text);
     let tabs = segmented(
         t,
         "inbox-tab",
@@ -89,7 +82,7 @@ pub fn view(app: &App, page: &Page) -> El {
         .child(col().w(152.0).child(agent))
         .child(col().w(152.0).child(profile));
 
-    let list = if let Some(history) = &app.desk.history {
+    let mut list = if let Some(history) = &app.desk.history {
         vec![answered(app, history, page)]
     } else {
         let cards = waiting.iter().enumerate();
@@ -101,23 +94,8 @@ pub fn view(app: &App, page: &Page) -> El {
                 the turn, J opens the terminal, E shows everything. Up and Down move.";
     let keys = (app.desk.history.is_none() && !waiting.is_empty() && page.width >= 560.0)
         .then(|| text(keys).font(BODY).color(t.muted).wrap());
-    col()
-        .key("inbox")
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec::default())
-        .px(page.edge)
-        .pt(12.0)
-        .pb(24.0)
-        .child(
-            col()
-                .w_full()
-                .max_w(WIDTH)
-                .gap(24.0)
-                .child(col().w_full().gap(12.0).child(title).child(narrow))
-                .child(col().w_full().gap(16.0).children(list))
-                .children(keys),
-        )
+    list.extend(keys);
+    sheet(page, "inbox", &title, Some(narrow), list)
 }
 
 fn answered(app: &App, history: &History, page: &Page) -> El {

@@ -1,6 +1,7 @@
 //! What a person can do by name or by key.
 
 use rune::Tx;
+use sb_protocol::HandoffReason;
 use serde_json::json;
 
 use crate::app::{App, Dialog, Screen};
@@ -17,6 +18,9 @@ pub enum Action {
     Previous,
     Stop,
     Seen,
+    HandOff,
+    Handoffs,
+    Timeline,
     FullScreen,
     /// A session by its place in the sidebar, from 1.
     Session(usize),
@@ -41,6 +45,8 @@ const EVERYWHERE: &[(&str, Action)] = &[
     ("Ctrl+Shift+Tab", Action::Previous),
     ("Ctrl+Shift+W", Action::Stop),
     ("Ctrl+Shift+M", Action::Seen),
+    ("Ctrl+Shift+H", Action::HandOff),
+    ("Ctrl+Shift+E", Action::Timeline),
     ("F11", Action::FullScreen),
     ("Ctrl+=", Action::Bigger),
     ("Ctrl++", Action::Bigger),
@@ -63,6 +69,9 @@ const COMMANDS: &[(Action, &str, bool)] = &[
     (Action::Waiting, "Go to the next session that waits", false),
     (Action::Inbox, "Open the inbox", false),
     (Action::Fleet, "Show all sessions", false),
+    (Action::Handoffs, "Show handoffs", false),
+    (Action::HandOff, "Hand this task to another agent", true),
+    (Action::Timeline, "Show or hide the timeline", true),
     (Action::Next, "Next session", false),
     (Action::Previous, "Previous session", false),
     (Action::Seen, "Mark this session as seen", true),
@@ -139,6 +148,7 @@ impl App {
                 self.dialog = Some(Dialog::Palette);
             }
             Action::Fleet => self.go(Screen::Fleet, tx),
+            Action::Handoffs => self.go(Screen::Handoffs, tx),
             Action::Next => self.step(1, tx),
             Action::Previous => self.step(-1, tx),
             Action::Session(nth) => {
@@ -154,6 +164,8 @@ impl App {
             Action::ResetSize => self.zoom = 0.0,
             Action::Stop
             | Action::Seen
+            | Action::HandOff
+            | Action::Timeline
             | Action::Interrupt
             | Action::CopyOrInterrupt
             | Action::Copy
@@ -177,6 +189,8 @@ impl App {
             // An ended session has nothing to stop.
             Action::Stop => {}
             Action::Seen => self.tell("session.markSeen", json!({ "sessionId": id })),
+            Action::HandOff => self.open_handoff(id, HandoffReason::Manual),
+            Action::Timeline => self.toggle_timeline(id),
             Action::Interrupt => self.interrupt(id),
             Action::CopyOrInterrupt => {
                 if !self.copy(id, tx) {

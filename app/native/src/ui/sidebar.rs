@@ -31,6 +31,14 @@ pub fn view(app: &App, page: &Page) -> El {
                 .color(t.text)
                 .font_features([(*b"tnum", 1)])
         }));
+    let handoffs = item(t, "nav-handoffs", |app, tx| app.go(Screen::Handoffs, tx))
+        .label("Handoffs")
+        .child(
+            icon(&icons::ARROW_RIGHT_LEFT, 16.0)
+                .color(t.muted)
+                .a11y_hidden(),
+        )
+        .child(text("Handoffs").font(LABEL).color(t.text).nowrap());
     let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
         .label("New session")
         .fill(t.surface_2)
@@ -53,7 +61,8 @@ pub fn view(app: &App, page: &Page) -> El {
         .gap(4.0)
         .child(find)
         .child(marked(t, inbox, app.screen == Screen::Inbox))
-        .child(marked(t, fleet, app.screen == Screen::Fleet));
+        .child(marked(t, fleet, app.screen == Screen::Fleet))
+        .child(marked(t, handoffs, app.screen == Screen::Handoffs));
 
     let repos = model.by_repo().into_iter().map(|(repo, sessions)| {
         let name = text(repo.to_owned()).font(LABEL).color(t.muted).truncate();

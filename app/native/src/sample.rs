@@ -18,6 +18,7 @@ pub fn model(now: i64) -> Model {
         quota: parse(quota(now)),
         profiles: parse(profiles(now)),
         agents: parse(agents()),
+        handoffs: parse(handoffs(now)),
         panes: panes(),
         ..Model::default()
     }
@@ -158,6 +159,87 @@ fn profiles(now: i64) -> Value {
         { "profileId": "prf_work", "name": "Work", "color": "#e0833b", "isDefault": false, "createdAt": now },
         { "profileId": "prf_codex2", "name": "Codex 2", "color": "#38b583", "isDefault": false, "createdAt": now },
     ])
+}
+
+fn handoffs(now: i64) -> Value {
+    let handoff = |n: i64, from: &str, by: &str, to: Option<&str>, target: &str, status: &str| {
+        let minutes = |m: i64| now - m * MINUTE;
+        let launched = matches!(status, "launched" | "completed" | "failed");
+        json!({
+            "handoffId": format!("hnd_{n}"), "sourceSessionId": from, "sourceAgent": by,
+            "targetSessionId": to, "targetAgent": target, "targetProfileId": "prf_default",
+            "reason": if n == 2 { "limit_hit" } else { "manual" }, "status": status,
+            "worktreePath": r"C:\work\switchbay", "branch": "fix/pipe-flake", "dirtyCount": n % 3,
+            "packageDir": r"C:\data\handoffs", "launchPrompt": "Read the handoff package.",
+            "summaryRequested": false, "summaryCaptured": n == 1, "createdAt": minutes(n * 40),
+            "launchedAt": launched.then(|| minutes(n * 40 - 2)),
+            "error": (status == "failed").then_some("The agent ended before it read the package."),
+        })
+    };
+    json!([
+        handoff(1, "ses_01", "claude", None, "codex", "ready"),
+        handoff(2, "ses_06", "agy", Some("ses_04"), "gemini", "launched"),
+        handoff(3, "ses_08", "claude", Some("ses_02"), "codex", "completed"),
+        handoff(4, "ses_09", "claude", None, "codex", "failed"),
+    ])
+}
+
+/// What the daemon answers for a session's timeline.
+pub fn timeline(now: i64) -> Value {
+    let events = [
+        (
+            "approval_requested",
+            "hook",
+            "Write crates/sb-ipc/tests/pipe.rs",
+        ),
+        ("tool_done", "hook", "Read crates/sb-ipc/src/server.rs"),
+        (
+            "tool_failed",
+            "hook",
+            "cargo test -p sb-ipc --test pipe: 1 of 6 failed",
+        ),
+        (
+            "prompt",
+            "hook",
+            "the pipe test fails about one run in twenty on CI, find out why",
+        ),
+        (
+            "session_start",
+            "daemon",
+            "Claude Code 2.1.118 started in switchbay",
+        ),
+    ];
+    let events = (0..)
+        .zip(events)
+        .map(|(n, (kind, source, summary)): (i64, _)| {
+            json!({
+                "eventId": 100 - n, "sessionId": "ses_01", "at": now - n * 2 * MINUTE,
+                "kind": kind, "source": source, "summary": summary,
+            })
+        });
+    json!({ "events": events.collect::<Vec<_>>(), "hasMore": true })
+}
+
+pub fn banners() -> Vec<sb_protocol::DaemonNoticeNotification> {
+    parse(json!([{
+        "level": "warn", "code": "handoff_limit_hit", "sessionId": "ses_06",
+        "message": "Investigate OOM reached its limit. Another agent can go on with the task.",
+    }]))
+}
+
+/// How a session ended that ran when the daemon stopped.
+pub fn lost() -> sb_protocol::SessionExitInfo {
+    parse(json!({ "code": null, "reason": "daemon_lost", "at": 1 }))
+}
+
+/// What the daemon answers when a handoff is prepared.
+pub fn draft(now: i64) -> Value {
+    let mut draft = handoffs(now)[0].take();
+    draft["dirtyCount"] = 2.into();
+    let preview = "# Handoff: Fix flaky pipe test\n\n## Goal\nFind out why the pipe test fails about \
+        one run in twenty on CI.\n\n## Done\n- The client gives up after 500 ms, the server waits up \
+        to 2 s.\n\n## Next step\nRaise the client's limit above the server's retry.\n";
+    json!({ "handoff": draft, "preview": preview })
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: Value) -> T {

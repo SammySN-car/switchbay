@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use sb_protocol::{
     AgentId, AgentInfo, AgentsListResult, AgentsUpdatedNotification, Approval,
     ApprovalEventNotification, ApprovalKind, ApprovalListResult, ApprovalStatus, ConfigResult,
-    DaemonInfoResult, Profile, ProfileListResult, QuotaEntry, QuotaGetResult, QuotaStatus,
-    QuotaUpdatedNotification, QuotaWindow, SelfCheckStatus, SessionEventNotification,
-    SessionExitedNotification, SessionListResult, SessionRemovedNotification,
-    SessionStateChangedNotification, SessionSummary, StateName,
+    DaemonInfoResult, Handoff, HandoffListResult, Profile, ProfileListResult, QuotaEntry,
+    QuotaGetResult, QuotaStatus, QuotaUpdatedNotification, QuotaWindow, SelfCheckStatus,
+    SessionEventNotification, SessionExitedNotification, SessionListResult,
+    SessionRemovedNotification, SessionStateChangedNotification, SessionSummary, StateName,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -26,6 +26,7 @@ pub struct Model {
     pub quota: Vec<QuotaEntry>,
     pub profiles: Vec<Profile>,
     pub agents: Vec<AgentInfo>,
+    pub handoffs: Vec<Handoff>,
     /// The daemon's settings by their dotted path in `config.toml`.
     pub config: Value,
     /// Why there is no daemon, in its client's own words.
@@ -130,6 +131,11 @@ impl Model {
             "agents.list" => {
                 if let Some(AgentsListResult { agents }) = read(result) {
                     self.agents = agents;
+                }
+            }
+            "handoff.list" => {
+                if let Some(HandoffListResult { handoffs }) = read(result) {
+                    self.handoffs = handoffs;
                 }
             }
             "config.get" => {

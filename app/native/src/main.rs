@@ -5,8 +5,10 @@
 
 mod app;
 mod approvals;
+mod banner;
 mod commands;
 mod daemon;
+mod handoff;
 mod keys;
 mod launch;
 mod model;
@@ -15,6 +17,7 @@ mod pane;
 mod sample;
 mod term;
 mod theme;
+mod timeline;
 mod ui;
 
 use rune::{App as Window, AppSpec, Titlebar};
@@ -78,6 +81,34 @@ const SCENES: &[Scene] = &[
         app.dialog = Some(Dialog::Launch);
         app.menu = Some("launch.agent".into());
     }),
+    ("handoff-light", |app| {
+        scene(app, Choice::Light, Some("ses_01"));
+        handoff(app, true);
+    }),
+    ("handoff-dark", |app| {
+        scene(app, Choice::Dark, Some("ses_01"));
+        handoff(app, false);
+    }),
+    ("handoffs-light", |app| {
+        scene(app, Choice::Light, None);
+        app.screen = Screen::Handoffs;
+    }),
+    ("handoffs-dark", |app| {
+        scene(app, Choice::Dark, None);
+        app.screen = Screen::Handoffs;
+        app.menu = Some("handoff-more-hnd_2".into());
+    }),
+    ("timeline-dark", |app| {
+        scene(app, Choice::Dark, Some("ses_01"));
+        app.log = Some(timeline::Log::sample(app::now()));
+    }),
+    ("banners-light", |app| {
+        scene(app, Choice::Light, None);
+        app.banners = sample::banners();
+        for session in app.model.sessions.iter_mut().filter(|s| !s.live).take(3) {
+            session.exit = Some(sample::lost());
+        }
+    }),
     ("palette-dark", |app| {
         scene(app, Choice::Dark, Some("ses_01"));
         app.dialog = Some(Dialog::Palette);
@@ -97,6 +128,21 @@ fn scene(app: &mut App, theme: Choice, session: Option<&str>) {
     app.theme = theme;
     if let Some(id) = session {
         app.screen = Screen::Session(id.into());
+    }
+}
+
+/// The handoff form, as it is once the daemon has made a draft.
+#[cfg(debug_assertions)]
+fn handoff(app: &mut App, detailed: bool) {
+    app.open_handoff("ses_01", sb_protocol::HandoffReason::Manual);
+    app.write(
+        "handoff.prompt",
+        "Read .switchbay/handoff.md and continue the task.",
+    );
+    let made = serde_json::from_value(sample::draft(app::now())).expect("sample data");
+    app.take_draft(Ok(made));
+    if let Some(form) = &mut app.handing {
+        form.previewed = detailed;
     }
 }
 

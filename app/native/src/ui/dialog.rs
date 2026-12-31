@@ -3,15 +3,55 @@
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, icon, row, text};
 use sb_protocol::NoticeLevel;
 
+use super::form::switch;
 use super::parts::{Look, button, icon_button};
-use super::{Page, icons, launch, palette};
+use super::{Page, handoff, icons, launch, palette};
 use crate::app::{App, Dialog, Notice};
 use crate::theme::{BODY, CONTROL, PANEL, TITLE, Theme};
 
 pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
+    let mut extra = None;
     let (title, detail, yes) = match dialog {
         Dialog::Launch => return over(page, launch::view(app, page)),
         Dialog::Palette => return over(page, palette::view(app, page)),
+        Dialog::Handoff => return over(page, handoff::view(app, page)),
+        Dialog::Chain(chain) => return over(page, handoff::chain(app, chain, page)),
+        Dialog::Package { text } => return over(page, handoff::package(text, page)),
+        Dialog::ResumeSource { report, dirty, .. } => {
+            extra = Some(switch(
+                &page.t,
+                "return-package",
+                "Tell it what happened since",
+                Some("Writes a package about the work done in the meantime."),
+                *report,
+                |app, on, _| {
+                    if let Some(Dialog::ResumeSource { report, .. }) = &mut app.dialog {
+                        *report = on;
+                    }
+                },
+            ));
+            let detail = if *dirty {
+                "Its folder has uncommitted changes. The agent continues with them in place."
+            } else {
+                "The agent the task came from continues its own conversation."
+            };
+            (
+                "Resume the source session?".to_owned(),
+                detail.to_owned(),
+                if *dirty {
+                    "Resume with changes"
+                } else {
+                    "Resume"
+                },
+            )
+        }
+        Dialog::DeletePackage { .. } => (
+            "Delete this package?".to_owned(),
+            "The summary and notes written for this handoff are removed from disk. The sessions \
+             stay."
+                .to_owned(),
+            "Delete package",
+        ),
         Dialog::Paste { text, .. } => (
             "Paste this much text?".to_owned(),
             format!(
@@ -34,8 +74,8 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
     let cancel = |app: &mut App, _: &mut Tx| app.dialog = None;
     let mut no = button(&page.t, "dialog-no", "Cancel", &Look::Secondary, cancel);
     let mut go = button(&page.t, "dialog-yes", yes, &Look::Primary, App::confirm);
-    // Enter should not end a session by accident.
-    if matches!(dialog, Dialog::Stop { .. }) {
+    // Enter should not end or delete anything by accident.
+    if matches!(dialog, Dialog::Stop { .. } | Dialog::DeletePackage { .. }) {
         no = no.autofocus();
     } else {
         go = go.autofocus();
@@ -49,6 +89,7 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
         .gap(24.0)
         .modal(true, |app: &mut App| app.dialog = None)
         .child(heading(&page.t, &title, &detail))
+        .children(extra)
         .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
     over(page, card)
 }

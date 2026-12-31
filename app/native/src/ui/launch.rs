@@ -1,11 +1,11 @@
 //! The form that starts a session.
 
-use rune::{El, LiveRegion, col, icon, row, text};
+use rune::{El, col, row, text};
 use sb_protocol::{AgentId, AgentInfo, AgentSupport, WorktreeEntry};
 
 use super::dialog::{floating, heading};
 use super::form::{Item, area, input, item, menu, named, segmented, select};
-use super::parts::{Look, button, enabled, icon_button};
+use super::parts::{Look, button, enabled, icon_button, trouble};
 use super::{Page, icons};
 use crate::app::App;
 use crate::launch::{Tree, can_run, choice_id};
@@ -24,24 +24,7 @@ pub fn view(app: &App, page: &Page) -> El {
     let agent = app.launch_agent();
     let kind = agent.map(|a| a.agent);
 
-    let trouble = form.error.as_ref().map(|why| {
-        row()
-            .w_full()
-            .gap(8.0)
-            .child(
-                icon(&icons::TRIANGLE_ALERT, 16.0)
-                    .color(t.danger)
-                    .a11y_hidden(),
-            )
-            .child(
-                text(why.clone())
-                    .live_region(LiveRegion::Assertive)
-                    .font(BODY)
-                    .color(t.text)
-                    .shrink()
-                    .wrap(),
-            )
-    });
+    let trouble = form.error.as_ref().map(|why| trouble(t, why));
     let submit = |app: &mut App, _: &mut rune::Tx| app.start_session();
     floating(page)
         .key("dialog")

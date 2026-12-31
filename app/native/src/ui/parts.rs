@@ -1,12 +1,12 @@
 //! Small pieces every screen shares.
 
-use rune::{Color, El, Icon, Tx, el, hex, icon, row, text};
+use rune::{Color, El, Icon, LiveRegion, Tx, col, el, hex, icon, row, text};
 use sb_protocol::{Profile, QuotaEntry, QuotaStatus, StateName};
 
 use super::icons;
 use crate::app::App;
 use crate::model::{fullest, state_label};
-use crate::theme::{BODY, CONTROL, LABEL, Theme};
+use crate::theme::{BODY, CONTROL, LABEL, TITLE, Theme};
 
 pub enum Look {
     /// The one main action of a view.
@@ -143,4 +143,44 @@ pub fn meter(t: &Theme, entry: &QuotaEntry) -> El {
         bar = bar.child(el().h(6.0).grow(100.0 - used));
     }
     bar.a11y_hidden()
+}
+
+/// Why something a person asked for did not happen.
+pub fn trouble(t: &Theme, why: &str) -> El {
+    let mark = icon(&icons::TRIANGLE_ALERT, 16.0).color(t.danger);
+    let why = text(why.to_owned())
+        .live_region(LiveRegion::Assertive)
+        .font(BODY)
+        .color(t.text)
+        .shrink()
+        .wrap();
+    row().w_full().gap(8.0).child(mark.a11y_hidden()).child(why)
+}
+
+/// What a tile is about, and one line about it.
+pub fn titled(t: &Theme, title: &str, blurb: &str) -> El {
+    let title = text(title.to_owned()).role("heading").level(2).font(TITLE);
+    let blurb = (!blurb.is_empty()).then(|| muted(t, blurb).wrap());
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(title.color(t.text).wrap())
+        .children(blurb)
+}
+
+pub fn muted(t: &Theme, words: impl Into<String>) -> El {
+    text(words.into()).font(BODY).color(t.muted)
+}
+
+/// Names and what they stand for, in two columns.
+pub fn facts(t: &Theme, facts: impl IntoIterator<Item = (String, String)>) -> El {
+    let lines = facts.into_iter().map(|(name, value)| {
+        let value = text(value).font(BODY).color(t.text).selectable(true);
+        row()
+            .w_full()
+            .gap(16.0)
+            .child(muted(t, name).w(128.0).wrap())
+            .child(value.grow(1.0).min_w(0.0).wrap())
+    });
+    col().w_full().gap(8.0).children(lines)
 }
