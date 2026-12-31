@@ -44,6 +44,8 @@ jobs:
               ./target/debug/switchbay-native --scene "$scene" --size "$size" --scale 2 --settle --snap "shots/$scene-$size.png"
             done
           done
+          ./target/debug/switchbay-native --scene fleet-light --size 1440x1500 --settle --snap shots/fleet-light-whole.png
+          ./target/debug/switchbay-native --scene fleet-dark --size 800x1000 --settle --snap shots/fleet-dark-two-columns.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

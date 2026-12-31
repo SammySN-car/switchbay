@@ -120,14 +120,10 @@ fn approval(request: &Approval, page: &Page) -> El {
         .flex_wrap()
         .children(offers(ApprovalOption::Deny).then(|| button(t, "deny", "Deny", &Look::Secondary)))
         .child(spacer())
-        .children(offers(ApprovalOption::AllowSession).then(|| {
-            button(
-                t,
-                "allow-session",
-                "Allow for this session",
-                &Look::Secondary,
-            )
-        }))
+        .children(
+            offers(ApprovalOption::AllowSession)
+                .then(|| button(t, "allow-session", "Allow for session", &Look::Secondary)),
+        )
         .children(
             offers(ApprovalOption::AllowOnce)
                 .then(|| button(t, "allow-once", "Allow once", &Look::Primary)),

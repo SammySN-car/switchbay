@@ -6,7 +6,7 @@ mod parts;
 mod session;
 mod sidebar;
 
-use rune::{Cx, El, col, el, row, text};
+use rune::{Align, Cx, El, col, el, row, text};
 use sb_protocol::SessionSummary;
 
 use crate::model::Model;
@@ -87,7 +87,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     if wide || !app.nav_open {
         return root;
     }
-    root.child(drawer(&t, sidebar::view(app, &page)))
+    root.child(drawer(&t, sidebar::view(app, &page), cx.window_height()))
 }
 
 fn title_bar(t: &Theme, wide: bool, leading: f32, trailing: f32) -> El {
@@ -125,7 +125,7 @@ fn title_bar(t: &Theme, wide: bool, leading: f32, trailing: f32) -> El {
 }
 
 /// The sidebar over the page: the only glass in the window.
-fn drawer(t: &Theme, sidebar: El) -> El {
+fn drawer(t: &Theme, sidebar: El, window: f32) -> El {
     let close = icon_button(t, "close-menu", "Close the menu", &icons::X)
         .on_press(|app: &mut App| app.nav_open = false);
     col()
@@ -134,15 +134,15 @@ fn drawer(t: &Theme, sidebar: El) -> El {
         .label("Menu")
         .absolute(8.0, 8.0)
         .w(280.0)
-        .max_h(720.0)
+        .h(window - 16.0)
         .radius(PANEL)
         .fill(t.glass)
         .backdrop_blur(24.0)
         .border_gradient(1.0, t.glass_edge, t.line)
         .shadow(12.0, 32.0, t.shadow)
         .modal(true, |app: &mut App| app.nav_open = false)
-        .child(row().w_full().px(12.0).pt(12.0).child(close))
-        .child(sidebar.w_full())
+        .child(row().w_full().px(16.0).pt(12.0).child(close))
+        .child(sidebar.w_full().grow(1.0))
 }
 
 fn empty(t: &Theme, title: &'static str, hint: &'static str) -> El {
@@ -153,7 +153,13 @@ fn empty(t: &Theme, title: &'static str, hint: &'static str) -> El {
         .center()
         .gap(8.0)
         .child(text(title).role("heading").font(HEADING).color(t.text))
-        .child(text(hint).font(BODY).color(t.muted).wrap())
+        .child(
+            text(hint)
+                .font(BODY)
+                .color(t.muted)
+                .wrap()
+                .align(Align::Center),
+        )
 }
 
 /// A tile: the card every screen builds from.
@@ -176,23 +182,38 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
-    #[test]
-    fn pressing_a_tile_opens_that_session_and_fleet_leads_back() {
+    fn window(width: f32) -> Runtime<App> {
         let app = App {
             model: crate::sample::model(1_800_000_000_000),
             ..App::default()
         };
-        let mut window = Runtime::new(app, view, (1440.0, 900.0), Env::new(true, 1.0));
+        let mut window = Runtime::new(app, view, (width, 900.0), Env::new(true, 1.0));
         window.frame(0.0);
-        let press = |window: &mut Runtime<App>, key: &str| {
-            let (x, y) = window.find(key).expect("the control is on screen");
-            window.pointer_down(x, y);
-            window.pointer_up(x, y);
-            window.frame(1.0);
-        };
+        window
+    }
+
+    fn press(window: &mut Runtime<App>, key: &str) {
+        let (x, y) = window.find(key).expect("the control is on screen");
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        window.frame(1.0);
+    }
+
+    #[test]
+    fn pressing_a_tile_opens_that_session_and_fleet_leads_back() {
+        let mut window = window(1440.0);
         press(&mut window, "tile-ses_05");
         assert_eq!(window.state.screen, Screen::Session("ses_05".into()));
         press(&mut window, "nav-fleet");
         assert_eq!(window.state.screen, Screen::Fleet);
+    }
+
+    #[test]
+    fn a_narrow_window_reaches_every_session_through_the_menu() {
+        let mut window = window(375.0);
+        press(&mut window, "menu");
+        press(&mut window, "open-ses_05");
+        assert_eq!(window.state.screen, Screen::Session("ses_05".into()));
+        assert!(!window.state.nav_open);
     }
 }

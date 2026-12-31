@@ -36,7 +36,7 @@ fn sessions(now: i64) -> Value {
         json!({
             "sessionId": format!("ses_{n:02}"), "name": name, "agent": agent,
             "profileId": profile, "cwd": cwd, "repoRoot": cwd, "branch": branch,
-            "dirtyCount": n % 4,
+            "dirtyCount": if n == 5 { 42 } else { n % 4 },
             "state": {
                 "state": state, "source": "hook", "since": minutes(since), "detail": detail,
                 "seen": state != "needsYou" && state != "done",

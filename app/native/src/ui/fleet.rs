@@ -88,6 +88,8 @@ fn summary(model: &Model, page: &Page) -> El {
         (StateName::Done, "done"),
         (StateName::Working, "working"),
         (StateName::Idle, "idle"),
+        (StateName::Starting, "starting"),
+        (StateName::Unknown, "in an unknown state"),
     ]
     .into_iter()
     .map(|(state, word)| (model.count(state), word))
@@ -149,6 +151,7 @@ fn session(model: &Model, s: &SessionSummary, page: &Page, lead: bool) -> El {
     let output = model.terminals.get(&s.session_id).map(|parser| {
         row()
             .w_full()
+            .pt(if lead { 8.0 } else { 0.0 })
             .clip_x()
             .clip_fade_x_edges(0.0, 24.0)
             .child(term::thumbnail(parser.screen(), rows, t, page.metrics))
