@@ -163,7 +163,7 @@ fn answers(app: &App, request: &Approval, page: &Page, primary: bool) -> Vec<El>
         said.font(BODY).wrap().live_region(LiveRegion::Polite)
     });
     let refusing = app.desk.refusing.as_deref() == Some(id);
-    let options = if refusing {
+    let mut foot = if refusing {
         refusal(app, request, page, open)
     } else {
         let choices = request.options.iter().filter_map(|option| {
@@ -181,13 +181,7 @@ fn answers(app: &App, request: &Approval, page: &Page, primary: bool) -> Vec<El>
             let key = format!("{}-{id}", option_key(option));
             Some(enabled(button(t, key, &label, &look, press), open))
         });
-        let choices: Vec<_> = choices.collect();
-        row()
-            .min_w(0.0)
-            .shrink()
-            .gap(8.0)
-            .flex_wrap()
-            .children(choices)
+        choices.chain([rune::spacer()]).collect()
     };
     let own = id.to_owned();
     let full = app.desk.opened.contains(id);
@@ -202,24 +196,17 @@ fn answers(app: &App, request: &Approval, page: &Page, primary: bool) -> Vec<El>
         },
     );
     let show = show.expanded(full);
-    let mut more = row().gap(8.0);
     if request.input.is_some() {
-        more = more.child(show);
+        foot.push(show);
     }
-    if app.open_session() != Some(request.session_id.as_str()) {
-        more = more.child(to_terminal(request, page));
+    if !app.on_screen().contains(&request.session_id.as_str()) {
+        foot.push(to_terminal(request, page));
     }
-    let foot = row()
-        .w_full()
-        .gaps(8.0, 16.0)
-        .flex_wrap()
-        .justify_between()
-        .child(options)
-        .child(more);
+    let foot = row().w_full().gap(8.0).flex_wrap().children(foot);
     rule.into_iter().chain([foot]).collect()
 }
 
-fn refusal(app: &App, request: &Approval, page: &Page, open: bool) -> El {
+fn refusal(app: &App, request: &Approval, page: &Page, open: bool) -> Vec<El> {
     let t = &page.t;
     let (send, enter, close) = (
         request.approval_id.clone(),
@@ -257,14 +244,7 @@ fn refusal(app: &App, request: &Approval, page: &Page, open: bool) -> El {
             app.refuse(&close, tx);
         },
     );
-    row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(8.0)
-        .flex_wrap()
-        .child(field)
-        .child(enabled(send, ready))
-        .child(cancel)
+    vec![field, enabled(send, ready), cancel]
 }
 
 fn offers(request: &Approval, option: ApprovalOption) -> bool {
