@@ -3,7 +3,7 @@
   import type { Readable } from 'svelte/store';
   import type { SessionLaunchResult, SessionSummary } from '../protocol/generated';
   import { rpc } from '../rpc';
-  import { configState } from './config';
+  import { configState, updateNote } from './config';
 
   type CheckResult = { status: 'disabled' | 'unconfigured' | 'current' }
     | { status: 'available'; version: string; notes?: string };
@@ -33,7 +33,7 @@
       checked = true;
       void invoke<CheckResult>('update_check').then((result) => {
         if (result.status === 'available') available = result;
-      }).catch(() => { updateError = 'Switchbay found no update information on GitHub Releases. This is normal if no release has been published yet.'; });
+      }).catch(() => { updateNote.set('No update information was found on GitHub Releases. This is normal until a release is published.'); });
     }
   });
 

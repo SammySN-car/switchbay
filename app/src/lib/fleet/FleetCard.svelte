@@ -97,7 +97,7 @@
 <style>
   .fleet-card {
     --edge: var(--sb-border-strong);
-    display: grid; align-content: start; gap: 0.4rem; min-width: 0; padding: var(--sb-space-3) var(--sb-space-3) var(--sb-space-3) calc(var(--sb-space-3) + 3px);
+    display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.4rem; min-width: 0; overflow: hidden; padding: var(--sb-space-3) var(--sb-space-3) var(--sb-space-3) calc(var(--sb-space-3) + 3px);
     position: relative; background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-lg);
     transition: border-color var(--sb-ease), box-shadow var(--sb-ease), background var(--sb-ease);
   }
@@ -108,7 +108,8 @@
   .fleet-card.state-done { --edge: var(--sb-state-done); }
   .fleet-card.state-error { --edge: var(--sb-state-error); border-color: color-mix(in srgb, var(--sb-state-error) 45%, var(--sb-border)); }
   .fleet-card.state-exited { opacity: .72; }
-  .card-header, .usage { display: flex; align-items: baseline; gap: 0.5rem; justify-content: space-between; }
+  .card-header, .usage { display: flex; align-items: baseline; gap: 0.5rem; justify-content: space-between; min-width: 0; }
+  .card-header > .card-title { flex: 1 1 auto; min-width: 0; }
   .card-header > span { color: var(--sb-muted); font-size: var(--sb-text-xs); white-space: nowrap; }
   .card-title {
     font: inherit; font-weight: 650; font-size: var(--sb-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

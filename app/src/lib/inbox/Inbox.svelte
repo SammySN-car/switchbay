@@ -94,7 +94,7 @@
 <section aria-labelledby="inbox-title">
   <header>
     <h1 id="inbox-title">Approval inbox</h1>
-    <span aria-live="polite">{pendingCount} pending</span>
+    <span class="count" class:some={pendingCount > 0} aria-live="polite">{pendingCount} pending</span>
     <div class="tabs" role="group" aria-label="Inbox view">
       <button type="button" aria-pressed={view === 'pending'} onclick={() => view = 'pending'}>Pending</button>
       <button type="button" aria-pressed={view === 'history'} onclick={showHistory}>History</button>
@@ -159,7 +159,7 @@
         <tbody>
           {#each historyRows as row (row.approvalId)}
             <tr>
-              <td>{$sessions[row.sessionId]?.name ?? row.sessionId}</td>
+              <td title={row.sessionId}>{$sessions[row.sessionId]?.name ?? 'Removed session'}</td>
               <td>{AGENT_LABEL[row.agent]}</td>
               <td>{row.toolName ?? row.kind}</td>
               <td>{statusLabel[row.status]}</td>
@@ -178,10 +178,15 @@
 </section>
 
 <style>
-  section, .cards { display: grid; gap: var(--sb-space-3); }
-  header, .tabs, aside, .filters { display: flex; align-items: center; gap: var(--sb-space-2); flex-wrap: wrap; }
+  section, .cards { display: grid; gap: var(--sb-space-4); }
+  header, .tabs, aside { display: flex; align-items: center; gap: var(--sb-space-3); flex-wrap: wrap; }
   header h1 { margin: 0; }
+  .count { color: var(--sb-muted); font-size: var(--sb-text-sm); }
+  .count.some { color: var(--sb-state-needs); font-weight: 600; }
   .tabs { margin-inline-start: auto; }
+  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--sb-space-3); align-items: end; }
+  .profile-filter { max-width: 18rem; }
   aside { padding: var(--sb-space-2) var(--sb-space-3); border-inline-start: 3px solid var(--sb-state-needs); background: var(--sb-surface); border-radius: var(--sb-radius-sm); font-size: var(--sb-text-sm); }
-  label { display: grid; gap: 2px; }
+  label { display: grid; gap: 2px; font-size: var(--sb-text-xs); color: var(--sb-muted); font-weight: 600; }
+  table { font-size: var(--sb-text-sm); }
 </style>

@@ -167,6 +167,7 @@
 
 <style>
   .quota-strip { background: var(--sb-bg); border-bottom: 1px solid var(--sb-border); }
+  .quota-strip > .muted { display: block; padding: 8px var(--sb-space-4); font-size: var(--sb-text-sm); }
   .qd > summary {
     display: flex; align-items: center; gap: var(--sb-space-2); padding: 6px var(--sb-space-4); list-style: none;
     cursor: pointer; overflow-x: auto; font-weight: 400;

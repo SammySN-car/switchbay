@@ -101,13 +101,14 @@
     {#if focused}
       {@render pane(focused)}
     {:else}
-      <p class="muted">Select a session in the sidebar.</p>
+      <div class="empty card"><strong>No session selected</strong><p>Select a session in the sidebar.</p></div>
     {/if}
   {:else if $layout.mode === 'split'}
     {#if splitPanes.length === 0}
-      <p class="muted">
-        Select up to {MAX_SPLIT} sessions in the grid with Space to show them side by side.
-      </p>
+      <div class="empty card">
+        <strong>Nothing to show side by side yet</strong>
+        <p>Select up to {MAX_SPLIT} sessions in the grid with Space to show them side by side.</p>
+      </div>
     {:else}
       <div class="split split-{splitPanes.length}">
         {#each splitPanes as s (s.sessionId)}
@@ -121,9 +122,9 @@
 </main>
 
 <style>
-  .workspace { min-width: 0; flex: 1; }
+  .workspace { min-width: 0; flex: 1 0 auto; display: flex; flex-direction: column; }
   .pane { display: flex; flex-direction: column; gap: var(--sb-space-3); min-width: 0; min-height: 15rem; }
-  .workspace > .pane { min-height: 60vh; }
+  .workspace > .pane { flex: 1; min-height: 22rem; }
   .pane-head { display: flex; gap: var(--sb-space-3); align-items: center; }
   .pane-head .title { margin-inline-end: 0; }
   .meta { display: inline-flex; gap: var(--sb-space-2); flex-wrap: wrap; }
@@ -131,5 +132,7 @@
   .tag[style*="--dot"]::before { content: ""; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--dot); }
   .pane-actions { display: inline-flex; gap: var(--sb-space-2); margin-inline-start: auto; }
   .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sb-space-4); min-height: 60vh; }
+  .empty { display: grid; gap: var(--sb-space-1); text-align: center; padding: var(--sb-space-6, 2rem); margin-block-start: var(--sb-space-3); }
+  .empty p { margin: 0; color: var(--sb-muted); }
   .split-1 { grid-template-columns: minmax(0, 1fr); }
 </style>

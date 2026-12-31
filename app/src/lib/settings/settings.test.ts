@@ -11,8 +11,8 @@ it('generates controls from config and reports the rejected key', async () => {
     return { config: { terminal: { font_size: 13, persist_scrollback: false } }, path: 'config.toml' };
   });
   render(Settings, { props: { call: call as typeof rpc } });
-  const size = await screen.findByLabelText('terminal.font_size');
-  expect(screen.getByLabelText('terminal.persist_scrollback')).toBeTruthy();
+  const size = await screen.findByLabelText('Font size');
+  expect(screen.getByLabelText('Keep scrollback after a session ends')).toBeTruthy();
   await fireEvent.input(size, { target: { value: '500' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   expect(call).toHaveBeenCalledWith('config.set', { patch: { terminal: { font_size: 500 } } });

@@ -132,10 +132,12 @@
   }
 </script>
 
-<section aria-labelledby="inventory-heading" class="inventory">
-  <h1 id="inventory-heading">Inventory</h1>
-  <p>What each agent loads, read through its own list commands and files. Read-only: change these in the agent itself.</p>
-  <div class="controls">
+<section aria-labelledby="inventory-heading" class="page inventory">
+  <header>
+    <h1 id="inventory-heading">Inventory</h1>
+    <p>What each agent loads, read through its own list commands and files. Read-only: change these in the agent itself.</p>
+  </header>
+  <div class="controls card">
     <label>Profile
       <select bind:value={profileId} onchange={load}>
         {#if !profiles.some((p) => p.profileId === 'prf_default')}<option value="prf_default">Default</option>{/if}
@@ -148,21 +150,23 @@
         {#each repos as repo (repo)}<option value={repo}>{repo}</option>{/each}
       </select>
     </label>
-    <button type="button" disabled={pending !== undefined} onclick={() => scan(false)}>Scan</button>
-    <button type="button" disabled={pending !== undefined} onclick={() => confirming = true}>Check MCP servers…</button>
+    <button type="button" class="primary" disabled={pending !== undefined} onclick={() => scan(false)}>Scan</button>
+    <button type="button" class="quiet" disabled={pending !== undefined} onclick={() => confirming = true}>Check MCP servers…</button>
   </div>
   {#if confirming}
     <div class="notice" role="group" aria-label="Check MCP servers">
-      <p>{MCP_NOTICE}</p>
-      <button type="button" onclick={checkServers}>Start servers and check</button>
-      <button type="button" onclick={() => confirming = false}>Cancel</button>
+      <div class="notice-main"><p>{MCP_NOTICE}</p></div>
+      <div class="notice-actions">
+        <button type="button" class="quiet" onclick={() => confirming = false}>Cancel</button>
+        <button type="button" class="primary" onclick={checkServers}>Start servers and check</button>
+      </div>
     </div>
   {/if}
   {#if pending}<p role="status">Scanning…</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
 
   {#if snapshots.length === 0 && !pending}
-    <p>No inventory yet. Choose Scan.</p>
+    <div class="card empty"><strong>No inventory yet</strong><p>Choose Scan to list the instructions, skills, commands and servers each agent loads here.</p></div>
   {/if}
 
   {#if matrix.length}
@@ -222,8 +226,11 @@
 </section>
 
 <style>
-  .controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
-  .notice { border: 1px solid var(--sb-state-needs); border-radius: var(--sb-radius); background: var(--sb-surface); padding: var(--sb-space-2) var(--sb-space-3); margin-block: var(--sb-space-2); }
+  .controls { display: flex; flex-wrap: wrap; gap: var(--sb-space-4); align-items: end; padding: var(--sb-space-3) var(--sb-space-4); }
+  .controls label { min-width: 12rem; }
+  .page > .notice { margin: 0; }
+  .empty { display: grid; gap: var(--sb-space-1); text-align: center; padding: var(--sb-space-6, 2rem); }
+  .empty p { margin: 0; color: var(--sb-muted); }
   code { word-break: break-all; }
   .meta { color: var(--sb-muted); margin: 0; }
   .matrix td.yes { font-weight: 600; }

@@ -145,9 +145,11 @@
 
 <section aria-labelledby="presets-heading" class="presets">
   <h2 id="presets-heading">Generic presets</h2>
-  <p>Run any command line in a pane. Status comes from OSC 7501, OSC 9/777 and labelled heuristics only:
-    no approvals and no quota. Prompt patterns are regular expressions matched against the bottom six screen
-    rows after 3 seconds of quiet. {restart}</p>
+  <p class="intro">Run any command line in a pane. Status comes from terminal signals and labelled heuristics only: no approvals and no quota.</p>
+  <details class="more">
+    <summary>How status is detected</summary>
+    <p>Status comes from OSC 7501, OSC 9/777 and labelled heuristics only. Prompt patterns are regular expressions matched against the bottom six screen rows after 3 seconds of quiet. {restart}</p>
+  </details>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if loaded}
@@ -193,8 +195,8 @@
           {#each offered as builtin (builtin.id)}<option value={builtin.id}>{builtin.display_name}</option>{/each}
         </select>
       </label>
-      <button type="button" disabled={busy} onclick={add}>Add preset</button>
-      <button type="button" disabled={busy} onclick={refresh}>Check executables</button>
+      <button type="button" class="primary" disabled={busy} onclick={add}>Add preset</button>
+      <button type="button" class="quiet" disabled={busy} onclick={refresh}>Check executables</button>
     </div>
   {/if}
 
@@ -218,11 +220,13 @@
 </section>
 
 <style>
-  table { width: 100%; border-collapse: collapse; margin-block: .5rem; }
-  th, td { padding: .3rem .4rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--sb-muted, GrayText); }
+  h2 { margin: 0; font-size: var(--sb-text-lg, 1.15rem); }
+  .intro, .more p { margin: 2px 0 var(--sb-space-2); color: var(--sb-muted); font-size: var(--sb-text-sm); }
+  .more { margin: 0 0 var(--sb-space-3); } .more summary { font-weight: 500; font-size: var(--sb-text-xs); color: var(--sb-muted); cursor: pointer; }
+  table { margin-block: var(--sb-space-3); }
   code { word-break: break-all; }
   .controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
-  form { display: grid; gap: .4rem; max-width: 40rem; margin-block: .75rem; }
+  form { display: grid; gap: var(--sb-space-3); max-width: 40rem; margin-block: var(--sb-space-4); padding: var(--sb-space-4); background: var(--sb-surface-2); border: 1px solid var(--sb-border); border-radius: var(--sb-radius); }
   form label { display: grid; gap: .2rem; }
   form label.inline { display: flex; align-items: center; gap: .4rem; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

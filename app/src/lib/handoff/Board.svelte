@@ -197,27 +197,27 @@
           <tr data-handoff-id={h.handoffId}>
             <td>{label(h.sourceSessionId, h.sourceAgent)} → {label(h.targetSessionId, h.targetAgent)}</td>
             <td>{REASON[h.reason]}</td>
-            <td><time datetime={new Date(h.createdAt).toISOString()}>{new Date(h.createdAt).toLocaleString()}</time></td>
-            <td>{STATUS[h.status]}{#if h.error}<br /><small>{h.error}</small>{/if}</td>
+            <td><time datetime={new Date(h.createdAt).toISOString()}>{new Date(h.createdAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></td>
+            <td><span class="pill" class:pass={h.status === 'completed' || h.status === 'launched'}>{STATUS[h.status]}</span>{#if h.error}<br /><small>{h.error}</small>{/if}</td>
             <td class="actions">
-              <button type="button" onclick={() => chainFor = chainFor === h.sourceSessionId ? undefined : h.sourceSessionId}
+              <button type="button" class="quiet" onclick={() => chainFor = chainFor === h.sourceSessionId ? undefined : h.sourceSessionId}
                 aria-pressed={chainFor === h.sourceSessionId}>Chain</button>
               {#if written(h)}
-                <button type="button" onclick={() => openPackage(h)}>Open package</button>
+                <button type="button" class="quiet" onclick={() => openPackage(h)}>Open package</button>
               {/if}
               {#if h.targetSessionId && $sessions[h.targetSessionId]}
                 <button type="button" onclick={() => onjump(h.targetSessionId!)}>Jump to target</button>
               {/if}
               {#if canResume(h)}
-                <button type="button" onclick={() => show({
+                <button type="button" class="quiet" onclick={() => show({
                   kind: 'resume', id: h.handoffId, returnPackage: returnAvailable(h), dirty: false, confirmDirty: false,
                 })}>Resume source</button>
               {/if}
               {#if written(h)}
-                <button type="button" onclick={() => show({ kind: 'delete', id: h.handoffId })}>Delete package</button>
+                <button type="button" class="quiet danger-text" onclick={() => show({ kind: 'delete', id: h.handoffId })}>Delete package</button>
               {/if}
               {#if OPEN.includes(h.status)}
-                <button type="button" onclick={() => cancel(h)}>Cancel</button>
+                <button type="button" class="quiet danger-text" onclick={() => cancel(h)}>Cancel</button>
               {/if}
             </td>
           </tr>
@@ -280,8 +280,12 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
+    gap: var(--sb-space-1);
   }
+  .actions button { min-height: 1.7rem; font-size: var(--sb-text-sm); }
+  .danger-text { color: var(--sb-state-error); }
+  .filters label { display: grid; gap: 2px; font-size: var(--sb-text-xs); color: var(--sb-muted); font-weight: 600; }
+  td { font-size: var(--sb-text-sm); }
   pre {
     max-height: 24rem;
     overflow: auto;
