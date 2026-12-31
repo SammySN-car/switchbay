@@ -20,24 +20,23 @@ Run on the tagged commit. Paste the totals.
 - [ ] `cargo deny --offline check`: advisories, bans, licenses, sources ok
 - [ ] `cargo test --workspace --offline --no-fail-fast -- --test-threads=1` from **PowerShell**: ___ passed / ___ failed / ___ ignored
 - [ ] The same from **Git Bash**: ___ / ___ / ___
-- [ ] `pnpm -C app test` (vitest): ___ passed; `pnpm -C app check`: 0 errors; `pnpm -C app lint`: clean
-- [ ] `pnpm -C app e2e` (E2E-01 … E2E-12 and the NFR-017 keyboard test, including the axe audit): ___ / ___
+- [ ] The Window workflow on the tag is green: every screen rendered, installer built, installed over 0.1.0, worked and removed
 - [ ] `./scripts/policy-lint.ps1`: `policy-lint: ok` (VT-15)
 - [ ] `cargo test -p sb-daemon policy`: 6 passed (VT-15)
-- [ ] CI run on the tag is green, including `pnpm audit --prod` (or each finding waived below with a reason)
+- [ ] CI run on the tag is green
 - [ ] `release.yml` dry run (VT-14) produced the NSIS installer, `SHA256SUMS` and attestations; `python scripts/test-release-workflow.py` passes
 - [ ] Performance suite `tests/perf` meets NFR-001 … NFR-012 (V-01); paste the report path
 - [ ] Fuzzing (V-03): `fuzz/run-all.ps1 -Seconds 3600` (or the Fuzz workflow dispatched with `seconds=3600`): no crashes in one hour per target
 - [ ] No new temp folders (`sb-*`, `switchbay-*`) and no stray `switchbayd`, `OpenConsole` or fake-agent processes after the runs
 
-Waivers (`pnpm audit`, advisories): ___
+Waivers (advisories): ___
 
 ## 2. Security checklist ([12 §6](12-security-privacy.md#6-security-checklist-for-releases))
 
 | Check | Where it is proven | ✔ |
 |---|---|---|
-| `cargo deny` clean; RustSec advisories (`cargo deny check advisories` covers `cargo audit`); `pnpm audit --prod` clean or waived | section 1 | [ ] |
-| No new Tauri capability without review | `app/src/lib/security/capabilities.test.ts` pins the permission list, CSP and plugin list. A change there needs a reviewer's note here: ___ | [ ] |
+| `cargo deny` clean; RustSec advisories (`cargo deny check advisories` covers `cargo audit`) | section 1 | [ ] |
+| No new host in the allow-list of the chat windows | `app/native/src/chat.rs`, test `a_chat_window_stays_on_its_site_and_its_sign_in` | [ ] |
 | Hook receiver: wrong nonce, Origin present, wrong Host, oversize body, non-JSON → rejected | `crates/sb-hookd/src/tests.rs` | [ ] |
 | Pipe: bad token, no hello, oversized frame, second-instance squat | `crates/sb-ipc/tests/ipc_conformance.rs` IPC-01, IPC-02, IPC-05 | [ ] |
 | Footprint test with fake agents | `crates/sb-testkit/tests/z01_footprint.rs` (VT-12) | [ ] |
@@ -49,7 +48,7 @@ Waivers (`pnpm audit`, advisories): ___
 
 ## 3. Artifacts and signing ([13 §9](13-repo-build-release.md#9-signing))
 
-- [x] (2026-12-13, key id C3158315A8A9DE7C; both Actions secrets set by the maintainer) `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json` is the real release key, not `SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER`. The private key and its password live only in the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets, never in the repo or on a shared drive.
+- [x] (2026-12-13, key id C3158315A8A9DE7C; both Actions secrets set by the maintainer) `plugins.updater.pubkey` in `app/native/tauri.conf.json` is the real release key, not `SWITCHBAY_RELEASE_PUBLIC_KEY_PLACEHOLDER`. The private key and its password live only in the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions secrets, never in the repo or on a shared drive.
 - [ ] The release ran on GitHub-hosted runners with no cache.
 - [ ] The draft release has: NSIS `.exe`, MSI (once P-04 lands), `latest.json`, the `.sig`, `SHA256SUMS`, provenance attestation.
 - [ ] `Get-FileHash <installer> -Algorithm SHA256` matches the `SHA256SUMS` line.

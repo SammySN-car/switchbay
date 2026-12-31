@@ -2,7 +2,7 @@
 
 Related: [05 adapters](05-agent-adapters.md) (§2.7, §3.5, §4.6, §4A.7) · [06 state machine](06-state-machine.md) (locks) · [03 IPC](03-ipc-protocol.md) (`approval.*`, `Approval` type) · [12 security](12-security-privacy.md)
 
-Crate: `sb-daemon::approvals` (broker), `sb-hookd` (held HTTP responses), `sb-adapters` (rendering decisions). UI: `app/src/lib/inbox/`.
+Crate: `sb-daemon::approvals` (broker), `sb-hookd` (held HTTP responses), `sb-adapters` (rendering decisions). UI: `approvals.rs`, `ui/inbox.rs` and `ui/approval.rs` in `app/native/src`.
 
 ## 1. Principles
 
@@ -159,4 +159,4 @@ Summary; the full screen is in [09 §5](09-monitor-ui.md#5-approval-inbox).
 - IT-APR-04 timeout → empty 200 at T; state returns per 06 V18. Sequential hold: empty 200 at 20 s, and immediately on pane focus with the keystroke swallowed.
 - IT-APR-05 race: PostToolUse arrives while pending → answered_in_pane.
 - IT-APR-06 fake Codex app-server (WebSocket over unix socket and ws) sends both approval methods; decisions mapped; `writeStdin` has no session option; `serverRequest/resolved` closes the card as ours or `answered_in_pane`; `item/permissions/requestApproval` is never answered.
-- E2E-APR-07 (WebdriverIO) card keyboard arming delay.
+- E2E-APR-07 (unit test in `app/native`) card keyboard arming delay.

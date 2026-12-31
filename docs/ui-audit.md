@@ -1,5 +1,7 @@
 # UI audit, December 2026
 
+> The UI parts of this page describe the web window of v0.1.0. The native window that replaced it is in [09](09-monitor-ui.md) (ADR-027).
+
 How this was done: every screen was opened in the installed app (the real daemon, a live Claude Code session, real config) and in the dev preview (`npm run dev`, `/?fixtures`, three themes). Every Settings group was expanded and every field listed. Findings are ranked **A** (broken or hard to use), **B** (messy, hurts clarity) and **C** (polish). The design pass works from the top of this list down; each finding gets ticked off in the commit that fixes it.
 
 ## Cross-cutting findings

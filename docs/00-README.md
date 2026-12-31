@@ -60,7 +60,7 @@ Read in this order. An implementing agent MUST read 00, 01, 02 and the doc(s) fo
 | **Run** | One OS process lifetime of a session (launch or resume). A session has 1..n runs. |
 | **Agent session ID** | The agent's own conversation ID: Claude session UUID, Codex thread ID, Antigravity conversation ID, Gemini session UUID. Used for native resume. |
 | **Daemon** | `switchbayd.exe`, the per-user background process that owns all ConPTYs, the hook receivers and SQLite. |
-| **UI** | `Switchbay.exe`, the Tauri 2 desktop app. Stateless with respect to sessions; it attaches to the daemon. |
+| **UI** | `Switchbay.exe`, the desktop window, written in Rust with Rune. Stateless with respect to sessions; it attaches to the daemon. |
 | **Hook relay** | `switchbay-hook.exe`, a tiny CLI an agent spawns as a hook, statusline or (agy) `title` command; it forwards JSON to the daemon and prints the agent-required output. |
 | **Ctrl helper** | `switchbay-ctrl.exe`, a console-less helper that attaches to a session's console and sends Ctrl+Break / Ctrl+C to process group 0 ([04 §6](04-session-host.md#6-ctrlc-and-ctrlbreak)). |
 | **Hook receiver** | The per-session HTTP listener on `127.0.0.1:<port>` inside the daemon. |

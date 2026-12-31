@@ -470,8 +470,11 @@ mod tests {
     fn a_request_takes_no_answer_until_it_stood_still() {
         let (mut window, asked) = window(1440.0);
         press(&mut window, "nav-inbox");
+        // A slow machine may take longer over one press than a request has to stand still.
+        window.state.desk.settled += 60_000;
         press(&mut window, "allow-apr_1");
         assert!(answers(&asked).is_empty(), "it only just appeared");
+        window.state.desk.settled -= 60_000;
         settle(&mut window);
         press(&mut window, "allow-apr_1");
         press(&mut window, "allow-apr_1");

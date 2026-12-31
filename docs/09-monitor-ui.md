@@ -2,14 +2,15 @@
 
 Related: [01 FR-2xx, FR-11xx](01-product-spec.md) · [03 IPC](03-ipc-protocol.md) · [06 states](06-state-machine.md) · [07 approvals](07-approval-inbox.md) · [08 handoff](08-handoff.md)
 
-Stack: Tauri 2.13.0 + Svelte 5.60.2 + TypeScript 6.0.3 + Vite 8.4.2; terminals @xterm/xterm 6.0.0 with addons webgl 0.19.0, fit 0.11.0, unicode11 0.9.0, search 0.16.0, web-links 0.12.0, serialize 0.14.0 (diagnostics only). Code lives in `app/src/` (Svelte) and `app/src-tauri/` (Rust shell: pipe client, window/tray/toast/hotkey plugins).
+Stack: Rust with [Rune](https://github.com/anomalyco/rune), pinned to one commit in `Cargo.toml` (ADR-027 in [15](15-risks-open-questions.md)). The window is one binary, built from `app/native`, that draws itself on the GPU. Terminals are parsed by `sb-vt`, the same crate the daemon uses. There is no web view and no script, except for the two chat windows of §14.
 
 ## 1. Architecture of the UI process
 
-- `app/src-tauri` owns the single named-pipe connection to `switchbayd` ([03](03-ipc-protocol.md)) and relays: JSON-RPC calls via a Tauri command `rpc(method, params)`; notifications via Tauri events `sb://notify`; terminal binary frames via a Tauri **Channel** per attached stream (`tauri::ipc::Channel<Vec<u8>>`, which carries raw bytes without JSON encoding).
-- The webview never sees the pipe token. CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost` (Tauri 2 IPC), no remote origins.
-- Svelte stores: `sessions` (Map<id, SessionSummary>), `approvals`, `quota`, `handoffs`, `ui` (layout, focus, theme). Updated only from notifications (single source of truth = daemon).
-- Terminal manager `app/src/lib/term/manager.ts`: one `Terminal` per **visible** pane; panes scrolled out of view are detached (`term.detach`) after 30 s and re-attached on demand (keeps WebView RAM under NFR-003). WebGL addon on focused + up to 8 visible terminals; others use the DOM renderer (WebGL context limit ~16 per page in Chromium).
+- `daemon.rs` owns the single named-pipe connection to `switchbayd` ([03](03-ipc-protocol.md)) through `sb_ipc::client::DaemonBridge`. It runs on its own threads. A handler in the window sends it an `Ask`, and the answer comes back as an update of `App`, so drawing never waits for the daemon. The pipe token never leaves this module.
+- `model.rs` holds what the daemon said last: sessions, approvals, quota, handoffs, profiles and settings. Only answers and notifications change it, so the daemon stays the single source of truth. `app.rs` holds what a person is doing: the open screen, the split, dialogs and the search.
+- `ui/` builds each screen from those two. It holds no state of its own.
+- `pane.rs` holds one terminal for each session on screen. Sessions in the split are attached live; tiles on the Fleet are attached as thumbnails; anything else is detached.
+- `shell.rs`, `alerts.rs`, `updates.rs`, `chat.rs` and `uninstall.rs` are the parts that touch Windows itself: tray, notifications, updates, chat windows and the clean-up before an uninstall.
 
 ## 2. Main window layout
 
@@ -56,7 +57,7 @@ Glyph legend (also colour-coded and labelled in text for screen readers): `●` 
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Card fields per FR-201. Thumbnails use `term.attach{mode:"thumbnail"}` (daemon pushes `contents()` of the last 8 rows at most every 2 s; no xterm.js instance).
+- Card fields per FR-201. Thumbnails use `term.attach{mode:"thumbnail"}` (daemon pushes `contents()` of the last 8 rows at most every 2 s).
 - Default sort: state priority (`NeedsYou` > `Error` > `Done` > `Working` > `Unknown` > `Idle` > `Starting` > `Exited`), then time in state descending.
 - Double-click or Enter opens the session in the focus layout; Space toggles multi-select for split view (up to 4 panes in a 2×2 grid; more via tabs).
 - Layouts: **Focus** (one terminal + sidebar), **Split** (2 to 4), **Grid** (cards only). Stored via `ui.state.set`.
@@ -127,7 +128,7 @@ App-level (configurable in Settings → Keyboard; conflicts with terminal input 
 
 | Shortcut | Action |
 |---|---|
-| Ctrl+Shift+J | Jump to next waiting (FR-205); optional global hotkey (off by default, `tauri-plugin-global-shortcut`) |
+| Ctrl+Shift+J | Jump to next waiting (FR-205); optional global hotkey, `notifications.global_jump_hotkey` (off by default) |
 | Ctrl+Shift+H | Hand off focused session |
 | Ctrl+Shift+N | New session |
 | Ctrl+Shift+I | Open inbox |
@@ -148,47 +149,46 @@ App-level (configurable in Settings → Keyboard; conflicts with terminal input 
 
 Every shortcut is also a palette command (FR-1102). Ctrl+Shift chords collide with some agents' bindings rarely; `terminal.passthrough_chords` lists chords sent to the agent instead.
 
-## 9. Windows toast notifications
+## 9. Windows toast notifications and tray
 
-- Via `tauri-plugin-notification` 2.8.1 (WinRT toasts through `tauri-winrt-notification`). AppUserModelID `dev.switchbay.app` registered by the installer's Start-menu shortcut (required for toasts from unpackaged apps).
+- Notifications are Windows toasts through `rune-notify`. AppUserModelID `dev.switchbay.app` is registered by the installer's Start-menu shortcut (required for toasts from unpackaged apps).
 - Fire on entering `NeedsYou` (any kind), `Error`, and `Done` (`notifications.on_done = true`), only when the session is not focused in a foreground Switchbay window.
 - Content: title `checkout-fix needs you`; body `Claude · permission · Edit src/cart.ts` (no file contents, no command text beyond 80 chars, redacted). Click → bring window to front and focus the session.
 - **No action buttons** (FR-206): never approve/deny from a toast.
 - Rate limit: per session at most one toast per state entry and at most 1 per 10 s; global at most 5 per minute, then one summary toast "3 more sessions need you".
 - Respect Windows Focus Assist / Do Not Disturb (the OS handles suppression); `notifications.enabled` master switch.
-- Tray icon (Tauri tray): badge overlay with pending count; menu: Show, Jump to next waiting, Pause notifications 1 h, Quit UI (sessions keep running), Quit Switchbay (stops daemon after confirm listing live sessions).
+- Tray icon: its tooltip says how many sessions wait. Menu: **Show Switchbay**, **Go to the next session that waits**, **Pause notifications for 1 hour**, **Close the window, keep sessions running** and **Quit Switchbay** (stops the daemon after a confirmation that lists live sessions). It never offers an answer to a request.
 
 ## 10. Accessibility
 
-- All controls are native HTML buttons/inputs with labels; state chips have `aria-label="Needs you: permission, from hook, 42 seconds"`; glyphs are `aria-hidden`.
-- Live region (`aria-live="polite"`) announces state entries into NeedsYou/Error/Done (rate-limited like toasts); inbox count changes announced.
-- xterm.js `screenReaderMode` toggle (Settings → Terminal) exposes terminal text to UIA via its accessibility tree.
-- Focus order: title bar → quota strip → sidebar → main → inbox; visible focus ring 2 px `--sb-focus`.
-- Contrast WCAG 2.2 AA in all themes; state is never conveyed by colour alone (glyph + text).
-- Reduced motion: Working chip animation disabled when `prefers-reduced-motion`.
-- Automated: `@axe-core/playwright`-equivalent axe run in WebdriverIO e2e on each screen (NFR-017).
+- The window describes every control to screen readers through UI Automation, always, without a setting. A state is announced in words, such as "Needs you", and its icon is hidden from the reader.
+- States that need a person, inbox changes and results of an action are announced politely.
+- Focus order: sidebar, then the page, then what floats above it. A dialog keeps focus until it closes and gives it back. The focus ring is always visible for keyboard use.
+- Contrast WCAG 2.2 AA in all themes; state is never conveyed by color alone (icon + text). The unit tests of `theme.rs` compute the ratios.
+- Every control is at least 32 px high.
 
 ## 11. Theming
 
-- Themes: Light, Dark, High contrast (follows Windows `prefers-contrast: more` / forced colours), default "Follow Windows".
-- CSS custom properties in `app/src/styles/tokens.css`: `--sb-bg`, `--sb-fg`, `--sb-muted`, `--sb-accent`, `--sb-focus`, `--sb-state-starting|working|needs|idle|done|error|unknown|exited`, `--sb-profile-<n>`.
-- **Design system (U-11).** The Dark theme is onyx and champagne: a near-neutral black canvas (`--sb-bg`), quiet graphite surfaces (`--sb-surface`, `-2`, `-3`), neutral hairline borders (`--sb-border`, `--sb-border-strong`) and one restrained champagne-gold accent; the Light theme is pearl and gold: white surfaces on a faint warm-white canvas with a deep gold. The quota strip is one slim row of chips (the busiest window per account) that opens to the full cards, and the Restore, update and other notices share one card style (`.notice`: icon, message, actions) and sit in one spaced stack at the top of the content column, not across the sidebar, with one primary action and the long lists folded away. State colours stay distinct from the accent so "needs you" never blends in with a selection. Shape, spacing and type tokens (`--sb-radius*`, `--sb-space-1..5`, `--sb-text*`, `--sb-font`, `--sb-mono`) live in the same file, together with the base element styles (buttons, fields, tables, dialogs) and the shell layout, so a screen only styles what is special about it. Every theme keeps the 4.5:1 text contrast floor tested in `theme.test.ts`. State is never carried by colour alone: each state has a glyph and a text label, and cards add an edge colour on top of those.
-- **Design preview.** `npm run dev`, then open `http://localhost:1420/?fixtures` in a normal browser. It fills the stores and answers daemon calls with sample data (`app/src/dev/fixtures.ts`), so each screen can be designed without the daemon. Options: `&open=launch|palette|timeline|handoff` (opens that dialog), `&theme=dark|light|contrast`, `&screen=inbox|handoffs|profiles|inventory|settings|diagnostics`, `&focus=<sessionId>`. The code runs only under `vite dev` and is not part of release builds.
-- **Panes and dialogs (U-11).** A session pane is a header (title, state chip, account and worktree tags, then Timeline / New in another profile / Hand off at the right) above a framed terminal. The New session dialog shows only agent, folder, profile, name and prompt; worktree, model and extra arguments sit under Advanced, which opens by itself when one of them is set or invalid. The handoff dialog and timeline drawer use the same header, field and footer layout.
-- **Settings and About (U-11).** Settings is generated from `config.get`, then presented through `settings/fields.ts`: each key has a plain title, a hint, a unit and the right control (switch, number with unit, choice, text, JSON), and the raw key stays visible under it. Sections run General, Terminal, Notifications, Approvals, Quota, Handoff, Updates, Agents, Keyboard, Generic presets, then a folded Advanced section. A sticky bar shows unsaved changes with Save and Discard. A key missing from `fields.ts` still appears with a generated title. The audit and its status are in [ui-audit.md](ui-audit.md).
-- Terminal theme: xterm.js `ITheme` derived from the app theme or a user-chosen preset (Campbell, One Half Dark/Light, Solarized); pushed to the daemon (`config.set terminal.theme`) so OSC 10/11 replies match ([04 §8](04-session-host.md#8-terminal-query-answering)).
-- Font: `terminal.font_family` default `"Cascadia Mono", Consolas, monospace`, size 13; ligatures off.
+- Themes: Light, Dark, High contrast, default "Follow Windows", which includes Windows contrast themes. The choice is kept in `<data>\ui.json` with the shortcuts, because no other client needs them.
+- The tokens for color, type, spacing and radius live in `app/native/src/theme.rs`. [DESIGN.md](../DESIGN.md) gives each value and its reason. The look is onyx and champagne: a near-neutral canvas, quiet surfaces and one champagne gold that means "needs you" or the main action.
+- **Design preview.** `cargo run -p switchbay-native -- --scene fleet-dark` opens the window on sample data, without a daemon, on Linux too. `--size WxH`, `--scale N` and `--snap out.png` write a picture instead. Scene names are listed in `app/native/src/main.rs`. CI renders every scene at 1440 × 900 and 375 × 812 and keeps the pictures.
+- **Settings.** `app/native/src/settings.rs` gives each key a plain title, a hint, a unit and the right control. A test fails when the daemon has a key without a place on the page. Keys that nothing reads yet are named in that test and are not shown.
+- Terminal colors come from the app theme. `terminal.theme` decides only what a program hears when it asks through OSC 10/11 ([04 §8](04-session-host.md#8-terminal-query-answering)): a value containing `light` answers with the light colors, anything else with the dark ones.
+- Terminal font: the fixed-width font of the system at `terminal.font_size`, 13 px by default.
 
 ## 12. Performance rules
 
-- Output frames are written to xterm.js in `requestAnimationFrame` batches; ACK (`TERM_ACK`) after `write` callback ([03 §8](03-ipc-protocol.md#8-terminal-byte-stream-channel)).
-- Fleet re-render driven by fine-grained Svelte 5 runes; chip timers update once per second via one shared ticker.
-- Max 8 live xterm instances (`terminal.max_live_terminals`, default 8); others shown as thumbnails.
+- The window draws only when something changed. Output that arrives between two frames is drawn once.
+- `TERM_ACK` is sent after the terminal has taken the bytes, collected over a short time ([03 §8](03-ipc-protocol.md#8-terminal-byte-stream-channel)).
+- A terminal row that reads the same as in the last frame is not shaped again.
+- Only sessions in the split are live, so at most four are. Tiles are thumbnails.
 
 ## 13. Tests
 
-- Component tests (vitest 5.1.2 + @testing-library/svelte 5.4.2): chips, cards, inbox keyboard arming, handoff prompt validator.
-- E2E (WebdriverIO 10.2.0 + tauri-driver 2.2.0 on Windows, with `sb-testkit` fake agents): E2E-01 launch fake agent, see Working→Done; E2E-03 approval via inbox; E2E-05 jump to next waiting; E2E-07 UI restart keeps sessions; E2E-09 daemon kill → restore banner; E2E-11 toast click focus (toast stubbed); screenshots for golden theme tests.
+- Unit tests in `app/native` drive the real screens without a display: they press controls by their name, type, and check what the window asks of the daemon.
+- Every scene is rendered in CI on Linux and Windows.
+- On Windows, CI installs the built installer over version 0.1.0, starts the window, waits for the daemon, presses with a real mouse message, types into a live terminal, measures memory and uninstalls again (`.github/workflows/native-ui.yml`).
+- `crates/sb-ipc/tests/ui_daemon_tests.rs` runs the window's line to the daemon against a real `switchbayd.exe`.
 
 ## 14. Claude and ChatGPT chat windows
 
@@ -199,7 +199,7 @@ A third action, **Copy project context for chat**, gives either chat access to a
 A palette action, **Open Claude chat**, opens `https://claude.ai/new` in its own window next to the main window, so the chat is one keystroke away from the panes. A second action, **Copy focused screen for chat**, copies the focused pane's visible text (`term.snapshotText`, trailing blanks removed) to the clipboard for the user to paste.
 
 - **The window is a normal website session.** The user signs in on the page. Switchbay does not read its content, type into it, click in it or automate it, and it gives the chat no access to the machine: what the chat can see is only what the user pastes. This is deliberately not a replacement for an agent CLI; the chat has no tools here.
-- **Isolation.** The window label `claude-chat` appears in no capability (`capabilities/main.json` lists only `main`), so the page cannot call any app command. It keeps its own web storage under `%LOCALAPPDATA%\Switchbay\webview\claude-chat`, separate from the app's.
-- **Navigation allow-list.** HTTPS only, hosts `claude.ai`, `anthropic.com`, `accounts.google.com`, `appleid.apple.com` and `idmsa.apple.com` (and subdomains); any other navigation is refused. Test: `claude_chat::tests::only_https_pages_of_the_site_and_its_sign_in_providers_load`.
-- **Network.** Switchbay's own network use is unchanged (the update check). The window is the system web view loading a page the user opened; nothing is sent to it by Switchbay. See DEVIATIONS U-08.
+- **Isolation.** Each site opens in a process and a window of its own (`chat.rs`), which holds no connection to the daemon and gives the page no way to call into Switchbay. It keeps its web storage under `%LOCALAPPDATA%\Switchbay\webview\claude-chat` or `chatgpt-chat`, so a sign-in made in version 0.1.0 still holds.
+- **Navigation allow-list.** HTTPS only, hosts `claude.ai`, `anthropic.com`, `accounts.google.com`, `appleid.apple.com` and `idmsa.apple.com` (and subdomains); any other navigation is refused. Test: `chat::tests::a_chat_window_stays_on_its_site_and_its_sign_in`.
+- **Network.** Switchbay's own network use is unchanged (the update check). The window is the system web view (WebView2) loading a page the user opened; nothing is sent to it by Switchbay. See DEVIATIONS U-08.
 - Focus changes of this window do not count as the main window's focus for toast suppression.

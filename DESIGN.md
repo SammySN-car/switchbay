@@ -1,6 +1,6 @@
 # Design
 
-The visual rules for the native window in `app/native`. The Svelte window follows [docs/09](docs/09-monitor-ui.md).
+The visual rules for the window in `app/native`. What each screen does is in [docs/09](docs/09-monitor-ui.md).
 
 - **Product and user:** a desktop monitor for people who run several coding agents at once and look over now and then.
 - **The one thing each main screen must do:** Fleet shows which session needs you. A session shows its terminal and what it waits for.

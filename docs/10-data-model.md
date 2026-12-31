@@ -335,14 +335,14 @@ language = "en"
 [terminal]
 scrollback_lines = 10000           # 1000..100000
 raw_ring_bytes = 4194304           # 1 MiB..64 MiB
-persist_scrollback = false
-font_family = "\"Cascadia Mono\", Consolas, monospace"
+persist_scrollback = false         # not implemented; scrollback stays in memory
+font_family = "\"Cascadia Mono\", Consolas, monospace"  # not read (09 §11)
 font_size = 13
-theme = "follow-app"               # or a preset name
+theme = "follow-app"               # a value with "light" answers programs with light colors (09 §11)
 shift_enter = { claude = "lf", codex = "esc_cr", gemini = "cr", agy = "cr", generic = "cr" }  # per agent: lf | esc_cr | cr | backslash_cr (04 §7)
 confirm_paste_chars = 5000
 passthrough_chords = []            # e.g. ["ctrl+shift+k"]
-max_live_terminals = 8             # live xterm.js instances in the UI (09 §12)
+max_live_terminals = 8             # not read (09 §12)
 
 [launcher]
 npm_shim_mode = "auto"             # auto (node-direct for recognised npm shims, else cmd) | cmd (04 §3.3)

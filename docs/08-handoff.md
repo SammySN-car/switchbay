@@ -2,7 +2,7 @@
 
 Related: [01 FR-601..610](01-product-spec.md) · [03 `handoff.*`](03-ipc-protocol.md#6-methods) · [05 adapters](05-agent-adapters.md) (§2.10, §3.9, §4.9) · [11 quota](11-quota-inventory-profiles.md)
 
-Module: `sb-daemon::handoff` (package builder, git collector, launcher). UI: `app/src/lib/handoff/` (dialog, board, chain view).
+Module: `sb-daemon::handoff` (package builder, git collector, launcher). UI: `handoff.rs`, `ui/handoff.rs` (dialog) and `ui/handoffs.rs` (board, chain view) in `app/native/src`.
 
 ## 1. Principles
 

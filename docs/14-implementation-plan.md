@@ -1,5 +1,7 @@
 # 14. Implementation plan
 
+> The UI parts of this page describe the web window of v0.1.0. The native window that replaced it is in [09](09-monitor-ui.md) (ADR-027).
+
 Related: all docs; risks, resolved unknowns and ADRs in [15](15-risks-open-questions.md); runtime self-checks in [16](16-runtime-self-checks.md).
 
 Each task has an ID, what to build, where, dependencies, acceptance criteria (AC) and the test that proves it. Estimates are for one experienced Rust/TS engineer (or agent) working full time; "d" = days. Every design question is already decided ([15 §3](15-risks-open-questions.md#3-resolved-unknowns)); nothing in this plan waits for an experiment.
