@@ -1,0 +1,17 @@
+[package]
+name = "switchbay-native"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rune = { workspace = true }
+sb-protocol = { path = "../../crates/sb-protocol" }
+sb-vt = { path = "../../crates/sb-vt" }
+serde = { workspace = true }
+serde_json = { workspace = true }

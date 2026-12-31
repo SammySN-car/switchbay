@@ -1,0 +1,49 @@
+name: Native UI
+
+on:
+  push:
+    branches: ["feat/rune-ui"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # A software Vulkan driver, so the window renders without a GPU or a display.
+      - name: Install render libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev fonts-cascadia-code
+      - run: cargo fmt -p switchbay-native --check
+      - run: cargo clippy -p switchbay-native --all-targets --locked -- -D warnings
+      - run: cargo test -p switchbay-native --locked
+      - name: Render every scene
+        run: |
+          cargo build -p switchbay-native --locked
+          mkdir -p shots
+          for scene in fleet-light fleet-dark fleet-contrast session-light session-dark session-contrast nav-dark empty-light; do
+            for size in 1440x900 375x812; do
+              ./target/debug/switchbay-native --scene "$scene" --size "$size" --scale 2 --settle --snap "shots/$scene-$size.png"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

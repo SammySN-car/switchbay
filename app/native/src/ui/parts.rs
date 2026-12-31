@@ -1,0 +1,117 @@
+//! Small pieces every screen shares.
+
+use rune::{Color, El, Icon, el, hex, icon, row, text};
+use sb_protocol::{Profile, QuotaEntry, QuotaStatus, StateName};
+
+use super::icons;
+use crate::model::{fullest, state_label};
+use crate::theme::{BODY, CONTROL, LABEL, Theme};
+
+pub enum Look {
+    /// The one main action of a view.
+    Primary,
+    Secondary,
+    Quiet,
+}
+
+/// A 32-point button. The caller adds what pressing it does.
+pub fn button(t: &Theme, key: &'static str, label: &'static str, look: &Look) -> El {
+    let (ink, fill, edge) = match look {
+        Look::Primary => (t.on_accent, Some(t.accent), None),
+        Look::Secondary => (t.text, Some(t.surface_2), Some(t.line)),
+        Look::Quiet => (t.text, None, None),
+    };
+    let mut button = pressable(t, key)
+        .label(label)
+        .h(32.0)
+        .px(12.0)
+        .gap(8.0)
+        .center()
+        .child(text(label).font(LABEL).color(ink).nowrap());
+    if let Some(fill) = fill {
+        button = button.fill(fill);
+    }
+    if let Some(edge) = edge {
+        button = button.border(1.0, edge);
+    }
+    button
+}
+
+pub fn icon_button(t: &Theme, key: &'static str, label: &'static str, glyph: &'static Icon) -> El {
+    pressable(t, key)
+        .label(label)
+        .size(32.0, 32.0)
+        .center()
+        .child(icon(glyph, 16.0).color(t.muted))
+}
+
+pub fn pressable(t: &Theme, key: impl Into<String>) -> El {
+    row()
+        .key(key.into())
+        .role("button")
+        .focusable(true)
+        .radius(CONTROL)
+        .hover(t.text.alpha(0.06))
+        .press(t.text.alpha(0.1))
+        .press_scale(0.97)
+}
+
+fn state_mark(t: &Theme, state: StateName) -> (&'static Icon, Color) {
+    match state {
+        StateName::NeedsYou => (&icons::CIRCLE_ALERT, t.accent),
+        StateName::Error => (&icons::TRIANGLE_ALERT, t.danger),
+        StateName::Done => (&icons::CIRCLE_CHECK, t.success),
+        StateName::Working => (&icons::LOADER_CIRCLE, t.text),
+        StateName::Idle => (&icons::CIRCLE, t.muted),
+        StateName::Starting => (&icons::CIRCLE_DASHED, t.muted),
+        StateName::Unknown => (&icons::CIRCLE_HELP, t.muted),
+        StateName::Exited => (&icons::CIRCLE_MINUS, t.muted),
+    }
+}
+
+pub fn state_icon(t: &Theme, state: StateName) -> El {
+    let (glyph, color) = state_mark(t, state);
+    icon(glyph, 16.0).color(color).a11y_hidden()
+}
+
+pub fn state(t: &Theme, state: StateName) -> El {
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(state_icon(t, state))
+        .child(text(state_label(state)).font(LABEL).color(t.text).nowrap())
+}
+
+/// A profile by its own colour and name.
+pub fn profile(t: &Theme, profile: &Profile) -> El {
+    let dot = hex(&profile.color).unwrap_or(t.muted);
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(el().size(8.0, 8.0).radius(4.0).fill(dot))
+        .child(
+            text(profile.name.clone())
+                .font(BODY)
+                .color(t.muted)
+                .nowrap(),
+        )
+}
+
+/// How much of a quota is gone, over the whole width it is given.
+pub fn meter(t: &Theme, entry: &QuotaEntry) -> El {
+    #[allow(clippy::cast_possible_truncation)]
+    let used = fullest(entry).map_or(0.0, |w| w.used_percent.clamp(0.0, 100.0) as f32);
+    let color = match entry.status {
+        QuotaStatus::Limit => t.danger,
+        QuotaStatus::Warn => t.accent,
+        QuotaStatus::Ok | QuotaStatus::Unknown => t.muted,
+    };
+    let mut bar = row().w_full().h(6.0).radius(3.0).fill(t.surface_2);
+    if used > 0.0 {
+        bar = bar.child(el().h(6.0).grow(used).min_w(6.0).radius(3.0).fill(color));
+    }
+    if used < 100.0 {
+        bar = bar.child(el().h(6.0).grow(100.0 - used));
+    }
+    bar.a11y_hidden()
+}
