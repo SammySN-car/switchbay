@@ -76,6 +76,7 @@ pub fn terminal_key(session: &str) -> String {
 impl App {
     /// A window that follows the daemon at the other end of `link`.
     #[cfg_attr(not(windows), allow(dead_code))]
+    #[must_use]
     pub fn linked(link: Link) -> App {
         App {
             link,
