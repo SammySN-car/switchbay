@@ -12,7 +12,7 @@ use crate::keys;
 use crate::model::{place_line, request_line};
 use crate::pane::{Feed, Find, Pane};
 use crate::term::{self, Metrics};
-use crate::theme::{BODY, CONTROL, HEADING, LABEL, MONO};
+use crate::theme::{BODY, CONTROL, HEADING, LABEL, MONO, Theme};
 
 pub fn view(app: &App, s: &SessionSummary, page: &Page) -> El {
     let request = app.model.request(&s.session_id);
@@ -32,7 +32,7 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
     let t = &page.t;
     let id = s.session_id.clone();
     let metrics = page.metrics;
-    let pane = app.model.panes.get(&id);
+    let held = app.model.panes.get(&id);
     let note = |words: String| text(words).font(BODY).color(t.muted).wrap();
     let mut room = col()
         // A new font size means a new measurement, even where the space stays the same.
@@ -40,7 +40,7 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .clip()
+        .clip_rounded(0.0)
         .on_layout_tx({
             let id = id.clone();
             move |app: &mut App, [_, _, w, h]: [f32; 4], _: &mut Tx| {
@@ -48,11 +48,11 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
             }
         });
     let mut shown = tile(t).w_full().grow(1.0).min_h(120.0).gap(12.0);
-    if let Some(pane) = pane {
+    if let Some(pane) = held {
         if let Some(find) = &pane.find {
             shown = shown.child(find_bar(app, &id, find, page));
         }
-        room = room.child(screen(s, pane, page));
+        room = room.child(screen(s, pane, t, metrics));
         if pane.scrolled() {
             let latest = move |app: &mut App, tx: &mut Tx| {
                 if let Some(pane) = app.model.panes.get_mut(&id) {
@@ -65,7 +65,7 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
         }
     }
     shown = shown.child(room);
-    match pane.map(|p| &p.feed) {
+    match held.map(|p| &p.feed) {
         Some(Feed::Over(Some(why))) => shown.child(note(why.clone())),
         _ if !s.live => shown.child(note("This session has ended.".into())),
         _ => shown,
@@ -73,8 +73,7 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
 }
 
 /// The terminal itself. It takes every key while it has focus, except the window's own chords.
-fn screen(s: &SessionSummary, pane: &Pane, page: &Page) -> El {
-    let metrics = page.metrics;
+fn screen(s: &SessionSummary, pane: &Pane, t: &Theme, metrics: Metrics) -> El {
     let (on_key, on_wheel, on_drag) = (
         s.session_id.clone(),
         s.session_id.clone(),
@@ -87,7 +86,7 @@ fn screen(s: &SessionSummary, pane: &Pane, page: &Page) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(term::view(pane, &page.t, metrics))
+        .child(term::view(pane, t, metrics))
         .on_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| key(app, &on_key, event, tx))
         .on_wheel(move |app: &mut App, event: WheelEvent, _: &mut Tx| {
             let Some(pane) = app.model.panes.get_mut(&on_wheel) else {
@@ -121,10 +120,10 @@ fn key(app: &mut App, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(pane) = app.model.panes.get_mut(id) else {
         return false;
     };
-    let page = i32::from(pane.screen().size().0.get()) - 1;
+    let rows = i32::from(pane.screen().size().0.get()) - 1;
     match keys::chord(event).as_deref() {
-        Some("Shift+PageUp") => pane.scroll(page),
-        Some("Shift+PageDown") => pane.scroll(-page),
+        Some("Shift+PageUp") => pane.scroll(rows),
+        Some("Shift+PageDown") => pane.scroll(-rows),
         _ => {
             let cursor_keys = pane.screen().application_cursor();
             let Some(bytes) = keys::bytes(event, cursor_keys, new_line) else {

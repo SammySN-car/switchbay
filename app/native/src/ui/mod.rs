@@ -10,7 +10,7 @@ mod sidebar;
 use rune::{Align, Cx, El, Ime, Tx, col, el, row, text};
 use sb_protocol::SessionSummary;
 
-use crate::app::{App, Screen, terminal_key};
+use crate::app::{App, terminal_key};
 use crate::model::Model;
 use crate::term::Metrics;
 use crate::theme::{BODY, CARD, HEADING, LABEL, PANEL, Theme};
@@ -204,7 +204,7 @@ mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     use super::*;
-    use crate::app::Dialog;
+    use crate::app::{Dialog, Screen};
     use crate::daemon::{Ask, Link};
 
     /// What the window asked the daemon for, in order.

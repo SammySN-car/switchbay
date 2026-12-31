@@ -316,8 +316,8 @@ impl App {
         let Some(pane) = pane.filter(|p| p.token == token) else {
             return;
         };
-        let taken = pane.take(packet);
-        if let Some((stream, seq)) = pane.stream().zip(taken) {
+        let read = pane.take(packet);
+        if let Some((stream, seq)) = pane.stream().zip(read) {
             self.link.send(Ask::Ack(stream, seq));
         }
     }
