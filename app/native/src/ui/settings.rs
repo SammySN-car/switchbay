@@ -178,11 +178,12 @@ fn control(app: &App, page: &Page, setting: &'static Setting) -> El {
                 app.draft.chosen.insert(key, value.into());
             };
             let letters: usize = choices.iter().map(|(_, label)| label.len()).sum();
+            let known = choices.iter().find(|(value, _)| *value == chosen);
             if letters <= SIDE_BY_SIDE {
+                let chosen = known.map_or("", |(value, _)| *value);
                 segmented(t, &id, title, choices, chosen, set)
             } else {
                 let items = choices.iter().map(|(value, label)| item(*value, *label));
-                let known = choices.iter().find(|(value, _)| *value == chosen);
                 let known = (known.map(|(value, _)| value), chosen);
                 let list = select(app, page, (&id, title), items.collect(), known, set);
                 list.max_w(320.0)
