@@ -89,14 +89,13 @@ pub fn view(app: &App, page: &Page) -> El {
         .child(col().w(152.0).child(agent))
         .child(col().w(152.0).child(profile));
 
-    let list = match &app.desk.history {
-        Some(history) => vec![answered(app, history, page)],
-        None => {
-            let cards = waiting.iter().enumerate();
-            cards
-                .map(|(n, a)| card(app, a, page, &Place::Inbox { first: n == 0 }))
-                .collect()
-        }
+    let list = if let Some(history) = &app.desk.history {
+        vec![answered(app, history, page)]
+    } else {
+        let cards = waiting.iter().enumerate();
+        cards
+            .map(|(n, a)| card(app, a, page, &Place::Inbox { first: n == 0 }))
+            .collect()
     };
     let keys = "A allows once, S for the session, D denies, M denies with a message, X cancels \
                 the turn, J opens the terminal, E shows everything. Up and Down move.";

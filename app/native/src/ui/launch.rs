@@ -9,7 +9,7 @@ use super::parts::{Look, button, enabled, icon_button};
 use super::{Page, icons};
 use crate::app::App;
 use crate::launch::{Tree, can_run, choice_id};
-use crate::theme::BODY;
+use crate::theme::{BODY, Theme};
 
 const GEMINI: &str = "Google stopped serving Gemini CLI for personal Google accounts on 18 June \
     2026. Use Antigravity CLI, or sign Gemini CLI in with a Gemini API key or a Code Assist \
@@ -24,37 +24,6 @@ pub fn view(app: &App, page: &Page) -> El {
     let agent = app.launch_agent();
     let kind = agent.map(|a| a.agent);
 
-    let more = button(
-        t,
-        "launch-more",
-        if form.more {
-            "Fewer options"
-        } else {
-            "More options"
-        },
-        &Look::Quiet,
-        |app, _| app.launch.more = !app.launch.more,
-    );
-    let more = more.expanded(form.more);
-    let cancel = button(t, "dialog-no", "Cancel", &Look::Secondary, |app, _| {
-        app.dialog = None;
-    });
-    let words = if form.busy {
-        "Starting"
-    } else {
-        "Start session"
-    };
-    let start = button(t, "dialog-yes", words, &Look::Primary, |app, _| {
-        app.start_session();
-    });
-    let foot = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(more)
-        .child(rune::spacer())
-        .child(cancel)
-        .child(enabled(start, !form.busy));
     let trouble = form.error.as_ref().map(|why| {
         row()
             .w_full()
@@ -130,7 +99,47 @@ pub fn view(app: &App, page: &Page) -> El {
                 ))
         }))
         .children(trouble)
-        .child(foot)
+        .child(foot(app, t))
+}
+
+fn foot(app: &App, t: &Theme) -> El {
+    let form = &app.launch;
+    let more = button(
+        t,
+        "launch-more",
+        if form.more {
+            "Fewer options"
+        } else {
+            "More options"
+        },
+        &Look::Quiet,
+        |app, _| app.launch.more = !app.launch.more,
+    );
+    let more = more.expanded(form.more);
+    let cancel = button(t, "dialog-no", "Cancel", &Look::Secondary, |app, _| {
+        app.dialog = None;
+    });
+    let words = if form.busy {
+        "Starting"
+    } else {
+        "Start session"
+    };
+    let start = button(t, "dialog-yes", words, &Look::Primary, |app, _| {
+        app.start_session();
+    });
+    row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .child(more)
+        .child(
+            row()
+                .gap(8.0)
+                .child(cancel)
+                .child(enabled(start, !form.busy)),
+        )
 }
 
 fn agents(app: &App, page: &Page) -> El {

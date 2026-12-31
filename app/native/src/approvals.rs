@@ -93,10 +93,12 @@ impl App {
     }
 
     /// When the requests on screen start taking answers.
+    #[must_use]
     pub fn armed_at(&self) -> i64 {
         self.desk.settled + ARM_MS
     }
 
+    #[must_use]
     pub fn takes_answer(&self, approval: &Approval, now: i64) -> bool {
         now >= self.armed_at()
             && !in_terminal(approval, now)
@@ -104,6 +106,7 @@ impl App {
     }
 
     /// Whether allowing for the session covers more than a person can see at a glance.
+    #[must_use]
     pub fn needs_review(&self, approval: &Approval) -> bool {
         session_rule(approval).is_some_and(|rule| rule.contains('*'))
             && !self.desk.reviewed.contains(&approval.approval_id)
@@ -232,6 +235,7 @@ impl App {
         }
     }
 
+    #[must_use]
     pub fn shown_requests(&self, now: i64) -> Vec<&Approval> {
         let mut waiting = self.model.requests(now);
         waiting.retain(|a| self.passes(a));
@@ -239,6 +243,7 @@ impl App {
     }
 
     /// Whether a request is for the agent and profile the inbox is narrowed to.
+    #[must_use]
     pub fn passes(&self, approval: &Approval) -> bool {
         let session = self.model.session(&approval.session_id);
         self.desk.agent.is_none_or(|agent| agent == approval.agent)

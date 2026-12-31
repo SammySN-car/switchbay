@@ -106,6 +106,7 @@ impl App {
         tx.focus_when_shown("launch.agent", false);
     }
 
+    #[must_use]
     pub fn launch_agent(&self) -> Option<&AgentInfo> {
         let agents = self.model.launchable();
         let chosen = self.launch.agent.as_deref();
@@ -125,12 +126,14 @@ impl App {
 
     /// Profiles the chosen agent can use. Antigravity has one sign-in for the whole machine, so
     /// only a profile with a credentials file of its own changes anything for it.
+    #[must_use]
     pub fn launch_profiles(&self) -> Vec<&Profile> {
         let shared = self.launch_agent().is_some_and(|a| a.agent == AgentId::Agy);
         let fits = |p: &&Profile| p.is_default || !shared || p.agy_adc_file.is_some();
         self.model.profiles.iter().filter(fits).collect()
     }
 
+    #[must_use]
     pub fn launch_profile(&self) -> &str {
         let chosen = self.launch.profile.as_deref();
         let fits = |id: &&str| self.launch_profiles().iter().any(|p| p.profile_id == **id);

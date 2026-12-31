@@ -107,6 +107,7 @@ impl App {
     }
 
     /// What a person typed into a field, without the space around it.
+    #[must_use]
     pub fn written(&self, field: &str) -> String {
         let text = self.fields.get(field).map_or("", |f| f.text.as_str());
         text.trim().to_owned()
@@ -144,6 +145,7 @@ impl App {
         self.sync();
     }
 
+    #[must_use]
     pub fn open_session(&self) -> Option<&str> {
         match &self.screen {
             Screen::Session(id) => Some(id),
@@ -413,6 +415,7 @@ impl App {
     }
 
     /// Room for a terminal that is not on screen yet.
+    #[must_use]
     pub fn likely_room(&self) -> (u16, u16) {
         let open = self.open_session().and_then(|id| self.rooms.get(id));
         let room = open.or_else(|| self.rooms.values().next());
@@ -533,7 +536,7 @@ impl App {
 
     pub fn search(&mut self, session: &str) {
         let query = self.fields.get(&find_key(session));
-        let query = query.map(|f| f.text.clone()).unwrap_or_default();
+        let query = query.map_or_else(String::new, |f| f.text.clone());
         if let Some(pane) = self.model.panes.get_mut(session)
             && let Some(find) = &mut pane.find
         {

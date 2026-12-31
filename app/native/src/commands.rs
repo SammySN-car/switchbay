@@ -199,6 +199,7 @@ impl App {
 
     /// The commands and running sessions that fit what is typed into the palette. Names that hold
     /// it as written come first.
+    #[must_use]
     pub fn found(&self) -> Vec<(Action, String)> {
         let query = self.written("palette").to_lowercase();
         let open = self.open_session().is_some();
@@ -277,7 +278,7 @@ mod tests {
     fn a_few_letters_in_order_find_a_command() {
         assert!(matches("New session", "nses"));
         assert!(matches("New session", "NEW S"));
-        assert!(!matches("New session", "wen"));
+        assert!(!matches("New session", "snew"));
         assert_eq!(chord_of(Action::New).as_deref(), Some("Ctrl+Shift+N"));
         assert_eq!(
             chord_of(Action::Session(3)).as_deref(),

@@ -182,7 +182,12 @@ fn answers(app: &App, request: &Approval, page: &Page, primary: bool) -> Vec<El>
             Some(enabled(button(t, key, &label, &look, press), open))
         });
         let choices: Vec<_> = choices.collect();
-        row().gap(8.0).flex_wrap().children(choices)
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .flex_wrap()
+            .children(choices)
     };
     let own = id.to_owned();
     let full = app.desk.opened.contains(id);
@@ -254,6 +259,7 @@ fn refusal(app: &App, request: &Approval, page: &Page, open: bool) -> El {
     );
     row()
         .grow(1.0)
+        .min_w(0.0)
         .gap(8.0)
         .flex_wrap()
         .child(field)

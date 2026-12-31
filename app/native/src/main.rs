@@ -47,6 +47,15 @@ const SCENES: &[Scene] = &[
     ("split-dark", |app| {
         scene(app, Choice::Dark, Some("ses_02"));
         app.split = ["ses_01", "ses_02", "ses_04"].map(str::to_owned).into();
+        for (id, (cols, rows)) in [
+            ("ses_01", (88, 6)),
+            ("ses_02", (88, 6)),
+            ("ses_04", (180, 19)),
+        ] {
+            if let Some(pane) = app.model.panes.get_mut(id) {
+                pane.resized(cols, rows);
+            }
+        }
     }),
     ("inbox-light", |app| {
         scene(app, Choice::Light, None);

@@ -72,7 +72,16 @@ fn over(page: &Page, card: El) -> El {
         .h(height)
         .fill(rune::Color::srgb_u8(0, 0, 0).alpha(0.4))
         .scroll(ScrollSpec::default())
-        .child(col().w(width).min_h(height).py(16.0).center().child(card))
+        .child(
+            // Not stretched to the window, so a taller card scrolls from its top.
+            col()
+                .self_start()
+                .w(width)
+                .min_h(height)
+                .py(16.0)
+                .center()
+                .child(card),
+        )
 }
 
 pub fn floating(page: &Page) -> El {

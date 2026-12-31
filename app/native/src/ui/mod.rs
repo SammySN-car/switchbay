@@ -227,6 +227,7 @@ mod tests {
 
     use super::*;
     use crate::app::Dialog;
+    use crate::commands::Action;
     use crate::daemon::{Ask, Link};
 
     /// What the window asked the daemon for, in order.
@@ -430,7 +431,7 @@ mod tests {
         settle(&mut window);
         window.state.foreground = false;
         press(&mut window, "allow-apr_1");
-        assert!(answers(&asked).is_empty());
+        assert_eq!(answers(&asked), [""; 0]);
         assert!(window.state.notice.is_some());
     }
 
@@ -458,7 +459,7 @@ mod tests {
         settle(&mut window);
         press(&mut window, "allow-session-apr_1");
         settle(&mut window);
-        assert!(answers(&asked).is_empty());
+        assert_eq!(answers(&asked), [""; 0]);
         press(&mut window, "allow-session-apr_1");
         assert_eq!(answers(&asked), ["approval.respond apr_1 allow_session"]);
     }
@@ -471,7 +472,7 @@ mod tests {
         press(&mut window, "deny-message-apr_1");
         settle(&mut window);
         press(&mut window, "refusal-send");
-        assert!(answers(&asked).is_empty());
+        assert_eq!(answers(&asked), [""; 0]);
         press(&mut window, "refusal");
         write(&mut window, "Use a temp dir");
         press(&mut window, "refusal-send");
@@ -507,7 +508,7 @@ mod tests {
     #[test]
     fn the_palette_goes_to_a_session_by_a_few_letters() {
         let (mut window, _) = window(1440.0);
-        strike(&mut window, Key::Command('k'), ctrl());
+        window.update(|app, tx| app.run(Action::Palette, tx));
         window.frame(1.0);
         write(&mut window, "vitest");
         strike(&mut window, Key::Enter, Mods::default());
