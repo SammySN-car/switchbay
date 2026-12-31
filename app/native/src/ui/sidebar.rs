@@ -39,24 +39,7 @@ pub fn view(app: &App, page: &Page) -> El {
             .label(format!("Inbox, {waiting} waiting"))
             .child(count.font_features([(*b"tnum", 1)]));
     }
-    let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
-        .label("New session")
-        .fill(t.surface_2)
-        .border(1.0, t.line)
-        .child(icon(&icons::PLUS, 16.0).color(t.text).a11y_hidden())
-        .child(text("New session").font(LABEL).color(t.text).nowrap());
-    let chord = chord_of(&app.prefs.keys, Action::Palette);
-    let find = item(t, "find-or-run", |app, tx| app.run(Action::Palette, tx))
-        .label("Find or run")
-        .child(icon(&icons::SEARCH, 16.0).color(t.muted).a11y_hidden())
-        .child(
-            text("Find or run")
-                .font(LABEL)
-                .color(t.text)
-                .grow(1.0)
-                .nowrap(),
-        )
-        .children(chord.map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+    let (new, find) = starts(app, t);
     let screens = col()
         .role("navigation")
         .gap(4.0)
@@ -121,6 +104,29 @@ pub fn view(app: &App, page: &Page) -> El {
                 ))
                 .child(row().px(12.0).pb(4.0).children(foot)),
         )
+}
+
+/// What starts something: a new session, or the list of commands.
+fn starts(app: &App, t: &Theme) -> (El, El) {
+    let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
+        .label("New session")
+        .fill(t.surface_2)
+        .border(1.0, t.line)
+        .child(icon(&icons::PLUS, 16.0).color(t.text).a11y_hidden())
+        .child(text("New session").font(LABEL).color(t.text).nowrap());
+    let chord = chord_of(&app.prefs.keys, Action::Palette);
+    let find = item(t, "find-or-run", |app, tx| app.run(Action::Palette, tx))
+        .label("Find or run")
+        .child(icon(&icons::SEARCH, 16.0).color(t.muted).a11y_hidden())
+        .child(
+            text("Find or run")
+                .font(LABEL)
+                .color(t.text)
+                .grow(1.0)
+                .nowrap(),
+        )
+        .children(chord.map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+    (new, find)
 }
 
 fn item(t: &Theme, key: impl Into<String>, press: impl Fn(&mut App, &mut Tx) + 'static) -> El {

@@ -106,18 +106,14 @@ impl App {
             }
         }
         let file = self.written("profile.agy");
-        match &self.accounts.editing {
-            // An empty file name takes the file away again.
-            Some(id) => {
-                params["profileId"] = id.clone().into();
-                params["agyAdcFile"] = file.into();
-            }
-            None => {
-                params["createDirs"] = self.accounts.create.into();
-                if !file.is_empty() {
-                    params["agyAdcFile"] = file.into();
-                }
-            }
+        // An empty file name takes the file away again.
+        if !file.is_empty() || self.accounts.editing.is_some() {
+            params["agyAdcFile"] = file.into();
+        }
+        if let Some(id) = &self.accounts.editing {
+            params["profileId"] = id.clone().into();
+        } else {
+            params["createDirs"] = self.accounts.create.into();
         }
         Ok(params)
     }

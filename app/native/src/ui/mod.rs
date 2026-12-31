@@ -318,6 +318,7 @@ mod tests {
     fn strike(window: &mut Runtime<App>, key: Key, mods: Mods) {
         window.key(KeyEvent { key, mods });
         window.frame(1.0);
+        window.frame(1.0);
     }
 
     fn ctrl() -> Mods {
@@ -663,7 +664,7 @@ mod tests {
         assert_eq!(window.state.recording, None);
         assert_eq!(window.state.prefs.keys, [(Action::New, "Ctrl+J".into())]);
         press(&mut window, "key-reset-0");
-        assert!(window.state.prefs.keys.is_empty());
+        assert_eq!(window.state.prefs.keys, [(Action::New, String::new()); 0]);
     }
 
     #[test]
@@ -690,7 +691,8 @@ mod tests {
         press(&mut window, "preset-new");
         press(&mut window, "preset-new-item-0");
         assert_eq!(window.state.written("preset.command"), "opencode");
-        press(&mut window, "dialog-yes");
+        // The first field has the focus, and Enter there saves.
+        strike(&mut window, Key::Enter, Mods::default());
         let sent = |a: &String| a.starts_with("config.set");
         assert!(asked.borrow().iter().any(sent));
     }

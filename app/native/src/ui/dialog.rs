@@ -20,18 +20,7 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
         Dialog::Chain(chain) => return over(page, handoff::chain(app, chain, page)),
         Dialog::Package { text } => return over(page, handoff::package(text, page)),
         Dialog::ResumeSource { report, dirty, .. } => {
-            extra = Some(switch(
-                &page.t,
-                "return-package",
-                "Tell it what happened since",
-                Some("Writes a package about the work done in the meantime."),
-                *report,
-                |app, on, _| {
-                    if let Some(Dialog::ResumeSource { report, .. }) = &mut app.dialog {
-                        *report = on;
-                    }
-                },
-            ));
+            extra = Some(tell(&page.t, *report));
             let detail = if *dirty {
                 "Its folder has uncommitted changes. The agent continues with them in place."
             } else {
@@ -122,6 +111,21 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
         .children(extra)
         .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
     over(page, card)
+}
+
+fn tell(t: &Theme, report: bool) -> El {
+    switch(
+        t,
+        "return-package",
+        "Tell it what happened since",
+        Some("Writes a package about the work done in the meantime."),
+        report,
+        |app, on, _| {
+            if let Some(Dialog::ResumeSource { report, .. }) = &mut app.dialog {
+                *report = on;
+            }
+        },
+    )
 }
 
 pub fn heading(t: &Theme, title: &str, detail: &str) -> El {

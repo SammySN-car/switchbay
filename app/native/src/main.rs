@@ -131,7 +131,7 @@ const SCENES: &[Scene] = &[
         app.screen = Screen::Inventory;
     }),
     ("settings-light", |app| {
-        settings(app, Choice::Light, Tab::Settings)
+        settings(app, Choice::Light, Tab::Settings);
     }),
     ("settings-dark", |app| {
         settings(app, Choice::Dark, Tab::Settings);
@@ -139,7 +139,7 @@ const SCENES: &[Scene] = &[
         app.write(&settings::field("terminal.font_size"), "15");
     }),
     ("profiles-light", |app| {
-        settings(app, Choice::Light, Tab::Profiles)
+        settings(app, Choice::Light, Tab::Profiles);
     }),
     ("profile-dark", |app| {
         settings(app, Choice::Dark, Tab::Profiles);
@@ -149,7 +149,7 @@ const SCENES: &[Scene] = &[
         app.dialog = Some(Dialog::Profile);
     }),
     ("presets-dark", |app| {
-        settings(app, Choice::Dark, Tab::Presets)
+        settings(app, Choice::Dark, Tab::Presets);
     }),
     ("preset-light", |app| {
         settings(app, Choice::Light, Tab::Presets);
@@ -160,7 +160,7 @@ const SCENES: &[Scene] = &[
         app.dialog = Some(Dialog::Preset);
     }),
     ("diagnostics-light", |app| {
-        settings(app, Choice::Light, Tab::Diagnostics)
+        settings(app, Choice::Light, Tab::Diagnostics);
     }),
     ("diagnostics-dark", |app| {
         settings(app, Choice::Dark, Tab::Diagnostics);

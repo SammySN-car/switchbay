@@ -205,7 +205,7 @@ impl App {
         }
         self.preset.busy = true;
         self.preset.error = None;
-        self.set_presets(presets);
+        self.set_presets(&presets);
     }
 
     pub fn switch_preset(&mut self, id: &str, on: bool) {
@@ -213,16 +213,16 @@ impl App {
         if let Some(preset) = presets.iter_mut().find(|p| preset_id(p) == id) {
             preset["enabled"] = on.into();
         }
-        self.set_presets(presets);
+        self.set_presets(&presets);
     }
 
     pub fn remove_preset(&mut self, id: &str) {
         let mut presets = self.model.presets().to_vec();
         presets.retain(|p| preset_id(p) != id);
-        self.set_presets(presets);
+        self.set_presets(&presets);
     }
 
-    fn set_presets(&self, presets: Vec<Value>) {
+    fn set_presets(&self, presets: &[Value]) {
         let params = json!({ "patch": { "generic": { "presets": presets } } });
         self.ask("config.set", params, |app, answer, _| {
             let form = matches!(app.dialog, Some(Dialog::Preset)) && app.preset.busy;

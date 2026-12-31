@@ -1,5 +1,7 @@
 //! What runs here, whether agent settings were left alone, and which self-checks passed.
 
+use std::fmt::Write;
+
 use rune::{El, col, icon, row, text};
 use sb_protocol::{
     AgentInfo, AgentSupport, FootprintAttribution, FootprintChangeKind, FootprintResult,
@@ -215,10 +217,9 @@ fn outcome(t: &Theme, result: &FootprintResult, now: i64) -> El {
     });
     let changes = result.changes.iter();
     let others = changes.filter(|c| c.attribution == FootprintAttribution::AgentOrUser);
-    match others.count() {
-        0 => {}
-        1 => about.push_str(". You or an agent changed 1."),
-        n => about.push_str(&format!(". You or an agent changed {n}.")),
+    let others = others.count();
+    if others > 0 {
+        let _ = write!(about, ". You or an agent changed {others}.");
     }
     col()
         .w_full()
