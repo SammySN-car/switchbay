@@ -974,3 +974,31 @@ pub struct DiagCollectParams {
 pub struct DiagCollectResult {
     pub text: String,
 }
+
+// 6.27 WSL
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WslDistribution {
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WslListResult {
+    pub distributions: Vec<WslDistribution>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WslInspectParams {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WslInspectResult {
+    /// The user's home folder in the distribution, as a Windows path.
+    pub home: String,
+    pub agents: Vec<AgentInfo>,
+}

@@ -178,3 +178,7 @@ export type { WorktreeInfo } from "./WorktreeInfo";
 export type { WorktreeListParams } from "./WorktreeListParams";
 export type { WorktreeListResult } from "./WorktreeListResult";
 export type { WorktreeSpec } from "./WorktreeSpec";
+export type { WslDistribution } from "./WslDistribution";
+export type { WslInspectParams } from "./WslInspectParams";
+export type { WslInspectResult } from "./WslInspectResult";
+export type { WslListResult } from "./WslListResult";

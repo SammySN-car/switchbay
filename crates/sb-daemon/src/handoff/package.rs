@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::os::windows::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sb_protocol::{AgentId, Handoff, SessionSummary};
 use serde_json::{Value, json};
@@ -309,7 +309,8 @@ pub(super) fn exclude_local(cwd: &Path) -> io::Result<()> {
     });
     if let Some(common) = common {
         let common = std::str::from_utf8(&common).map_err(io::Error::other)?;
-        let path = Path::new(common.trim_end_matches(['\r', '\n']))
+        let common = common.trim_end_matches(['\r', '\n']).to_owned();
+        let path = PathBuf::from(crate::wsl::native(cwd, common))
             .join("info")
             .join("exclude");
         append_exclusion(&path)?;

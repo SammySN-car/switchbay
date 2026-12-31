@@ -49,6 +49,7 @@ use super::launch::{
     MAX_INITIAL_PROMPT_CHARS, Resolved, build_launch, find_preset, invalid_params, launch_mode,
     redact_prompt, resolve_agent, resolve_command, rpc_err, search_env, spawn_error,
 };
+use super::linux::Guest;
 use super::runtime::{self, HookConfig, LaunchRecord};
 use crate::approvals::{Broker, HookDelivery};
 use crate::paths::SwitchbayPaths;
@@ -58,6 +59,7 @@ use crate::timeline::{
     NewTimelineEvent, append_timeline_event, get_state_history, persist_state_claim,
     persist_state_transition,
 };
+use crate::wsl::Place;
 
 /// Scrollback lines replayed in a snapshot (`03 §8.3`, `term.replay_lines` default).
 const REPLAY_LINES: u16 = 5000;
@@ -1943,6 +1945,7 @@ impl SessionManager {
                 inner.summary.agent_session_id = Some(id);
                 changed = true;
             }
+            let cwd = cwd.map(|cwd| crate::wsl::native(Path::new(&inner.summary.cwd), cwd));
             if let Some(cwd) = cwd.filter(|cwd| Path::new(cwd).is_absolute() && !cwd.contains('\0'))
             {
                 inner.summary.cwd = cwd;
@@ -3096,6 +3099,9 @@ impl SessionManager {
         if cwd.trim().is_empty() || !path.is_dir() {
             return Err(invalid());
         }
+        if let Some(place) = Place::of(path) {
+            return Ok(place.unc());
+        }
         let canonical = std::fs::canonicalize(path).map_err(|_| invalid())?;
         let text = canonical.to_string_lossy();
         Ok(match text.strip_prefix(r"\\?\") {
@@ -3676,11 +3682,33 @@ impl SessionManager {
             ),
             AgentId::Generic => ("generic", &[][..], "", &claude_config.env, false),
         };
+        let command = plan
+            .preset
+            .as_ref()
+            .and_then(|preset| Path::new(&preset.command).file_stem())
+            .map_or_else(|| agent_name.into(), std::ffi::OsStr::to_string_lossy);
+        let data_dir = &self.cfg.paths.data_dir;
+        let guest = blocking(|| Guest::find(&plan.cwd, data_dir, &command, agent == AgentId::Agy))?;
+        if guest.is_some()
+            && agent == AgentId::Gemini
+            && plan.vendor.as_ref().is_some_and(|v| v.worktree.is_some())
+        {
+            return Err(rpc_err(
+                RpcErrorKind::Unavailable,
+                "Gemini CLI cannot start in a new worktree inside WSL. Create the worktree first, then choose it.",
+                json!({}),
+            ));
+        }
         let configured = (!config_path.is_empty()).then(|| Path::new(config_path));
-        let detected = (!names.is_empty())
+        let detected = (!names.is_empty() && guest.is_none())
             .then(|| resolve_agent(agent_name, names, configured, &search))
             .transpose()?;
-        let resolved = if let Some(exe) = &detected {
+        let resolved = if guest.is_some() {
+            Resolved {
+                path: crate::wsl::exe(),
+                launch: detect::ShimLaunch::Direct,
+            }
+        } else if let Some(exe) = &detected {
             Resolved {
                 path: exe.path.clone(),
                 launch: exe.launch.clone(),
@@ -3720,7 +3748,7 @@ impl SessionManager {
         }
         // An administrator-installed copy of the hooks, when current, replaces the per-session
         // defaults file Gemini 0.73+ would skip (11 §4.6).
-        let gemini_machine = (agent == AgentId::Gemini)
+        let gemini_machine = (agent == AgentId::Gemini && guest.is_none())
             .then(|| {
                 super::gemini::machine_install(
                     &base,
@@ -3732,7 +3760,8 @@ impl SessionManager {
                 )
             })
             .flatten();
-        if agent == AgentId::Gemini {
+        // In a distribution Gemini skips a defaults file that root does not own, so it gets none.
+        if agent == AgentId::Gemini && guest.is_none() {
             adapter.remove = super::gemini::ENV_REMOVE
                 .iter()
                 .copied()
@@ -3784,6 +3813,9 @@ impl SessionManager {
                 _ => None,
             }
         });
+        let agent_version = guest.as_ref().map_or(agent_version, |guest| {
+            detect::parse_version(agent_name, &guest.agent().version)
+        });
         let early_cache = SelfCheckCache::load(&self.cfg.paths.cache_dir());
         let agy_force = agent == AgentId::Agy
             && (config.agents.agy.osc7501 == "force"
@@ -3811,6 +3843,10 @@ impl SessionManager {
             vars = env.clone().into_block();
         }
         let env_record = env.launch_record();
+        if let Some(guest) = &guest {
+            let user_env = plan.preset.as_ref().map_or(user_env, |p| &p.env);
+            guest.share(&mut env, &mut vars, &plan.profile, user_env);
+        }
         let path_env = env
             .get("PATH")
             .map_or_else(String::new, |v| v.to_string_lossy().into_owned());
@@ -3869,12 +3905,23 @@ impl SessionManager {
         let agy_flags = detected
             .as_ref()
             .filter(|_| agent == AgentId::Agy)
-            .map(|exe| super::agy::flags(exe, &vars, &mut agy_cache, agy_version, now_ms()));
-        let agy_settings = (agent == AgentId::Agy)
+            .map(|exe| super::agy::flags(exe, &vars, &mut agy_cache, agy_version, now_ms()))
+            .or_else(|| {
+                let guest = guest.as_ref().filter(|_| agent == AgentId::Agy)?;
+                Some(agy_adapter::Flags::from_help(&guest.agent().help))
+            });
+        let agy_settings = (agent == AgentId::Agy && guest.is_none())
             .then(super::agy::settings_path)
             .flatten();
-        let mut policy = (agent == AgentId::Claude)
-            .then(|| super::claude::Policy::read(&env, &plan.cwd, version));
+        let mut policy = (agent == AgentId::Claude).then(|| {
+            let place = guest.as_ref().map(|guest| &guest.place);
+            super::claude::Policy::read(&env, &plan.cwd, version, place)
+        });
+        if let Some(policy) = &mut policy
+            && guest.as_ref().is_some_and(|guest| !guest.can_hook())
+        {
+            policy.injection = claude::Injection::None;
+        }
         // VT-16: `claude --worktree` exits at once in a folder Claude never trusted.
         if policy.as_ref().is_some_and(|policy| !policy.trusted)
             && plan
@@ -3928,12 +3975,17 @@ impl SessionManager {
         let mut agy_runtime = None;
         let mut codex_worktree = None;
         let mut launch_cwd = plan.cwd.clone();
+        let app_server = codex_config.integration == "app_server" && guest.is_none();
         let args = if let (Some(vendor), Some(policy)) = (&plan.vendor, &policy) {
             let relay = self
                 .cfg
                 .paths
                 .bin_version_dir(&self.cfg.version)
                 .join("switchbay-hook.exe");
+            let relay = match &guest {
+                Some(guest) => guest.data_path(&relay, data_dir),
+                None => relay,
+            };
             let http_broken = agent_version.as_ref().is_some_and(|version| {
                 SelfCheckCache::load(&self.cfg.paths.cache_dir()).flag(
                     SelfCheckScope::Claude,
@@ -3947,7 +3999,12 @@ impl SessionManager {
                     relay: &relay,
                     endpoint: hooks.endpoint(),
                     version,
-                    transport: &claude_config.hooks_transport,
+                    // The distribution may have a loopback address of its own.
+                    transport: if guest.is_some() {
+                        "command"
+                    } else {
+                        &claude_config.hooks_transport
+                    },
                     timeout: config.approvals.timeout_s.saturating_add(30),
                     http_broken,
                 })
@@ -3982,7 +4039,7 @@ impl SessionManager {
             if let Some(name) = vendor.worktree.as_deref().filter(|_| {
                 vendor.new_worktree
                     && !vendor.retry_with_fallback
-                    && codex_config.integration == "app_server"
+                    && app_server
                     && codex::app_server::eligible(
                         agent_version.as_deref(),
                         codex_config.allow_unpinned_app_server,
@@ -4015,7 +4072,8 @@ impl SessionManager {
                 .paths
                 .bin_version_dir(&self.cfg.version)
                 .join("switchbay-hook.exe");
-            let inject = version.is_some_and(|v| v >= (1, 5, 9))
+            let inject = guest.is_none()
+                && version.is_some_and(|v| v >= (1, 5, 9))
                 && flags.settings
                 && agy_cache.flag(
                     SelfCheckScope::Agy,
@@ -4028,7 +4086,8 @@ impl SessionManager {
             let mut run =
                 super::agy::Run::prepare(&dir, &relay, &hook_cfg, agy_settings, inject, hooks)
                     .map_err(|e| internal("agy_settings", &e))?;
-            if version.is_some_and(|v| v >= (1, 5, 22))
+            if guest.is_none()
+                && version.is_some_and(|v| v >= (1, 5, 22))
                 && let Ok(usage) = build_launch(
                     &resolved,
                     &["usage".into(), "--json".into()],
@@ -4082,7 +4141,9 @@ impl SessionManager {
                 .bin_version_dir(&self.cfg.version)
                 .join("switchbay-hook.exe");
             let supported = version.is_some_and(|v| v >= (0, 55, 0));
-            hooks_active_by_design = if gemini_machine.is_some() {
+            hooks_active_by_design = if guest.is_some() {
+                false
+            } else if gemini_machine.is_some() {
                 supported
             } else {
                 policy
@@ -4143,7 +4204,7 @@ impl SessionManager {
             .as_ref()
             .filter(|vendor| {
                 vendor.agent == AgentId::Codex
-                    && codex_config.integration == "app_server"
+                    && app_server
                     && !vendor.retry_with_fallback
                     && plan.detached_codex.is_none()
                     && codex::app_server::eligible(
@@ -4226,9 +4287,16 @@ impl SessionManager {
         } else {
             remote
         };
-        let built = build_launch(&resolved, &args, shim_mode, &path_env)?;
+        let built = match &guest {
+            Some(guest) => {
+                let args =
+                    guest.command(&args, data_dir, agent_name, &adapter.remove, &plan.profile);
+                build_launch(&resolved, &args, shim_mode, &path_env)?
+            }
+            None => build_launch(&resolved, &args, shim_mode, &path_env)?,
+        };
         let mode = launch_mode(&built.kind);
-        let registry = if agent == AgentId::Claude {
+        let registry = if agent == AgentId::Claude && guest.is_none() {
             super::claude::config_dir(&env).map(|p| super::claude::RegistryWatch {
                 directory: p.join("sessions"),
                 program: built.program.clone(),
@@ -4298,7 +4366,12 @@ impl SessionManager {
             sb_pty::SpawnRequest {
                 program: built.program.clone(),
                 cmdline: built.cmdline.clone().into(),
-                cwd: launch_cwd.clone(),
+                // `wsl.exe` is told the folder in the distribution with `--cd`.
+                cwd: if guest.is_some() {
+                    dir.clone()
+                } else {
+                    launch_cwd.clone()
+                },
                 env: vars,
                 size: PtySize {
                     cols: plan.size.cols,
@@ -4882,6 +4955,8 @@ impl SessionManager {
                 .ok()
                 .and_then(|tail| codex::exit_id(&tail))
         });
+        // Codex records the folder as it sees it.
+        let cwd = Place::of(Path::new(&cwd)).map_or(cwd, |place| place.path);
         let id = super::codex::native_id(home.as_deref(), &cwd, launched, banner, now_ms());
         if let Some(id) = id {
             let mut inner = lock(&entry.inner);
@@ -5907,6 +5982,16 @@ impl SessionManager {
                     tokio::runtime::Handle::current().block_on(crate::worktree::list(&cwd))
                 });
                 to_value(&sb_protocol::WorktreeListResult { worktrees })
+            }
+            "wsl.list" => to_value(&sb_protocol::WslListResult {
+                distributions: crate::wsl::list(),
+            }),
+            "wsl.inspect" => {
+                let p: sb_protocol::WslInspectParams = parse(params)?;
+                let data_dir = &self.cfg.paths.data_dir;
+                let found =
+                    blocking(|| super::choices::inspect(&self.cfg.config, &p.name, data_dir))?;
+                to_value(&found)
             }
             method if method.starts_with("handoff.") => {
                 blocking(|| self.handoffs.handle(self, method, params))

@@ -1,18 +1,23 @@
 //! Read-only choices for the new-session dialog (03 §6.5, §6.22–23).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
 use sb_adapters::detect::{
     DetectOutcome, DetectedExe, VERSION_PROBE_TIMEOUT, VersionCache, VersionProbe, detect,
-    probe_version,
+    parse_version, probe_version,
 };
 use sb_config::{GenericPreset, SwitchbayConfig};
-use sb_protocol::{AgentId, AgentInfo, AgentSupport, LaunchMode};
+use sb_protocol::{
+    AgentId, AgentInfo, AgentSupport, JsonRpcError, LaunchMode, RpcErrorKind, WslInspectResult,
+};
+use serde_json::json;
 
 use crate::selfcheck::{SelfCheckCache, build_agent_capabilities};
 
-use super::launch::search_env;
+use super::launch::{rpc_err, search_env};
+use crate::wsl::{self, Place};
 
 pub(super) struct Vendor<'a> {
     pub agent: AgentId,
@@ -68,6 +73,10 @@ fn version_tuple(version: &str) -> Vec<u64> {
         .collect()
 }
 
+fn older(version: &str, vendor: &Vendor<'_>) -> bool {
+    version_tuple(version) < version_tuple(vendor.min)
+}
+
 fn availability(
     vendor: &Vendor<'_>,
     det: Option<&DetectedExe>,
@@ -80,7 +89,7 @@ fn availability(
         return AgentSupport::NotInstalled;
     }
     if version.is_none_or(|v| {
-        version_tuple(v) < version_tuple(vendor.min)
+        older(v, vendor)
             || (vendor.agent == AgentId::Codex
                 && v != sb_adapters::codex::app_server::PINNED_VERSION)
     }) {
@@ -254,6 +263,80 @@ pub(super) fn agents(
         });
     }
     rows
+}
+
+/// The home folder and the agents of a WSL distribution (03 §6.27).
+///
+/// # Errors
+/// `-32099 Unavailable` when the distribution cannot be used.
+pub(super) fn inspect(
+    config: &SwitchbayConfig,
+    distro: &str,
+    data_dir: &Path,
+) -> Result<WslInspectResult, JsonRpcError> {
+    let vendors = vendors(config);
+    let presets = config.generic.presets.iter().filter(|p| p.enabled);
+    let presets: Vec<_> = presets
+        .map(|p| {
+            let stem = Path::new(&p.command).file_stem();
+            (p, stem.unwrap_or_default().to_string_lossy())
+        })
+        .collect();
+    let mut commands: Vec<&str> = vendors.iter().map(|v| v.id).collect();
+    commands.extend(presets.iter().map(|(_, stem)| stem.as_ref()));
+    let probe = wsl::probe(distro, data_dir, &commands, false)
+        .map_err(|why| rpc_err(RpcErrorKind::Unavailable, why, json!({})))?;
+    let (own, custom) = probe.found.split_at(vendors.len());
+
+    let info = |agent, found: &wsl::Found, version| {
+        let installed = !found.path.is_empty();
+        AgentInfo {
+            agent,
+            preset_id: None,
+            display_name: crate::handoff::agent_display(agent).to_owned(),
+            path: installed.then(|| found.path.clone()),
+            kind: None,
+            launch: None,
+            source: installed.then(|| "WSL".into()),
+            version,
+            min_version: String::new(),
+            supported: if installed {
+                AgentSupport::Yes
+            } else {
+                AgentSupport::NotInstalled
+            },
+            capabilities: BTreeMap::new(),
+            capability_text: BTreeMap::new(),
+        }
+    };
+    let mut agents = Vec::new();
+    for (vendor, found) in vendors.iter().zip(own) {
+        let version = parse_version(vendor.id, &found.version);
+        let mut agent = info(vendor.agent, found, version);
+        agent.min_version = vendor.min.into();
+        if !vendor.enabled {
+            agent.supported = AgentSupport::No;
+        } else if agent.path.is_some() && agent.version.as_deref().is_none_or(|v| older(v, vendor))
+        {
+            agent.supported = AgentSupport::Degraded;
+        }
+        agents.push(agent);
+    }
+    for ((preset, stem), found) in presets.iter().zip(custom) {
+        let version = parse_version(&stem.to_ascii_lowercase(), &found.version);
+        let mut agent = info(AgentId::Generic, found, version);
+        agent.preset_id = Some(preset.id.clone());
+        agent.display_name.clone_from(&preset.display_name);
+        agents.push(agent);
+    }
+    let root = Place {
+        distro: distro.to_owned(),
+        path: "/".into(),
+    };
+    Ok(WslInspectResult {
+        home: root.windows(&probe.home).to_string_lossy().into_owned(),
+        agents,
+    })
 }
 
 #[cfg(test)]

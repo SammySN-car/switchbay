@@ -9,6 +9,7 @@ use sb_ipc::security::{create_dir_user_only, write_file_user_only};
 use serde_json::{Value, json};
 
 use super::env::SessionEnv;
+use crate::wsl::Place;
 
 pub(super) fn config_dir(env: &SessionEnv) -> Option<PathBuf> {
     env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| {
@@ -136,10 +137,20 @@ fn merge(base: &mut Value, new: &Value) {
 }
 
 impl Policy {
-    pub fn read(env: &SessionEnv, cwd: &Path, version: Option<(u64, u64, u64)>) -> Self {
+    /// `linux` is the folder's distribution when the agent runs in one; `env` then names the home
+    /// folder there.
+    pub fn read(
+        env: &SessionEnv,
+        cwd: &Path,
+        version: Option<(u64, u64, u64)>,
+        linux: Option<&Place>,
+    ) -> Self {
         let home = env.get("USERPROFILE").map(PathBuf::from);
         let config = config_dir(env);
-        let managed_dir = Path::new(r"C:\Program Files\ClaudeCode");
+        let managed_dir = linux.map_or_else(
+            || PathBuf::from(r"C:\Program Files\ClaudeCode"),
+            |place| place.windows("/etc/claude-code"),
+        );
         let mut managed =
             read(&managed_dir.join("managed-settings.json")).unwrap_or_else(|| json!({}));
         let mut fragments = std::fs::read_dir(managed_dir.join("managed-settings.d"))
@@ -182,15 +193,26 @@ impl Policy {
             effective["disableStatuslineInjection"] = Value::Bool(true);
         }
         sources.extend(managed_sources);
-        let trust = config.as_ref().and_then(|p| read(&p.join(".claude.json")));
+        // The relay is a Windows program and cannot run the user's Linux status line for them.
+        if linux.is_some() && sources.iter().any(|s| s["statusLine"].is_object()) {
+            effective["disableStatuslineInjection"] = Value::Bool(true);
+        }
+        // Claude keeps this file inside a configured folder, but beside the default one.
+        let trust = env
+            .get("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| home.clone())
+            .and_then(|p| read(&p.join(".claude.json")));
         let trusted = !home.as_deref().is_some_and(|p| same_path(p, cwd))
             && trust
                 .as_ref()
                 .and_then(|trust| trust["projects"].as_object())
                 .is_some_and(|projects| {
                     projects.iter().any(|(key, value)| {
+                        let folder =
+                            linux.map_or_else(|| PathBuf::from(key), |place| place.windows(key));
                         value["hasTrustDialogAccepted"] == true
-                            && cwd.ancestors().any(|p| same_path(p, Path::new(key)))
+                            && cwd.ancestors().any(|p| same_path(p, &folder))
                     })
                 });
         let injection = if version.is_none_or(|v| v < (2, 1, 257)) {
@@ -235,7 +257,7 @@ impl Policy {
             trusted,
             injection,
             shell,
-            bash: bash.is_some(),
+            bash: linux.is_some() || bash.is_some(),
         }
     }
 
