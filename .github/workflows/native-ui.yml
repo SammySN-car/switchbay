@@ -33,7 +33,9 @@ jobs:
       - run: cargo fmt -p switchbay-native --check
       - run: cargo clippy -p switchbay-native --all-targets --locked -- -D warnings
       - run: cargo test -p switchbay-native --locked
+        if: ${{ !cancelled() }}
       - name: Render every scene
+        if: ${{ !cancelled() }}
         run: |
           cargo build -p switchbay-native --locked
           mkdir -p shots

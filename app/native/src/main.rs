@@ -38,8 +38,11 @@ impl App {
     }
 }
 
+/// A state of the window that can be rendered to an image by name.
+type Scene = (&'static str, fn(&mut App));
+
 #[cfg(debug_assertions)]
-const SCENES: &[(&str, fn(&mut App))] = &[
+const SCENES: &[Scene] = &[
     ("fleet-light", |app| scene(app, Choice::Light, None)),
     ("fleet-dark", |app| scene(app, Choice::Dark, None)),
     ("fleet-contrast", |app| scene(app, Choice::Contrast, None)),
@@ -59,7 +62,7 @@ const SCENES: &[(&str, fn(&mut App))] = &[
     ("empty-light", |app| app.theme = Choice::Light),
 ];
 #[cfg(not(debug_assertions))]
-const SCENES: &[(&str, fn(&mut App))] = &[];
+const SCENES: &[Scene] = &[];
 
 #[cfg(debug_assertions)]
 fn scene(app: &mut App, theme: Choice, session: Option<&str>) {

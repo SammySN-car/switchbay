@@ -45,12 +45,11 @@ pub struct Theme {
 impl Theme {
     pub fn resolve<S>(choice: Choice, cx: &Cx<S>) -> Theme {
         match choice {
-            Choice::Light => Theme::light(),
             Choice::Dark => Theme::dark(),
             Choice::Contrast => Theme::contrast(),
             Choice::System if cx.system_increased_contrast() => Theme::contrast(),
             Choice::System if cx.system_dark() => Theme::dark(),
-            Choice::System => Theme::light(),
+            Choice::Light | Choice::System => Theme::light(),
         }
     }
 
@@ -133,10 +132,10 @@ fn ansi(normal: f32, bright: f32, text: Color, muted: Color) -> [Color; 16] {
             oklch(l, 0.07, 200.0),
         ]
     };
-    let [r, g, y, b, m, c] = row(normal);
+    let [red, green, yellow, blue, magenta, cyan] = row(normal);
     let [br, bg, by, bb, bm, bc] = row(bright);
     [
-        muted, r, g, y, b, m, c, text, muted, br, bg, by, bb, bm, bc, text,
+        muted, red, green, yellow, blue, magenta, cyan, text, muted, br, bg, by, bb, bm, bc, text,
     ]
 }
 

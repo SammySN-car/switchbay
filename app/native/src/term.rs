@@ -27,7 +27,7 @@ impl Metrics {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Pen {
     ink: Color,
     bold: bool,
@@ -206,10 +206,10 @@ mod tests {
         let parser = screen(1, 6, "\x1b[31mab\x1b[0m\x1b[7mcd\x1b[0m");
         let line = line(parser.screen(), 0, &theme);
         assert_eq!((line.spans[0].0, line.spans[0].1), (0, 2));
-        assert!(line.spans[0].2.ink == theme.ansi[1]);
-        assert!(line.spans[1].2.ink == theme.surface);
+        assert_eq!(line.spans[0].2.ink, theme.ansi[1]);
+        assert_eq!(line.spans[1].2.ink, theme.surface);
         assert_eq!(line.fills.len(), 1);
-        assert!(line.fills[0] == (2, 4, theme.text));
+        assert_eq!(line.fills[0], (2, 4, theme.text));
     }
 
     #[test]
