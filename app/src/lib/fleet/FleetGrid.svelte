@@ -136,17 +136,20 @@
 {/if}
 
 <style>
-  .fleet-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.55rem; margin-block: 0.5rem; }
-  .fleet-controls label { display: grid; gap: 0.15rem; font-size: 0.85em; }
-  .fleet-controls select { max-width: 18rem; }
+  .fleet-controls {
+    display: flex; flex-wrap: wrap; align-items: end; gap: var(--sb-space-3); margin-block: 0 var(--sb-space-4);
+    padding: var(--sb-space-3); background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius);
+  }
+  .fleet-controls label { display: grid; gap: 2px; font-size: var(--sb-text-xs); text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
+  .fleet-controls select { max-width: 18rem; min-height: 1.85rem; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: var(--sb-text-sm); }
   .fleet-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
-    gap: 0.65rem;
+    gap: var(--sb-space-3);
     list-style: none;
     margin: 0;
     padding: 0;
   }
   .fleet-grid li { min-width: 0; }
-  section h2 { font-size: 1rem; margin-block: 0.65rem 0.35rem; }
+  section h2 { font-size: var(--sb-text-sm); text-transform: uppercase; letter-spacing: .08em; color: var(--sb-muted); margin-block: var(--sb-space-4) var(--sb-space-2); }
 </style>

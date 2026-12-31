@@ -65,6 +65,16 @@
     }
   }
 
+  function totalCost(entry: QuotaEntry) {
+    return (entry.sessionCostUsd ?? []).reduce((sum, cost) => sum + cost.usd, 0);
+  }
+
+  function cacheShare(entry: QuotaEntry) {
+    const all = entry.tokens ?? [];
+    const input = all.reduce((sum, t) => sum + t.input + t.cached, 0);
+    return input > 0 ? Math.round(all.reduce((sum, t) => sum + t.cached, 0) / input * 100) : undefined;
+  }
+
   function age(at: number | undefined, time: number) {
     if (at === undefined) return '';
     const seconds = Math.max(0, Math.floor((time - at) / 1000));
@@ -79,43 +89,54 @@
   {:else}
     {#each entries as entry (`${entry.agent}:${entry.profileId}`)}
       {@const account = $profilesById[entry.profileId]}
-      <div class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}>
-        <strong style:border-inline-start={account ? `3px solid ${account.color}` : undefined}
-          style:padding-inline-start={account ? '0.35rem' : undefined}>
-          {AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` (${account?.name ?? entry.profileId})`}
-        </strong>
-        {#if entry.status === 'warn' || entry.status === 'limit'}
-          <span>{entry.status === 'warn' ? 'Near limit' : 'Limit'}</span>
-        {/if}
+      <div class="q" class:warn={entry.status === 'warn'} class:limit={entry.status === 'limit'}>
+        <div class="q-head">
+          <strong style:--dot={account?.color ?? 'var(--sb-border-strong)'}>
+            {AGENT_LABEL[entry.agent]}{entry.profileId === 'prf_default' ? '' : ` (${account?.name ?? entry.profileId})`}
+          </strong>
+          {#if entry.status === 'warn' || entry.status === 'limit'}
+            <span class="badge">{entry.status === 'warn' ? 'Near limit' : 'Limit'}</span>
+          {/if}
+        </div>
         {#if entry.windows.length === 0}
-          <span>Quota unknown{entry.unknownReason ? ` · ${entry.unknownReason}` : ''}</span>
+          <div class="q-row"><span class="muted">Quota unknown{entry.unknownReason ? ` · ${entry.unknownReason}` : ''}</span></div>
         {/if}
         {#each entry.windows as window (window.id)}
           {@const label = windowLabel(window.id, window.windowMinutes)}
-          <span>{label} {Math.round(window.usedPercent)}%</span>
-          <meter min="0" max="100" value={window.usedPercent} aria-label={`${AGENT_LABEL[entry.agent]} ${label} used`}></meter>
-          {#if window.resetsAt !== undefined && Number.isFinite(window.resetsAt) && Math.abs(window.resetsAt) <= 8.64e15}
-            <span title="Reset time">↻{resetTime.format(window.resetsAt)}</span>
-          {/if}
+          <div class="q-row">
+            <span class="win-label">{label}</span>
+            <span class="win-pct">{Math.round(window.usedPercent)}%</span>
+            <meter min="0" max="100" value={window.usedPercent} aria-label={`${AGENT_LABEL[entry.agent]} ${label} used`}></meter>
+            {#if window.resetsAt !== undefined && Number.isFinite(window.resetsAt) && Math.abs(window.resetsAt) <= 8.64e15}
+              <span class="reset" title="Reset time">↻{resetTime.format(window.resetsAt)}</span>
+            {/if}
+          </div>
           {@const pace = forecast(window.id, window.usedPercent, window.resetsAt, window.windowMinutes, $now)}
           {#if pace}
-            <span class="pace" title="Estimate from this window's pace so far">on pace to hit the limit about {resetTime.format(pace.limitAt)}</span>
+            <div class="q-row pace" title="Estimate from this window's pace so far">on pace to hit the limit about {resetTime.format(pace.limitAt)}</div>
           {/if}
         {/each}
-        {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
-          <span>{(entry.sessionCostUsd?.length ?? 0) > 1 ? `${$sessions[cost.sessionId]?.name ?? 'Session'}: ` : ''}{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
-        {/each}
-        {#each entry.tokens ?? [] as tokens (tokens.sessionId)}
-          <span title={$sessions[tokens.sessionId]?.name}>{(entry.tokens?.length ?? 0) > 1 ? `${$sessions[tokens.sessionId]?.name ?? 'Session'}: ` : ''}{count.format(tokens.input)} input · {count.format(tokens.cached)} cached · {count.format(tokens.output)} output tokens{entry.agent === 'claude' ? ' (latest request)' : ''}{#if tokens.input + tokens.cached > 0} · {Math.round(tokens.cached / (tokens.input + tokens.cached) * 100)}% from cache{/if}</span>
-        {/each}
+        {#if (entry.sessionCostUsd?.length ?? 0) > 0 || (entry.tokens?.length ?? 0) > 0}
+          <details class="q-usage">
+            <summary>Usage{#if totalCost(entry) > 0} · {dollars.format(totalCost(entry))}{/if}{#if cacheShare(entry) !== undefined} · {cacheShare(entry)}% from cache{/if}</summary>
+            {#each entry.sessionCostUsd ?? [] as cost (cost.sessionId)}
+              <span>{(entry.sessionCostUsd?.length ?? 0) > 1 ? `${$sessions[cost.sessionId]?.name ?? 'Session'}: ` : ''}{dollars.format(cost.usd)} ({entry.agent === 'agy' ? 'list-price estimate' : "Claude's estimate"})</span>
+            {/each}
+            {#each entry.tokens ?? [] as tokens (tokens.sessionId)}
+              <span title={$sessions[tokens.sessionId]?.name}>{(entry.tokens?.length ?? 0) > 1 ? `${$sessions[tokens.sessionId]?.name ?? 'Session'}: ` : ''}{count.format(tokens.input)} input · {count.format(tokens.cached)} cached · {count.format(tokens.output)} output tokens{entry.agent === 'claude' ? ' (latest request)' : ''}{#if tokens.input + tokens.cached > 0} · {Math.round(tokens.cached / (tokens.input + tokens.cached) * 100)}% from cache{/if}</span>
+            {/each}
+          </details>
+        {/if}
         {#if entry.source !== 'none'}
-          <small>{source[entry.source]}{age(entry.observedAt, $now)}</small>
+          <small class="q-source">{source[entry.source]}{age(entry.observedAt, $now)}</small>
         {/if}
         {#if entry.agent === 'agy' && refreshSession}
-          <button type="button" disabled={refreshing} onclick={refresh}>
-            {refreshing ? 'Refreshing Antigravity quota…' : 'Refresh Antigravity quota'}
-          </button>
-          {#if refreshError}<span>{refreshError}</span>{/if}
+          <div class="q-row">
+            <button type="button" class="quiet" disabled={refreshing} onclick={refresh}>
+              {refreshing ? 'Refreshing Antigravity quota…' : 'Refresh Antigravity quota'}
+            </button>
+            {#if refreshError}<span>{refreshError}</span>{/if}
+          </div>
         {/if}
       </div>
     {/each}
@@ -123,9 +144,38 @@
 </div>
 
 <style>
-  .quota-strip { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.25rem 0.875rem; }
-  .quota-strip > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .quota-strip meter { inline-size: 3rem; }
-  .pace { font-style: italic; }
-  .warn, .limit { border-block-end: 2px solid currentColor; }
+  .quota-strip {
+    display: flex; align-items: flex-start; gap: var(--sb-space-2); padding: var(--sb-space-2) var(--sb-space-4);
+    background: var(--sb-bg); border-bottom: 1px solid var(--sb-border); overflow-x: auto;
+  }
+  .q {
+    display: grid; align-content: start; gap: 3px; inline-size: 17.5rem; flex: none;
+    padding: var(--sb-space-2) var(--sb-space-3); background: var(--sb-surface);
+    border: 1px solid var(--sb-border); border-radius: var(--sb-radius);
+  }
+  .q.warn { border-color: color-mix(in srgb, var(--sb-state-needs) 55%, var(--sb-border)); }
+  .q.limit { border-color: color-mix(in srgb, var(--sb-state-error) 65%, var(--sb-border)); }
+  .q-head { display: flex; align-items: baseline; gap: var(--sb-space-2); flex-wrap: wrap; }
+  .q-head strong { display: inline-flex; align-items: center; gap: .45rem; font-size: var(--sb-text-sm); }
+  .q-head strong::before {
+    content: ""; inline-size: .55rem; block-size: .55rem; border-radius: 50%; background: var(--dot); flex: none;
+  }
+  .q-source { font-size: var(--sb-text-xs); }
+  .badge {
+    padding: 0 .45rem; border-radius: 99px; font-size: var(--sb-text-xs); font-weight: 700;
+    border: 1px solid currentColor;
+  }
+  .warn .badge { color: var(--sb-state-needs); }
+  .limit .badge { color: var(--sb-state-error); }
+  .q-row { display: flex; align-items: center; gap: var(--sb-space-2); font-size: var(--sb-text-sm); }
+  .win-label { inline-size: 2.4rem; color: var(--sb-muted); }
+  .win-pct { inline-size: 2.4rem; font-weight: 650; text-align: end; }
+  .q-row meter { flex: 1; min-inline-size: 4rem; }
+  .reset { color: var(--sb-muted); font-size: var(--sb-text-xs); white-space: nowrap; }
+  .pace { color: var(--sb-muted); font-style: italic; font-size: var(--sb-text-xs); }
+  .q-usage { display: grid; gap: 2px; padding-block-start: 3px; border-top: 1px dashed var(--sb-border); color: var(--sb-muted); font-size: var(--sb-text-xs); }
+  .q-usage summary { cursor: pointer; color: var(--sb-fg); font-weight: 560; }
+  .q-usage > span { display: block; padding-inline-start: .9rem; line-height: 1.35; }
+  .warn meter::-webkit-meter-optimum-value, .warn meter::-webkit-meter-suboptimum-value, .warn meter::-webkit-meter-even-less-good-value { background: var(--sb-state-needs); }
+  .limit meter::-webkit-meter-optimum-value, .limit meter::-webkit-meter-suboptimum-value, .limit meter::-webkit-meter-even-less-good-value { background: var(--sb-state-error); }
 </style>

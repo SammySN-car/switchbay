@@ -37,10 +37,12 @@
       </button>
     {/each}
   </nav>
-  {#if onnew}
-    <button type="button" aria-keyshortcuts="Control+Shift+N" onclick={onnew}>New session</button>
-  {/if}
-  {#if onpalette}<button type="button" aria-keyshortcuts="Control+K" onclick={onpalette}>Commands</button>{/if}
-  <button type="button" onclick={() => layout.setScreen('settings')}>Settings</button>
-  <button type="button" onclick={() => layout.setScreen('diagnostics')}>About</button>
+  <div class="actions">
+    {#if onpalette}<button type="button" class="quiet" aria-keyshortcuts="Control+K" onclick={onpalette}>Commands</button>{/if}
+    <button type="button" class="quiet" onclick={() => layout.setScreen('settings')}>Settings</button>
+    <button type="button" class="quiet" onclick={() => layout.setScreen('diagnostics')}>About</button>
+    {#if onnew}
+      <button type="button" class="primary" aria-keyshortcuts="Control+Shift+N" onclick={onnew}>New session</button>
+    {/if}
+  </div>
 </header>

@@ -3,7 +3,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import Main from './routes/Main.svelte';
-  import { createLayoutStore } from './lib/layout/layout';
+  import { createLayoutStore, type Screen } from './lib/layout/layout';
   import { rpc } from './lib/rpc';
   import { loadKeyboard } from './lib/commands/preferences';
   import { setConfig } from './lib/settings/config';
@@ -91,6 +91,13 @@
     const stopTheme = installTheme();
     loadKeyboard();
     const disconnect = isTauri() ? connectFleet() : undefined;
+    if (import.meta.env.DEV) {
+      // Design preview only (see src/dev): jump straight to a screen or a session.
+      const q = new URLSearchParams(location.search);
+      if (q.get('screen')) layout.setScreen(q.get('screen') as Screen);
+      if (q.get('focus')) layout.focusSession(q.get('focus')!);
+      else if (q.get('mode')) layout.setMode(q.get('mode') as 'focus' | 'split' | 'grid');
+    }
     rpc<{ value: unknown }>('ui.state.get', { key: 'layout' })
       .then((r) => {
         if (r.value !== null) layout.restore(r.value);

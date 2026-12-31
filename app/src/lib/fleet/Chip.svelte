@@ -62,12 +62,15 @@
   .chip-wrapper { position: relative; display: inline-flex; }
   .chip {
     font: inherit;
-    background: none;
-    border: none;
-    padding: 0;
+    font-size: var(--sb-text-sm);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border-radius: 99px;
+    padding: 0 0.6rem;
+    min-height: 1.5rem;
     display: inline-flex;
-    gap: 0.35em;
-    align-items: baseline;
+    gap: 0.4em;
+    align-items: center;
     color: var(--sb-state-unknown, inherit);
   }
   .chip.state-starting { color: var(--sb-state-starting, inherit); }

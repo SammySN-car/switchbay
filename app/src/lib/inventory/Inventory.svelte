@@ -223,9 +223,7 @@
 
 <style>
   .controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
-  .notice { border: 1px solid var(--sb-state-needs); padding: .5rem .75rem; margin-block: .5rem; }
-  table { width: 100%; border-collapse: collapse; margin-block: .5rem 1rem; }
-  th, td { padding: .3rem .4rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--sb-muted, GrayText); }
+  .notice { border: 1px solid var(--sb-state-needs); border-radius: var(--sb-radius); background: var(--sb-surface); padding: var(--sb-space-2) var(--sb-space-3); margin-block: var(--sb-space-2); }
   code { word-break: break-all; }
   .meta { color: var(--sb-muted); margin: 0; }
   .matrix td.yes { font-weight: 600; }

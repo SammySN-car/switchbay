@@ -148,8 +148,8 @@
   </details>
 </section>
 <style>
-  label { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding-block: .25rem; overflow-wrap: anywhere; }
+  label { display: flex; justify-content: space-between; align-items: start; gap: var(--sb-space-4); padding-block: var(--sb-space-1); overflow-wrap: anywhere; color: var(--sb-fg); }
   input, textarea { max-width: 55%; }
-  details { padding-block: .35rem; }
-  summary { cursor: pointer; }
+  details { margin-block: var(--sb-space-2); padding: var(--sb-space-2) var(--sb-space-4); background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius); }
+  summary { cursor: pointer; padding-block: var(--sb-space-1); }
 </style>

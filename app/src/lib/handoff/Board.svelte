@@ -274,18 +274,8 @@
 <style>
   .filters {
     display: flex;
-    gap: 1rem;
-    margin-block: 0.5rem;
-  }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-  }
-  th, td {
-    border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    padding: 0.375rem 0.5rem;
-    text-align: left;
-    vertical-align: top;
+    gap: var(--sb-space-3);
+    margin-block: var(--sb-space-2) var(--sb-space-4);
   }
   .actions {
     display: flex;
@@ -298,7 +288,7 @@
     white-space: pre-wrap;
   }
   section[aria-label] {
-    border-top: 1px solid currentColor;
+    border-top: 1px solid var(--sb-border);
     margin-top: 0.75rem;
     padding-top: 0.5rem;
   }

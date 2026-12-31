@@ -178,12 +178,10 @@
 </section>
 
 <style>
-  section, .cards { display: grid; gap: .65rem; }
-  header, .tabs, aside, .filters { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
-  h1 { margin: 0; }
+  section, .cards { display: grid; gap: var(--sb-space-3); }
+  header, .tabs, aside, .filters { display: flex; align-items: center; gap: var(--sb-space-2); flex-wrap: wrap; }
+  header h1 { margin: 0; }
   .tabs { margin-inline-start: auto; }
-  aside { padding: .5rem; border-inline-start: .2rem solid var(--sb-state-needs, #b68200); }
-  label { display: grid; gap: .15rem; }
-  th, td { padding: .4rem .5rem; text-align: start; border-bottom: 1px solid var(--sb-muted, GrayText); }
-  table { border-collapse: collapse; width: 100%; }
+  aside { padding: var(--sb-space-2) var(--sb-space-3); border-inline-start: 3px solid var(--sb-state-needs); background: var(--sb-surface); border-radius: var(--sb-radius-sm); font-size: var(--sb-text-sm); }
+  label { display: grid; gap: 2px; }
 </style>

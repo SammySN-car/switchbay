@@ -194,10 +194,15 @@
 </section>
 
 <style>
-  .profiles { padding: 1rem; max-inline-size: 52rem; }
-  form, article { display: grid; gap: 0.65rem; margin-block: 1rem; padding: 0.8rem; border: 1px solid var(--sb-muted); }
-  label { display: flex; gap: 0.6rem; align-items: center; }
+  .profiles { max-inline-size: 56rem; }
+  form, article {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--sb-space-2); margin-block: var(--sb-space-3);
+    padding: var(--sb-space-4); background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-lg);
+  }
+  form > *, article > h2, article > p, article > ul { flex: 1 1 100%; }
+  article > ul { margin: 0; padding-inline-start: 1.1rem; color: var(--sb-muted); font-size: var(--sb-text-sm); }
+  article > h2 { display: flex; align-items: center; gap: .55rem; }
+  label { display: flex; gap: var(--sb-space-3); align-items: center; }
   input:not([type='checkbox'], [type='color']) { flex: 1; min-inline-size: 4rem; }
-  article button, form button { justify-self: start; }
-  .swatch { display: inline-block; inline-size: 0.85em; block-size: 0.85em; border-radius: 50%; }
+  .swatch { display: inline-block; inline-size: 0.8em; block-size: 0.8em; border-radius: 50%; box-shadow: 0 0 0 2px var(--sb-surface), 0 0 0 3px var(--sb-border-strong); }
 </style>

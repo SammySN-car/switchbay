@@ -151,7 +151,7 @@
     <p>{agent} is waiting for input in its pane.</p>
     <button type="button" onclick={jump}>Answer in pane</button>
   {:else if pending}
-    {#if inputSummary}<p>{inputSummary}</p>{/if}
+    {#if inputSummary}<p class="summary">{inputSummary}</p>{/if}
     {#if approval.reason}<p>{approval.reason}</p>{/if}
     {#if approval.cwd || session?.worktree || session?.branch}
       <p class="muted">{[approval.cwd ?? session?.worktree?.path, session?.branch].filter(Boolean).join(' · ')}</p>
@@ -179,6 +179,8 @@
       {#each offered as action (action.option)}
         {#if action.option !== 'deny_with_message' || !composing}
           <button type="button" aria-keyshortcuts={action.key}
+            class:primary={action.option === 'allow_once'}
+            class:danger={action.option === 'deny' || action.option === 'deny_with_message' || action.option === 'cancel_turn'}
             disabled={!armed || sending || (action.option === 'allow_session' && reviewRequired)}
             onclick={(event) => act(event, action.option)}>
             {action.option === 'allow_session' && allowEdits ? 'Accept edits for this session' : action.label}
@@ -197,14 +199,21 @@
 </article>
 
 <style>
-  article { border: 1px solid var(--sb-muted, GrayText); border-radius: .45rem; padding: .75rem; overflow-wrap: anywhere; }
-  article:focus-within { outline: 2px solid var(--sb-focus, Highlight); outline-offset: -2px; }
-  header, .actions { display: flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; }
-  header { justify-content: space-between; }
-  h3 { font-size: 1rem; margin: 0; }
-  p { margin: .45rem 0; }
-  progress { width: 100%; }
-  pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; }
-  label { display: grid; margin: .5rem 0; }
-  .muted { color: var(--sb-muted, GrayText); }
+  article {
+    background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-lg);
+    padding: var(--sb-space-4); overflow-wrap: anywhere; box-shadow: var(--sb-shadow);
+  }
+  article:focus-within { border-color: var(--sb-accent); outline: 2px solid var(--sb-focus, Highlight); outline-offset: 1px; }
+  header, .actions { display: flex; align-items: baseline; gap: var(--sb-space-2); flex-wrap: wrap; }
+  header { justify-content: space-between; margin-bottom: var(--sb-space-2); }
+  header > span { font-family: var(--sb-mono); color: var(--sb-state-needs); font-size: var(--sb-text-sm); }
+  h3 { font-size: var(--sb-text-lg); margin: 0; }
+  h3 button { background: transparent; border-color: transparent; padding: 0; min-height: 0; font: inherit; font-weight: 650; text-align: start; }
+  h3 button:hover:not(:disabled) { background: transparent; color: var(--sb-accent); }
+  p { margin: var(--sb-space-2) 0; }
+  .summary { font-family: var(--sb-mono); font-size: var(--sb-text-sm); padding: var(--sb-space-2) var(--sb-space-3); background: var(--sb-bg); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-sm); }
+  progress { width: 100%; margin-block: var(--sb-space-2); }
+  .actions { margin-top: var(--sb-space-3); }
+  label { display: grid; margin: var(--sb-space-2) 0; }
+  .muted { color: var(--sb-muted); font-size: var(--sb-text-sm); }
 </style>

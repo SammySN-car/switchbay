@@ -58,7 +58,7 @@
   }
 </script>
 
-<article class="fleet-card" aria-label={session.name}>
+<article class="fleet-card state-{session.state.state}" aria-label={session.name}>
   <div class="card-header">
     <button class="card-title" type="button" aria-label={sessionName}
       aria-pressed={$layout.split.includes(session.sessionId)}
@@ -81,8 +81,7 @@
     </p>
   {/if}
   <div class="usage">
-    <span style:border-inline-start={account ? `3px solid ${account.color}` : undefined}
-      style:padding-inline-start={account ? '0.35rem' : undefined}>{profile}</span>
+    <span class="account" style:--dot={account?.color ?? 'var(--sb-border-strong)'}>{profile}</span>
     {#if quotaWindow}
       <meter min="0" max="100" value={quotaValue} aria-label={quotaWindow.id + ' quota used'}></meter>
       <span title={quota?.source}>{Math.round(quotaWindow.usedPercent)}%</span>
@@ -97,18 +96,33 @@
 
 <style>
   .fleet-card {
-    display: grid;
-    gap: 0.35rem;
-    min-width: 0;
-    padding: 0.65rem;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    border-radius: 0.45rem;
+    --edge: var(--sb-border-strong);
+    display: grid; align-content: start; gap: 0.4rem; min-width: 0; padding: var(--sb-space-3) var(--sb-space-3) var(--sb-space-3) calc(var(--sb-space-3) + 3px);
+    position: relative; background: var(--sb-surface); border: 1px solid var(--sb-border); border-radius: var(--sb-radius-lg);
+    transition: border-color var(--sb-ease), box-shadow var(--sb-ease), background var(--sb-ease);
   }
-  .card-header, .usage { display: flex; align-items: baseline; gap: 0.4rem; justify-content: space-between; }
-  .card-title { font: inherit; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-title[aria-pressed="true"] { outline: 2px solid var(--sb-focus, Highlight); }
+  .fleet-card::before { content: ""; position: absolute; inset: 10px auto 10px 0; inline-size: 3px; border-radius: 0 3px 3px 0; background: var(--edge); }
+  .fleet-card:hover { border-color: var(--sb-border-strong); background: color-mix(in srgb, var(--sb-surface) 70%, var(--sb-surface-2)); }
+  .fleet-card.state-needsYou { --edge: var(--sb-state-needs); border-color: color-mix(in srgb, var(--sb-state-needs) 45%, var(--sb-border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--sb-state-needs) 18%, transparent); }
+  .fleet-card.state-working { --edge: var(--sb-state-working); }
+  .fleet-card.state-done { --edge: var(--sb-state-done); }
+  .fleet-card.state-error { --edge: var(--sb-state-error); border-color: color-mix(in srgb, var(--sb-state-error) 45%, var(--sb-border)); }
+  .fleet-card.state-exited { opacity: .72; }
+  .card-header, .usage { display: flex; align-items: baseline; gap: 0.5rem; justify-content: space-between; }
+  .card-header > span { color: var(--sb-muted); font-size: var(--sb-text-xs); white-space: nowrap; }
+  .card-title {
+    font: inherit; font-weight: 650; font-size: var(--sb-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: transparent; border-color: transparent; padding: 0; min-height: 0; text-align: start;
+  }
+  .card-title:hover:not(:disabled) { background: transparent; color: var(--sb-accent); }
+  .card-title[aria-pressed="true"] { outline: 2px solid var(--sb-focus, Highlight); outline-offset: 3px; color: var(--sb-fg); }
   .fleet-card p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .location, .branch, .usage { font-size: 0.85em; }
-  .worktree { margin-inline-start: 0.25rem; }
+  .summary { color: var(--sb-fg); font-size: var(--sb-text-sm); }
+  .location, .branch { color: var(--sb-muted); font-size: var(--sb-text-xs); font-family: var(--sb-mono); }
+  .usage { font-size: var(--sb-text-xs); color: var(--sb-muted); padding-block-start: var(--sb-space-2); border-top: 1px solid var(--sb-border); }
+  .usage > span:first-child { color: var(--sb-fg); font-weight: 560; }
+  .account { display: inline-flex; align-items: center; gap: .4rem; }
+  .account::before { content: ""; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--dot); }
+  .worktree { margin-inline-start: 0.25rem; padding: 0 .35rem; border: 1px solid var(--sb-border-strong); border-radius: 99px; font-family: var(--sb-font); }
   meter { flex: 1; min-width: 1.5rem; }
 </style>
