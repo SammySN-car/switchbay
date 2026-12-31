@@ -7,7 +7,7 @@ use super::form::{input, item, select};
 use super::parts::{Look, button, enabled, icon_button, muted, trouble};
 use super::{Page, icons, tile};
 use crate::app::App;
-use crate::model::span;
+use crate::model::ago;
 use crate::theme::{BODY, LABEL, TITLE};
 use crate::timeline::{KINDS, Log, SEARCH, kind_label};
 
@@ -89,10 +89,7 @@ pub fn view(app: &App, log: &Log, page: &Page) -> El {
 
 fn event(e: &TimelineEvent, page: &Page) -> El {
     let t = &page.t;
-    let ago = match span(page.now - e.at).as_str() {
-        "now" => "just now".to_owned(),
-        span => format!("{span} ago"),
-    };
+    let ago = ago(page.now - e.at);
     col()
         .key(format!("event-{}", e.event_id))
         .w_full()

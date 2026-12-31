@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::daemon::Stream;
+use crate::inventory::Stock;
 use crate::model::Model;
 use crate::pane::{Mode, Pane};
 
@@ -20,8 +21,106 @@ pub fn model(now: i64) -> Model {
         agents: parse(agents()),
         handoffs: parse(handoffs(now)),
         panes: panes(),
+        config: config(),
+        config_path: Some(r"C:\Users\sam\AppData\Local\Switchbay\config.toml".into()),
+        info: info(now),
         ..Model::default()
     }
+}
+
+/// The daemon's settings as they are before a person changes any.
+pub fn config() -> Value {
+    serde_json::to_value(sb_config::SwitchbayConfig::default()).expect("settings")
+}
+
+fn info(now: i64) -> Value {
+    json!({
+        "daemonVersion": "0.1.0", "protocolVersion": 1, "pid": 4242,
+        "startedAt": now - 95 * MINUTE, "dataDir": r"C:\Users\sam\AppData\Local\Switchbay",
+        "logDir": r"C:\Users\sam\AppData\Local\Switchbay\logs",
+        "dbPath": r"C:\Users\sam\AppData\Local\Switchbay\switchbay.db",
+        "liveSessions": 7, "clients": 1, "pipe": r"\\.\pipe\switchbay-S-1-5-21-1",
+        "consoleHost": "OpenConsole 1.25.261109001",
+        "checks": { "SC-H01": "pass", "SC-H02": "pass", "SC-C11": "fallback" },
+    })
+}
+
+/// What the last scan of the agents found.
+pub fn stock(now: i64) -> Stock {
+    let shared =
+        |notes: Value, readers: Value| json!({ "visibleTo": readers, "visibleNote": notes });
+    let rules = json!({
+        "kind": "instruction_file", "name": "AGENTS.md", "scope": "project",
+        "path": r"C:\work\switchbay\AGENTS.md", "origin": "file",
+        "details": shared(
+            json!({ "gemini": "Only when context.fileName lists it" }),
+            json!({ "claude": "no", "codex": "yes", "gemini": "conditional", "agy": "yes" }),
+        ),
+    });
+    let skill = json!({
+        "kind": "skill", "name": "review-notes", "scope": "user",
+        "path": r"C:\Users\sam\.agents\skills\review-notes\SKILL.md", "origin": "file",
+        "details": shared(
+            json!({}),
+            json!({ "claude": "no", "codex": "yes", "gemini": "yes", "agy": "yes" }),
+        ),
+    });
+    let server = |name: &str, status: &str, command: &str| {
+        json!({
+            "kind": "mcp_server", "name": name, "scope": "user", "status": status,
+            "origin": "claude mcp list", "details": { "command": command },
+        })
+    };
+    let of = |agent: &str, items: Value, errors: Value| {
+        json!({
+            "snapshotId": format!("inv_{agent}"), "agent": agent, "profileId": "prf_default",
+            "repoPath": r"C:\work\switchbay", "takenAt": now - 4 * MINUTE, "items": items,
+            "errors": errors,
+        })
+    };
+    let hook = json!({
+        "kind": "hook", "name": "PreToolUse", "scope": "project", "enabled": true,
+        "origin": ".claude/settings.json", "details": { "command": "cargo fmt --check", "count": 2 },
+    });
+    let claude = json!([
+        server(
+            "github",
+            "connected",
+            "npx -y @modelcontextprotocol/server-github"
+        ),
+        server("postgres", "needs sign-in", "postgres-mcp --read-only"),
+        hook,
+    ]);
+    let failed = json!([{ "origin": "gemini mcp list", "message": "The command took too long." }]);
+    Stock {
+        snapshots: parse(json!([
+            of("claude", claude, json!([])),
+            of("codex", json!([&rules, &skill]), json!([])),
+            of("gemini", json!([&rules, &skill]), failed),
+            of("agy", json!([&rules]), json!([])),
+        ])),
+        ..Stock::default()
+    }
+}
+
+/// How the agents of a profile are signed in.
+pub fn signed() -> Vec<sb_protocol::AuthStatus> {
+    parse(json!([
+        { "agent": "claude", "state": "signed_in", "method": "claude.ai" },
+        { "agent": "codex", "state": "signed_out" },
+        { "agent": "gemini", "state": "unknown", "note": "Gemini CLI has no command that tells." },
+    ]))
+}
+
+pub fn footprints(now: i64) -> Vec<sb_protocol::FootprintResult> {
+    parse(json!([{
+        "checkId": "fpc_1", "profileId": "prf_default", "at": now - 12 * MINUTE,
+        "baselineAt": now - 95 * MINUTE, "verdict": "pass", "filesChecked": 38,
+        "changes": [{
+            "path": r"C:\Users\sam\.codex\config.toml", "change": "modified",
+            "attribution": "agent_or_user",
+        }],
+    }]))
 }
 
 fn agents() -> Value {

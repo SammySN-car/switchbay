@@ -65,7 +65,10 @@ pub fn view(app: &App, page: &Page) -> El {
             .gap(16.0)
             .center_y()
             .child(text(name).font(BODY).color(t.text).grow(1.0).truncate())
-            .children(chord_of(action).map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+            .children(
+                chord_of(&app.prefs.keys, action)
+                    .map(|c| text(c).font(BODY).color(t.muted).nowrap()),
+            );
         if here { line.fill(t.surface_2) } else { line }
     });
     floating(page)

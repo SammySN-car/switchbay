@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 rune = { workspace = true }
+sb-config = { path = "../../crates/sb-config" }
 sb-protocol = { path = "../../crates/sb-protocol" }
 sb-vt = { path = "../../crates/sb-vt" }
 serde = { workspace = true }

@@ -5,7 +5,7 @@ use sb_protocol::NoticeLevel;
 
 use super::form::switch;
 use super::parts::{Look, button, icon_button};
-use super::{Page, handoff, icons, launch, palette};
+use super::{Page, accounts, handoff, icons, launch, palette, presets};
 use crate::app::{App, Dialog, Notice};
 use crate::theme::{BODY, CONTROL, PANEL, TITLE, Theme};
 
@@ -14,6 +14,8 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
     let (title, detail, yes) = match dialog {
         Dialog::Launch => return over(page, launch::view(app, page)),
         Dialog::Palette => return over(page, palette::view(app, page)),
+        Dialog::Profile => return over(page, accounts::form(app, page)),
+        Dialog::Preset => return over(page, presets::form(app, page)),
         Dialog::Handoff => return over(page, handoff::view(app, page)),
         Dialog::Chain(chain) => return over(page, handoff::chain(app, chain, page)),
         Dialog::Package { text } => return over(page, handoff::package(text, page)),
@@ -52,6 +54,28 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
                 .to_owned(),
             "Delete package",
         ),
+        Dialog::RemoveProfile { profile } => {
+            let name = app.model.profile(profile).map_or("", |p| p.name.as_str());
+            (
+                format!("Remove {name}?"),
+                "Its settings folders and sign-ins stay on disk. Sessions that use it keep running."
+                    .to_owned(),
+                "Remove profile",
+            )
+        }
+        Dialog::RemovePreset { preset } => (
+            format!("Remove {preset}?"),
+            "Sessions that already run it keep running.".to_owned(),
+            "Remove preset",
+        ),
+        Dialog::CheckServers => (
+            "Start every MCP server?".to_owned(),
+            "Claude Code, Gemini CLI and Antigravity CLI start each server you configured and \
+             connect to the remote ones, to see whether they answer. Codex CLI contacts its plugin \
+             marketplaces."
+                .to_owned(),
+            "Start and check",
+        ),
         Dialog::Paste { text, .. } => (
             "Paste this much text?".to_owned(),
             format!(
@@ -75,7 +99,13 @@ pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
     let mut no = button(&page.t, "dialog-no", "Cancel", &Look::Secondary, cancel);
     let mut go = button(&page.t, "dialog-yes", yes, &Look::Primary, App::confirm);
     // Enter should not end or delete anything by accident.
-    if matches!(dialog, Dialog::Stop { .. } | Dialog::DeletePackage { .. }) {
+    if matches!(
+        dialog,
+        Dialog::Stop { .. }
+            | Dialog::DeletePackage { .. }
+            | Dialog::RemoveProfile { .. }
+            | Dialog::RemovePreset { .. }
+    ) {
         no = no.autofocus();
     } else {
         go = go.autofocus();

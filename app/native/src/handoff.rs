@@ -1,6 +1,5 @@
 //! Moving a task from one agent to another, and what became of it.
 
-use rune::Tx;
 use sb_protocol::{
     AgentId, AgentInfo, AgentSupport, Handoff, HandoffChainResult, HandoffGetResult,
     HandoffLaunchResult, HandoffPreviewResult, HandoffReason, HandoffResult,
@@ -21,6 +20,7 @@ const SUMMARY: &str = "Please write a handoff summary for another coding agent w
 const UNKNOWN_USE: f64 = 80.0;
 
 /// The handoff being prepared.
+#[allow(clippy::struct_excessive_bools)] // Each is a switch or a wait of its own.
 pub struct Handing {
     pub source: String,
     pub reason: HandoffReason,
@@ -333,7 +333,7 @@ impl App {
         if let Some(form) = form {
             let had = form.draft.as_ref().is_some_and(|d| d.summary_captured);
             arrived = handoff.summary_captured && !had;
-            form.error = handoff.error.clone();
+            form.error.clone_from(&handoff.error);
             form.draft = Some(handoff.clone());
         }
         self.model.put_handoff(handoff);

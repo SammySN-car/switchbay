@@ -142,6 +142,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .label(name.to_owned())
         .focus_group()
         .self_start()
+        .flex_wrap()
         .gap(2.0)
         .padding(2.0)
         .radius(CONTROL)

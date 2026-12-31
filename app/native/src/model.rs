@@ -29,6 +29,10 @@ pub struct Model {
     pub handoffs: Vec<Handoff>,
     /// The daemon's settings by their dotted path in `config.toml`.
     pub config: Value,
+    /// The file those settings are in.
+    pub config_path: Option<String>,
+    /// All that `daemon.info` says.
+    pub info: Value,
     /// Why there is no daemon, in its client's own words.
     pub trouble: Option<String>,
     pub panes: HashMap<String, Pane>,
@@ -104,7 +108,8 @@ impl Model {
     pub fn load(&mut self, method: &str, result: Value) {
         match method {
             "daemon.info" => {
-                if let Some(info) = read::<DaemonInfoResult>(result) {
+                if let Some(info) = read::<DaemonInfoResult>(result.clone()) {
+                    self.info = result;
                     self.daemon = Some(format!("Daemon {}", info.daemon_version));
                 }
             }
@@ -139,8 +144,9 @@ impl Model {
                 }
             }
             "config.get" => {
-                if let Some(ConfigResult { config, .. }) = read(result) {
+                if let Some(ConfigResult { config, path }) = read(result) {
                     self.config = config;
+                    self.config_path = path;
                 }
             }
             _ => {}
@@ -382,6 +388,14 @@ pub fn span(ms: i64) -> String {
 }
 
 /// What an agent asks for, and the exact thing it asks about.
+/// How long ago something was.
+pub fn ago(ms: i64) -> String {
+    match span(ms).as_str() {
+        "now" => "just now".into(),
+        span => format!("{span} ago"),
+    }
+}
+
 pub fn request_line(approval: &Approval) -> (String, Option<&str>) {
     let agent = agent_label(approval.agent);
     let ask = match approval.kind {

@@ -9,7 +9,7 @@ use super::parts::{Look, button, enabled};
 use super::{Page, sheet, tile};
 use crate::app::App;
 use crate::approvals::History;
-use crate::model::{agent_label, request_line, span};
+use crate::model::{agent_label, ago, request_line};
 use crate::theme::{BODY, LABEL, MONO};
 
 const AGENTS: [AgentId; 5] = [
@@ -134,10 +134,7 @@ fn entry(app: &App, approval: &Approval, page: &Page) -> El {
     let (ask, subject) = request_line(approval);
     let session = app.model.session(&approval.session_id);
     let since = approval.resolved_at.unwrap_or(approval.created_at);
-    let ago = match span(page.now - since).as_str() {
-        "now" => "just now".to_owned(),
-        span => format!("{span} ago"),
-    };
+    let ago = ago(page.now - since);
     let from = [Some(ask), session.map(|s| s.name.clone()), Some(ago)];
     let from: Vec<_> = from.into_iter().flatten().collect();
     let message = approval.message.clone();

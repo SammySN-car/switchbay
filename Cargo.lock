@@ -4984,6 +4984,7 @@ name = "switchbay-native"
 version = "0.2.0"
 dependencies = [
  "rune",
+ "sb-config",
  "sb-ipc",
  "sb-protocol",
  "sb-vt",

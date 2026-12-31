@@ -166,7 +166,7 @@ fn screen(s: &SessionSummary, pane: &Pane, t: &Theme, metrics: Metrics) -> El {
 fn key(app: &mut App, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
     app.turn_to(id);
     let chord = keys::chord(event).filter(|chord| !app.model.passes_through(chord));
-    if let Some(action) = chord.and_then(|chord| for_chord(&chord, true)) {
+    if let Some(action) = chord.and_then(|chord| for_chord(&app.prefs.keys, &chord, true)) {
         app.run_in(action, id, tx);
         return true;
     }

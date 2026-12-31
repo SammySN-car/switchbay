@@ -10,13 +10,19 @@ use sb_protocol::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::accounts::Accounts;
 use crate::approvals::{Desk, request_key};
+use crate::commands::Action;
 use crate::daemon::{Answer, Ask, Failure, Link, Stream};
+use crate::diagnostics::Checkup;
 use crate::handoff::{Handing, Which};
+use crate::inventory::Stock;
 use crate::launch::Launch;
 use crate::model::Model;
 use crate::pane::{Feed, Find, Mode, Pane};
-use crate::theme::Choice;
+use crate::prefs::Prefs;
+use crate::presets::PresetForm;
+use crate::settings::{Draft, Tab};
 use crate::timeline::Log;
 
 /// What the daemon serves one connection, less room for the session a person opens.
@@ -35,6 +41,8 @@ pub enum Screen {
     Fleet,
     Inbox,
     Handoffs,
+    Inventory,
+    Settings(Tab),
     Session(String),
 }
 
@@ -71,13 +79,23 @@ pub enum Dialog {
     DeletePackage {
         handoff: String,
     },
+    Profile,
+    RemoveProfile {
+        profile: String,
+    },
+    Preset,
+    RemovePreset {
+        preset: String,
+    },
+    /// Scans the inventory again, this time starting every configured server.
+    CheckServers,
 }
 
 #[derive(Default)]
 pub struct App {
     pub model: Model,
     pub screen: Screen,
-    pub theme: Choice,
+    pub prefs: Prefs,
     /// The sidebar, opened over the page in a window too narrow to keep it beside the page.
     pub nav_open: bool,
     pub notice: Option<Notice>,
@@ -99,6 +117,13 @@ pub struct App {
     pub banners: Vec<DaemonNoticeNotification>,
     /// Runs a person decided not to bring back, by session and run.
     pub let_go: HashSet<String>,
+    pub stock: Stock,
+    pub draft: Draft,
+    /// The command whose shortcut is being chosen.
+    pub recording: Option<Action>,
+    pub accounts: Accounts,
+    pub preset: PresetForm,
+    pub checkup: Checkup,
     /// The marked line in the command palette.
     pub pick: usize,
     /// Points added to the terminal's font size setting.
@@ -166,7 +191,9 @@ impl App {
         self.screen = screen;
         self.nav_open = false;
         self.menu = None;
+        self.recording = None;
         self.settle();
+        self.arrive();
         if self.screen == Screen::Inbox {
             let first = self
                 .shown_requests(now())
@@ -189,6 +216,19 @@ impl App {
         self.follow_timeline();
         self.tell_focus();
         self.sync();
+    }
+
+    /// Asks for what only the screen just opened shows.
+    fn arrive(&mut self) {
+        match self.screen {
+            Screen::Inventory => self.take_stock(),
+            Screen::Settings(Tab::Profiles) => self.load("profile.list"),
+            Screen::Settings(Tab::Diagnostics) => {
+                self.load("daemon.info");
+                self.list_footprints();
+            }
+            _ => {}
+        }
     }
 
     #[must_use]
@@ -280,6 +320,10 @@ impl App {
         });
     }
 
+    pub fn say(&mut self, text: &str) {
+        self.notify(NoticeLevel::Info, text.into());
+    }
+
     pub fn warn(&mut self, text: String) {
         self.notify(NoticeLevel::Error, text);
     }
@@ -312,6 +356,7 @@ impl App {
         ] {
             self.load(method);
         }
+        self.arrive();
         self.tell_focus();
     }
 
@@ -323,7 +368,12 @@ impl App {
         };
         self.ask(method, params, move |app, answer, _| match answer {
             Ok(result) => {
+                // What a person is still typing on the settings page stays.
+                let refill = method == "config.get" && app.unsaved().is_empty();
                 app.model.load(method, result);
+                if refill {
+                    app.open_settings();
+                }
                 app.settle();
                 app.sync();
             }
@@ -336,6 +386,9 @@ impl App {
         for pane in self.model.panes.values_mut() {
             pane.close();
         }
+        // Their ends would have come over the lost connection.
+        self.checkup.hashing = false;
+        self.stock.scan = None;
         self.model.disconnected(why);
     }
 
@@ -364,10 +417,9 @@ impl App {
                 }
                 return;
             }
-            "timeline.appended" => {
-                self.logged(params);
-                return;
-            }
+            "timeline.appended" => return self.logged(params),
+            "inventory.updated" => return self.scanned(params),
+            "footprint.completed" => return self.footprint_done(),
             _ => self.model.apply(method, params),
         }
         if method.starts_with("approval.") {
@@ -575,6 +627,9 @@ impl App {
             Some(Dialog::DeletePackage { handoff }) => {
                 self.change_handoff("handoff.deletePackage", &handoff);
             }
+            Some(Dialog::RemoveProfile { profile }) => self.remove_profile(&profile),
+            Some(Dialog::RemovePreset { preset }) => self.remove_preset(&preset),
+            Some(Dialog::CheckServers) => self.scan(true),
             _ => {}
         }
     }

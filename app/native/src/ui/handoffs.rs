@@ -8,7 +8,7 @@ use super::parts::{Look, button, icon_button, muted, trouble};
 use super::{Page, icons, sheet, tile};
 use crate::app::{App, Screen};
 use crate::handoff::{Which, reason_label, status_label};
-use crate::model::{agent_label, span};
+use crate::model::{agent_label, ago};
 use crate::theme::{BODY, LABEL, TITLE};
 
 pub fn view(app: &App, page: &Page) -> El {
@@ -61,10 +61,7 @@ fn entry(app: &App, h: &Handoff, page: &Page) -> El {
         .child(party(from))
         .child(icon(&icons::ARROW_RIGHT, 16.0).color(t.muted).a11y_hidden())
         .child(party(to));
-    let ago = match span(page.now - h.launched_at.unwrap_or(h.created_at)).as_str() {
-        "now" => "just now".to_owned(),
-        span => format!("{span} ago"),
-    };
+    let ago = ago(page.now - h.launched_at.unwrap_or(h.created_at));
     let dirty = (h.dirty_count > 0).then(|| format!("{} uncommitted", h.dirty_count));
     let about = [
         Some(reason_label(h.reason).to_owned()),
