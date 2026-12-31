@@ -41,13 +41,12 @@ pub fn view(model: &Model, page: &Page) -> El {
         .grid_columns(&vec![GridTrack::new(0.0, 1.0); cols])
         .gap(GAP)
         .children(placed);
-    let edge = if cols == 1 { 16.0 } else { 24.0 };
     col()
         .key("fleet")
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
-        .px(edge)
+        .px(page.edge)
         .pt(12.0)
         .pb(24.0)
         .gap(20.0)
@@ -266,7 +265,8 @@ fn ended_tile(ended: &[&SessionSummary], page: &Page, cols: usize) -> El {
             .child(quiet(page, span(page.now - s.last_activity_at)))
             .on_press(move |app: &mut App| app.go(Screen::Session(id.clone())))
     });
-    // Rows pad their own hover fill, so the tile gives that much back and text keeps one edge.
+    // Rows pad their own hover fill. The tile gives that back and the columns sit wider apart, so
+    // the text lines up with the tiles above.
     tile(t)
         .key("ended")
         .px(8.0)
@@ -275,7 +275,7 @@ fn ended_tile(ended: &[&SessionSummary], page: &Page, cols: usize) -> El {
         .child(
             el().w_full()
                 .grid_columns(&vec![GridTrack::new(0.0, 1.0); cols])
-                .gaps(4.0, GAP)
+                .gaps(4.0, 2.0 * GAP)
                 .children(rows),
         )
 }

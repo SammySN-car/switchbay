@@ -11,7 +11,6 @@ use crate::theme::{BODY, HEADING, LABEL, MONO};
 
 pub fn view(model: &Model, s: &SessionSummary, page: &Page) -> El {
     let t = &page.t;
-    let edge = if page.width < 560.0 { 16.0 } else { 24.0 };
     let output = match model.terminals.get(&s.session_id) {
         Some(parser) => term::view(parser.screen(), t, page.metrics),
         None => text("This session has ended.").font(BODY).color(t.muted),
@@ -33,9 +32,9 @@ pub fn view(model: &Model, s: &SessionSummary, page: &Page) -> El {
     col()
         .w_full()
         .h_full()
-        .px(edge)
+        .px(page.edge)
         .pt(12.0)
-        .pb(edge)
+        .pb(page.edge)
         .gap(16.0)
         .child(header(model, s, page))
         .child(terminal)

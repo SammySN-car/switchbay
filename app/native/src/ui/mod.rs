@@ -28,6 +28,8 @@ struct Page {
     now: i64,
     /// Width left for the screen itself.
     width: f32,
+    /// The margin the title bar and the screen share.
+    edge: f32,
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
@@ -51,6 +53,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         metrics: Metrics::new(cx.env().scale),
         now,
         width: cx.window_width() - beside,
+        edge: if wide { 24.0 } else { 16.0 },
     };
     let open = match &app.screen {
         Screen::Session(id) => app.model.session(id),
@@ -72,7 +75,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     };
 
     let insets = cx.chrome_insets();
-    let bar = title_bar(&t, wide, insets.leading, insets.trailing);
+    let bar = title_bar(&page, wide, insets.leading, insets.trailing);
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if wide {
         body = body.child(sidebar::view(app, &page).w(SIDEBAR));
@@ -90,7 +93,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     root.child(drawer(&t, sidebar::view(app, &page), cx.window_height()))
 }
 
-fn title_bar(t: &Theme, wide: bool, leading: f32, trailing: f32) -> El {
+fn title_bar(page: &Page, wide: bool, leading: f32, trailing: f32) -> El {
+    let t = &page.t;
     let name = text("Switchbay").font(LABEL).color(t.text).nowrap();
     let mut left = row().gap(8.0).center_y();
     let mut right = row().gap(8.0).center_y();
@@ -109,14 +113,13 @@ fn title_bar(t: &Theme, wide: bool, leading: f32, trailing: f32) -> El {
     }
     // The commands and new-session actions arrive with those screens.
     right = right.child(button(t, "new-session", "New session", &Look::Secondary));
-    let edge = if wide { 24.0 } else { 16.0 };
     row()
         .key("title-bar")
         .role("banner")
         .w_full()
         .h(BAR)
-        .pl(leading.max(if wide { 24.0 } else { 8.0 }))
-        .pr(trailing.max(edge))
+        .pl(leading.max(if wide { page.edge } else { 8.0 }))
+        .pr(trailing.max(page.edge))
         .center_y()
         .justify_between()
         .window_drag()
