@@ -4,7 +4,16 @@
 
 It adds no AI of its own. It never calls a vendor API and never touches your logins. It only uses each agent's official hooks, plugins, settings flags and documented interfaces.
 
-> **Status: v0.1, pre-release.** The code builds and the automated suite passes (350+ tests), but there is **no published installer yet** and the manual release checklist ([docs/release-checklist.md](docs/release-checklist.md)) is not finished. Expect rough edges. For now, [build it from source](#build-from-source).
+> **Status: v0.1.0, the first release.** The Windows installer is on the [Releases page](https://github.com/SammySN-car/switchbay/releases). The automated suite passes (500+ tests: 380 Rust, 146 UI), but the manual release checklist ([docs/release-checklist.md](docs/release-checklist.md)) is not finished, so expect rough edges. You can also [build it from source](#build-from-source).
+
+## Install
+
+1. Download `Switchbay_0.1.0_x64-setup.exe` from the [latest release](https://github.com/SammySN-car/switchbay/releases/latest).
+2. [Verify it](#verifying-a-release) (SHA-256 and attestation). Windows may warn because the installer is not Authenticode-signed yet.
+3. Run it. It installs for your user only, needs no administrator rights, and puts Switchbay in the Start menu. Your agents' logins stay where they are.
+4. Install the agent CLIs you want to use; Switchbay finds them. Uninstalling keeps your data unless you tick the box to delete it.
+
+Switchbay checks this repository's Releases page for updates (on by default; turn it off in Settings, Updates) and verifies each update's signature before installing.
 
 ## What it does
 
@@ -15,7 +24,9 @@ It adds no AI of its own. It never calls a vendor API and never touches your log
 | **One approval inbox** | Where the agent exposes an official approval channel (Claude Code hooks, the Codex app-server), you can allow or deny from the inbox. Where it does not (Antigravity, Gemini, generic CLIs), you get an alert that jumps to the pane. Approvals always need a human click: Switchbay never auto-approves and never passes bypass flags. |
 | **See your quota** | A strip shows the usage numbers each vendor itself reports (Claude statusline, Codex rate limits, Antigravity usage), each labelled with its source. Nothing is guessed. |
 | **Hand off between agents** | When a limit hits, Switchbay writes a `HANDOFF.md` package (last message, git status, diff stat, branch, commit) into the worktree and starts the next agent on it. You can resume the original session afterwards. |
+| **Free chat windows** | **Open Claude chat** and **Open ChatGPT chat** open the websites in their own sign-in windows, with your own accounts and nothing shared with the agents. **Copy project context for chat** puts a redacted snapshot of the git-tracked files (small, standard or large) on the clipboard so you can paste it into either chat. Both are optional pages you open yourself. |
 | **Profiles and worktrees** | Run separate accounts you own (work and personal) side by side through each CLI's own config-dir variable (Claude Code, Codex, Gemini CLI; Antigravity CLI through Google Application Default Credentials), see whether each is signed in, and start sessions in fresh git worktrees. |
+| **Easy on the eyes** | A black-and-gold dark theme, plus light and high-contrast themes. Settings use plain titles, hints and units, and every screen works from the keyboard (Tab shows a visible focus, and a Skip to content link jumps past the sidebar). |
 | **Zero footprint** | A built-in check hashes the agents' config files before and after sessions and reports anything Switchbay changed. The answer should be "0 changes". |
 
 ## Supported agents

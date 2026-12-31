@@ -67,6 +67,9 @@ jobs:
         run: ./scripts/fetch-conpty.ps1
       - name: Workspace and UI checks
         id: tests
+        env:
+          # Hosted runners run elevated and the daemon refuses that; debug builds only (same as ci.yml).
+          SWITCHBAY_TEST_ALLOW_ELEVATED: "1"
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --check
@@ -77,6 +80,9 @@ jobs:
           ./scripts/test-nsis-uninstall.ps1
       - name: Workspace tests in Git Bash
         shell: bash
+        env:
+          # Hosted runners run elevated and the daemon refuses that; debug builds only (same as ci.yml).
+          SWITCHBAY_TEST_ALLOW_ELEVATED: "1"
         run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
       - name: Build the daemon and helper executables
         id: build_helpers
