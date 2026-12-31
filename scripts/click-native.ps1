@@ -1,9 +1,11 @@
-# Opens the native window for real and presses it with real mouse input, which the in-process
-# tests cannot do. Saves a screenshot before and after each press and fails if nothing changed.
+# Opens the native window for real and uses it with real mouse and keyboard input, which the
+# in-process tests cannot do. First with sample sessions, then with a daemon of its own: it starts
+# a command prompt from the form and types a command into it. Needs a build with debug assertions
+# and the daemon's payload beside it. Everything the daemon writes goes to a temporary folder.
 param([Parameter(Mandatory)] [string] $Exe, [Parameter(Mandatory)] [string] $Shots)
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -53,22 +55,34 @@ function Invoke-Press([IntPtr] $Window, [double] $X, [double] $Y) {
     Start-Sleep -Milliseconds 900
 }
 
-$app = Start-Process $Exe -ArgumentList '--scene', 'fleet-dark' -PassThru
-try {
+function Open-Window([string[]] $Arguments) {
+    $start = @{ FilePath = $Exe; PassThru = $true }
+    if ($Arguments) { $start.ArgumentList = $Arguments }
+    $app = Start-Process @start
     for ($i = 0; $i -lt 60 -and $app.MainWindowTitle -ne 'Switchbay'; $i++) {
         Start-Sleep -Milliseconds 500
         $app.Refresh()
     }
-    $window = $app.MainWindowHandle
     Write-Host "title=$($app.MainWindowTitle) responding=$($app.Responding)"
-    [Native]::SetForegroundWindow($window) | Out-Null
+    [Native]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
     Start-Sleep -Seconds 2
+    $app
+}
+
+function Send-Keys([string] $Keys) {
+    [Windows.Forms.SendKeys]::SendWait($Keys)
+    Start-Sleep -Milliseconds 700
+}
+
+$app = Open-Window '--scene', 'fleet-dark'
+try {
+    $window = $app.MainWindowHandle
     $before = Save-Window $window '0-start'
-    # A session in the sidebar, then the first item, Fleet.
-    Invoke-Press $window 100 320
+    # A session in the sidebar, then Fleet.
+    Invoke-Press $window 100 456
     $session = Save-Window $window '1-session'
-    Invoke-Press $window 100 72
-    Save-Window $window '2-fleet'
+    Invoke-Press $window 100 188
+    Save-Window $window '2-fleet' | Out-Null
     $changed = 0
     for ($x = 300; $x -lt $before.Width; $x += 7) {
         for ($y = 50; $y -lt $before.Height; $y += 7) {
@@ -79,4 +93,47 @@ try {
     if ($changed -lt 200) { throw 'Pressing a session in a real window did not open it.' }
 } finally {
     Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+}
+
+$data = Join-Path ([IO.Path]::GetTempPath()) "switchbay-try-$PID"
+$work = Join-Path $data 'work'
+New-Item -ItemType Directory -Force $work | Out-Null
+Set-Content (Join-Path $data 'config.toml') @'
+schema = 1
+[[generic.presets]]
+id = "cmd"
+display_name = "Command prompt"
+command = "cmd.exe"
+enabled = true
+'@
+$env:SWITCHBAY_DATA_DIR = $data
+$env:SWITCHBAY_TEST_ALLOW_ELEVATED = '1'
+$app = Open-Window
+try {
+    $window = $app.MainWindowHandle
+    Start-Sleep -Seconds 8
+    Save-Window $window '3-connected' | Out-Null
+    Send-Keys '^+n'
+    Send-Keys '{TAB}'
+    # SendKeys reads some characters as commands. Braces make them plain.
+    Send-Keys ($work -replace '[+^%~(){}\[\]]', '{$0}')
+    Save-Window $window '4-form' | Out-Null
+    Send-Keys '{ENTER}'
+    Start-Sleep -Seconds 5
+    Save-Window $window '5-started' | Out-Null
+    Send-Keys 'echo typed in the window>typed.txt{ENTER}'
+    Send-Keys 'dir{ENTER}'
+    Start-Sleep -Seconds 2
+    Save-Window $window '6-typed' | Out-Null
+    $typed = Join-Path $work 'typed.txt'
+    if (-not (Test-Path $typed)) { throw 'The command typed into the session did not run.' }
+    Write-Host "typed.txt: $(Get-Content $typed)"
+} finally {
+    Get-ChildItem $data -Recurse -Filter '*.log*' | ForEach-Object {
+        Write-Host "--- $($_.Name)"
+        Get-Content $_.FullName -Tail 30
+    }
+    Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+    Get-Process switchbayd -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$data*" } | Stop-Process -Force
 }

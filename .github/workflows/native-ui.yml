@@ -67,8 +67,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: ./scripts/fetch-conpty.ps1
         shell: pwsh
-      # Release speed, with the sample sessions that a shipped build leaves out.
-      - run: cargo build -p switchbay-native --profile perf --locked
+      # Release speed, with the sample sessions and test folders that a shipped build leaves out.
+      - name: Build the window and daemon to try out
+        shell: pwsh
+        run: |
+          cargo build --profile perf -p sb-daemon -p sb-hook -p sb-ctrl --locked
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $stage = ./scripts/stage-release-payload.ps1 -ReleaseDir target/perf
+          $env:SWITCHBAY_BUILD_PAYLOAD_MANIFEST = $stage.Manifest
+          cargo build --profile perf -p switchbay-native --locked
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item target/perf/switchbay-payload target/perf/payload -Recurse
       - run: cargo build --release -p sb-daemon -p sb-hook -p sb-ctrl --locked
       - name: Build the window with its daemon beside it
         shell: pwsh
@@ -86,7 +95,7 @@ jobs:
         run: |
           ./target/perf/switchbay-native.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path shots/windows-session-dark.png)) { throw 'The build did not render.' }
-      - name: Press the real window with a real mouse
+      - name: Use the real window with a real mouse and keyboard
         shell: pwsh
         run: ./scripts/click-native.ps1 -Exe target/perf/switchbay-native.exe -Shots shots
       - uses: actions/upload-artifact@v4
