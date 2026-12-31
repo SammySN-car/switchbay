@@ -7,7 +7,7 @@ PublisherUrl: https://github.com/${REPOSITORY}
 PackageName: Switchbay
 PackageUrl: https://github.com/${REPOSITORY}
 License: Apache-2.0
-LicenseUrl: https://github.com/${REPOSITORY}/blob/main/LICENSE
+LicenseUrl: https://github.com/${REPOSITORY}/blob/master/LICENSE
 ShortDescription: Monitor and connector for the coding-agent CLIs you already have installed.
 Description: |-
   Switchbay hosts your own installed coding-agent CLIs in terminal panes, shows live status for
