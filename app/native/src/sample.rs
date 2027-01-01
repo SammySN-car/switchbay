@@ -1,12 +1,12 @@
 //! Sample data for the design scenes and the tests. Compiled out of release builds.
 
 use std::collections::HashMap;
-use std::num::NonZeroU16;
 
-use sb_vt::vt100;
 use serde_json::{Value, json};
 
+use crate::daemon::Stream;
 use crate::model::Model;
+use crate::pane::{Mode, Pane};
 
 const MINUTE: i64 = 60_000;
 
@@ -17,7 +17,8 @@ pub fn model(now: i64) -> Model {
         approvals: parse(approvals(now)),
         quota: parse(quota(now)),
         profiles: parse(profiles(now)),
-        terminals: terminals(),
+        panes: panes(),
+        ..Model::default()
     }
 }
 
@@ -144,14 +145,18 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("sample data matches the protocol")
 }
 
-fn terminals() -> HashMap<String, vt100::Parser> {
+fn panes() -> HashMap<String, Pane> {
     SCREENS
         .iter()
-        .map(|(id, lines)| {
-            let size = |n| NonZeroU16::new(n).expect("the sample screen has cells");
-            let mut parser = vt100::Parser::new(size(26), size(140), 0);
-            parser.process(lines.join("\r\n").as_bytes());
-            ((*id).to_string(), parser)
+        .zip(1..)
+        .map(|((session, lines), id)| {
+            let mut pane = Pane::new(Mode::Live, (140, 26), 0);
+            pane.open(Stream { id, generation: 1 });
+            // One packet of terminal output, numbered 0.
+            let mut packet = vec![0x10, 0, 0, 0, 0, 0, 0, 0, 0];
+            packet.extend(lines.join("\r\n").bytes());
+            pane.take(&packet);
+            ((*session).to_string(), pane)
         })
         .collect()
 }

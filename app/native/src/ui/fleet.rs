@@ -1,6 +1,6 @@
 //! Every session at a glance, the one that most needs a person first and largest.
 
-use rune::{El, GridTrack, ScrollSpec, col, el, row, spacer, text};
+use rune::{El, GridTrack, ScrollSpec, Tx, col, el, row, spacer, text};
 use sb_protocol::{QuotaEntry, SessionSummary, StateName};
 
 use super::{Page, parts, profile_of, tile};
@@ -147,13 +147,13 @@ fn session(model: &Model, s: &SessionSummary, page: &Page, lead: bool) -> El {
             .children(subject.map(|s| text(s.to_owned()).font(MONO).color(t.text).truncate()));
     }
     let rows = if lead { 12 } else { 8 };
-    let output = model.terminals.get(&s.session_id).map(|parser| {
+    let output = model.panes.get(&s.session_id).map(|pane| {
         row()
             .w_full()
             .pt(if lead { 8.0 } else { 0.0 })
             .clip_x()
             .clip_fade_x_edges(0.0, 24.0)
-            .child(term::thumbnail(parser.screen(), rows, t, page.metrics))
+            .child(term::thumbnail(pane, rows, t, page.metrics))
             .a11y_hidden()
     });
     let quota = if lead && state == StateName::NeedsYou {
@@ -190,7 +190,7 @@ fn session(model: &Model, s: &SessionSummary, page: &Page, lead: bool) -> El {
         .children(output)
         .child(spacer())
         .child(foot)
-        .on_press(move |app: &mut App| app.go(Screen::Session(id.clone())))
+        .on_press(move |app: &mut App, tx: &mut Tx| app.go(Screen::Session(id.clone()), tx))
 }
 
 fn quiet(page: &Page, words: String) -> El {
@@ -249,7 +249,9 @@ fn ended_tile(ended: &[&SessionSummary], page: &Page, cols: usize) -> El {
         .color(t.text);
     let rows = ended.iter().map(|s| {
         let id = s.session_id.clone();
-        parts::pressable(t, format!("tile-{id}"))
+        let key = format!("tile-{id}");
+        let open = move |app: &mut App, tx: &mut Tx| app.go(Screen::Session(id.clone()), tx);
+        parts::pressable(t, key, open)
             .label(format!("{}, ended", s.name))
             .h(32.0)
             .px(8.0)
@@ -263,7 +265,6 @@ fn ended_tile(ended: &[&SessionSummary], page: &Page, cols: usize) -> El {
                     .truncate(),
             )
             .child(quiet(page, span(page.now - s.last_activity_at)))
-            .on_press(move |app: &mut App| app.go(Screen::Session(id.clone())))
     });
     // Rows pad their own hover fill. The tile gives that back and the columns sit wider apart, so
     // the text lines up with the tiles above.

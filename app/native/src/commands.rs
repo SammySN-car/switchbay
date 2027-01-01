@@ -1,0 +1,203 @@
+//! What a person can do by name or by key.
+
+use rune::Tx;
+use serde_json::json;
+
+use crate::app::{App, Dialog, Screen};
+use crate::keys;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Waiting,
+    Fleet,
+    Next,
+    Previous,
+    Stop,
+    Seen,
+    FullScreen,
+    /// A session by its place in the sidebar, from 1.
+    Session(usize),
+    CopyOrInterrupt,
+    Copy,
+    Paste,
+    Find,
+    Bigger,
+    Smaller,
+    ResetSize,
+}
+
+/// Chords that work everywhere, and those a terminal has for itself.
+const EVERYWHERE: &[(&str, Action)] = &[
+    ("Ctrl+Shift+J", Action::Waiting),
+    ("Ctrl+Shift+F", Action::Fleet),
+    ("Ctrl+Tab", Action::Next),
+    ("Ctrl+Shift+Tab", Action::Previous),
+    ("Ctrl+Shift+W", Action::Stop),
+    ("Ctrl+Shift+M", Action::Seen),
+    ("F11", Action::FullScreen),
+    ("Ctrl+=", Action::Bigger),
+    ("Ctrl++", Action::Bigger),
+    ("Ctrl+Shift++", Action::Bigger),
+    ("Ctrl+-", Action::Smaller),
+    ("Ctrl+0", Action::ResetSize),
+];
+const TERMINAL: &[(&str, Action)] = &[
+    ("Ctrl+C", Action::CopyOrInterrupt),
+    ("Ctrl+Shift+C", Action::Copy),
+    ("Ctrl+V", Action::Paste),
+    ("Ctrl+Shift+V", Action::Paste),
+    ("Shift+Insert", Action::Paste),
+    ("Ctrl+F", Action::Find),
+];
+
+pub fn for_chord(chord: &str, in_terminal: bool) -> Option<Action> {
+    let own = if in_terminal { TERMINAL } else { &[] };
+    let known = own.iter().chain(EVERYWHERE).find(|(c, _)| *c == chord);
+    known.map(|(_, action)| *action).or_else(|| {
+        let nth = chord.strip_prefix("Ctrl+Shift+")?.parse().ok()?;
+        (1..=9).contains(&nth).then_some(Action::Session(nth))
+    })
+}
+
+const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+
+impl App {
+    /// Does what a key press outside a terminal stands for.
+    pub fn shortcut(&mut self, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        // A dialog waits for its own answer first.
+        if self.dialog.is_some() {
+            return false;
+        }
+        let action = keys::chord(event).and_then(|chord| for_chord(&chord, false));
+        if let Some(action) = action {
+            self.run(action, tx);
+        }
+        action.is_some()
+    }
+
+    pub fn run(&mut self, action: Action, tx: &mut Tx) {
+        let open = self.open_session().map(str::to_owned);
+        match action {
+            Action::Waiting => {
+                if let Some(id) = self.model.next_waiting(open.as_deref()) {
+                    self.go(Screen::Session(id.to_owned()), tx);
+                }
+            }
+            Action::Fleet => self.go(Screen::Fleet, tx),
+            Action::Next => self.step(1, tx),
+            Action::Previous => self.step(-1, tx),
+            Action::Session(nth) => {
+                let listed = self.model.listed();
+                let id = listed.get(nth - 1).map(|s| s.session_id.clone());
+                if let Some(id) = id {
+                    self.go(Screen::Session(id), tx);
+                }
+            }
+            Action::FullScreen => tx.toggle_full_screen(),
+            Action::Bigger => self.set_font_size(self.font_size() + 1.0),
+            Action::Smaller => self.set_font_size(self.font_size() - 1.0),
+            Action::ResetSize => self.zoom = 0.0,
+            Action::Stop
+            | Action::Seen
+            | Action::CopyOrInterrupt
+            | Action::Copy
+            | Action::Paste
+            | Action::Find => {
+                if let Some(id) = open {
+                    self.run_in(action, &id, tx);
+                }
+            }
+        }
+    }
+
+    /// Does what is about one session.
+    pub fn run_in(&mut self, action: Action, id: &str, tx: &mut Tx) {
+        match action {
+            Action::Stop if self.model.session(id).is_some_and(|s| s.live) => {
+                self.dialog = Some(Dialog::Stop {
+                    session: id.to_owned(),
+                });
+            }
+            // An ended session has nothing to stop.
+            Action::Stop => {}
+            Action::Seen => self.tell("session.markSeen", json!({ "sessionId": id })),
+            Action::CopyOrInterrupt => {
+                if !self.copy(id, tx) {
+                    self.send(id, vec![0x03]);
+                }
+            }
+            Action::Copy => {
+                self.copy(id, tx);
+            }
+            Action::Paste => {
+                let id = id.to_owned();
+                tx.read_clipboard(move |app: &mut App, content, _| {
+                    app.paste(&id, content.text());
+                });
+            }
+            Action::Find => self.open_find(id, tx),
+            _ => self.run(action, tx),
+        }
+    }
+
+    /// Goes round the sessions in the order the sidebar lists them.
+    fn step(&mut self, by: isize, tx: &mut Tx) {
+        let listed = self.model.listed();
+        let open = self.open_session();
+        let at = listed
+            .iter()
+            .position(|s| Some(s.session_id.as_str()) == open);
+        let next = match at {
+            Some(at) => at
+                .checked_add_signed(by)
+                .map_or(listed.len() - 1, |n| n % listed.len()),
+            None => 0,
+        };
+        if let Some(id) = listed.get(next).map(|s| s.session_id.clone()) {
+            self.go(Screen::Session(id), tx);
+        }
+    }
+
+    fn copy(&mut self, id: &str, tx: &mut Tx) -> bool {
+        let Some(pane) = self.model.panes.get_mut(id) else {
+            return false;
+        };
+        let text = pane.selected_text();
+        if let Some(text) = &text {
+            tx.copy(text.clone());
+            pane.unselect();
+        }
+        text.is_some()
+    }
+
+    /// The terminal's font size: the setting, and how far this window zoomed from it.
+    pub fn font_size(&self) -> f32 {
+        let set = self.model.setting("terminal.font_size");
+        #[allow(clippy::cast_possible_truncation)]
+        let set = set.and_then(serde_json::Value::as_f64).unwrap_or(13.0) as f32;
+        (set + self.zoom).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
+    }
+
+    fn set_font_size(&mut self, size: f32) {
+        let size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        self.zoom += size - self.font_size();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chord_means_the_terminals_own_action_only_inside_it() {
+        assert_eq!(
+            for_chord("Ctrl+C", true),
+            Some(Action::CopyOrInterrupt),
+            "the terminal copies or interrupts"
+        );
+        assert_eq!(for_chord("Ctrl+C", false), None);
+        assert_eq!(for_chord("Ctrl+Shift+J", true), Some(Action::Waiting));
+        assert_eq!(for_chord("Ctrl+Shift+3", false), Some(Action::Session(3)));
+        assert_eq!(for_chord("Ctrl+Shift+0", false), None);
+    }
+}

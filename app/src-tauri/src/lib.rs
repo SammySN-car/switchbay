@@ -5,7 +5,7 @@
 pub mod chat_bundle;
 pub mod chatgpt_chat;
 pub mod claude_chat;
-pub mod daemon_client;
+pub use sb_ipc::client as daemon_client;
 pub mod notify;
 pub mod payload;
 mod update;

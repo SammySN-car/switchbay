@@ -3,7 +3,12 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod app;
+mod commands;
+mod daemon;
+mod keys;
 mod model;
+mod pane;
 #[cfg(any(test, debug_assertions))]
 mod sample;
 mod term;
@@ -12,31 +17,9 @@ mod ui;
 
 use rune::{App as Window, AppSpec, Titlebar};
 
-use model::Model;
+pub use app::{App, Screen};
+#[cfg(debug_assertions)]
 use theme::Choice;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Screen {
-    #[default]
-    Fleet,
-    Session(String),
-}
-
-#[derive(Default)]
-pub struct App {
-    pub model: Model,
-    pub screen: Screen,
-    pub theme: Choice,
-    /// The sidebar, opened over the page in a window too narrow to keep it beside the page.
-    pub nav_open: bool,
-}
-
-impl App {
-    pub fn go(&mut self, screen: Screen) {
-        self.screen = screen;
-        self.nav_open = false;
-    }
-}
 
 /// A state of the window that can be rendered to an image by name.
 type Scene = (&'static str, fn(&mut App));
@@ -66,11 +49,7 @@ const SCENES: &[Scene] = &[];
 
 #[cfg(debug_assertions)]
 fn scene(app: &mut App, theme: Choice, session: Option<&str>) {
-    let now = rune::time::system_now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_millis()).ok());
-    app.model = sample::model(now.unwrap_or_default());
+    app.model = sample::model(app::now());
     app.theme = theme;
     if let Some(id) = session {
         app.screen = Screen::Session(id.into());
@@ -81,7 +60,20 @@ fn main() {
     let spec = AppSpec {
         min_size: Some((360.0, 480.0)),
         scenes: SCENES,
+        on_key: Some(App::shortcut),
         ..AppSpec::new("Switchbay", (1280.0, 820.0), App::default, ui::view)
     };
-    Window::new(spec).titlebar(Titlebar::new(ui::BAR)).run();
+    let window = Window::new(spec)
+        .titlebar(Titlebar::new(ui::BAR))
+        .on_focus(|app, foreground, _| app.focused(foreground))
+        .on_ime(ui::typed);
+    // Scenes show sample sessions, so they leave the daemon alone.
+    #[cfg(windows)]
+    let window = if cfg!(debug_assertions) && std::env::args().any(|arg| arg == "--scene") {
+        window
+    } else {
+        let handle = window.handle();
+        window.init(move || App::linked(daemon::connect(handle)))
+    };
+    window.run();
 }

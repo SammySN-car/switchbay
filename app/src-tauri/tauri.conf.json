@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Switchbay",
   "mainBinaryName": "Switchbay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.switchbay.app",
   "build": {
     "beforeDevCommand": "pnpm dev",

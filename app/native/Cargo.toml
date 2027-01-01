@@ -15,3 +15,8 @@ sb-protocol = { path = "../../crates/sb-protocol" }
 sb-vt = { path = "../../crates/sb-vt" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# The daemon and its named pipe exist on Windows only. Elsewhere the window draws samples.
+[target.'cfg(windows)'.dependencies]
+sb-ipc = { path = "../../crates/sb-ipc" }
+tokio = { workspace = true }

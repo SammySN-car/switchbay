@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "sb-adapters"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "proptest",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "sb-codex-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4253,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "sb-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -4265,14 +4265,14 @@ dependencies = [
 
 [[package]]
 name = "sb-ctrl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.101.0",
 ]
 
 [[package]]
 name = "sb-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4301,7 +4301,7 @@ dependencies = [
 
 [[package]]
 name = "sb-hook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sb-hookd",
  "serde_json",
@@ -4311,7 +4311,7 @@ dependencies = [
 
 [[package]]
 name = "sb-hookd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4326,7 +4326,7 @@ dependencies = [
 
 [[package]]
 name = "sb-ipc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "proptest",
@@ -4342,7 +4342,7 @@ dependencies = [
 
 [[package]]
 name = "sb-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "sb-pty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "sb-ipc",
@@ -4367,7 +4367,7 @@ dependencies = [
 
 [[package]]
 name = "sb-state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "sb-protocol",
@@ -4378,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "sb-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "rusqlite",
@@ -4395,7 +4395,7 @@ dependencies = [
 
 [[package]]
 name = "sb-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "sb-vt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "memchr",
  "proptest",
@@ -4955,7 +4955,7 @@ dependencies = [
 
 [[package]]
 name = "switchbay-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "sb-ipc",
@@ -4981,13 +4981,15 @@ dependencies = [
 
 [[package]]
 name = "switchbay-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rune",
+ "sb-ipc",
  "sb-protocol",
  "sb-vt",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
