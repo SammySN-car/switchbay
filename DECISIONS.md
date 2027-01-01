@@ -53,7 +53,7 @@ Rejected: Electron (RAM use, node-pty issues), native WinUI (locks us to Windows
 | M9 | **Read-only inventory:** the skills, plugins, MCP servers and instruction files each agent sees | `claude plugin list --json`, `claude mcp list`, `codex plugin list`, `codex mcp list`, `agy plugin list --json`, `agy mcp list`, `gemini extensions list`, `gemini mcp list` |
 | M10 | **Zero-footprint self-check:** prove a diff of 0 across `~/.claude`, `~/.codex`, `~/.gemini` after any session | Per-launch `--plugin-dir`, `--settings`, `-c` overrides |
 
-Later (v0.6+): ACP structured mode for more agents, WSL sessions, an opt-in local OTel receiver, guided plugin and skill installs (shelling out with a diff preview), phone access by linking to the agents' own remote features, and macOS and Linux.
+Later (v0.6+): ACP structured mode for more agents, an opt-in local OTel receiver, guided plugin and skill installs (shelling out with a diff preview), phone access by linking to the agents' own remote features, and macOS and Linux.
 
 ## D6. Handoff management: how it works without adding agent features
 1. **Triggers:** manual (a hotkey or button), a "limit hit" event (StopFailure, a rate-limit signal, or the quota strip passing a threshold), or a finished task (Stop).

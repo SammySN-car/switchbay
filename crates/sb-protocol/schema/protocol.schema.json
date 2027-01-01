@@ -366,6 +366,15 @@
     },
     "worktreeListResult": {
       "$ref": "#/$defs/WorktreeListResult"
+    },
+    "wslInspectParams": {
+      "$ref": "#/$defs/WslInspectParams"
+    },
+    "wslInspectResult": {
+      "$ref": "#/$defs/WslInspectResult"
+    },
+    "wslListResult": {
+      "$ref": "#/$defs/WslListResult"
     }
   },
   "required": [
@@ -461,6 +470,9 @@
     "profileAuthStatusResult",
     "worktreeListParams",
     "worktreeListResult",
+    "wslListResult",
+    "wslInspectParams",
+    "wslInspectResult",
     "footprintBaselineParams",
     "footprintCheckParams",
     "footprintListParams",
@@ -4385,6 +4397,65 @@
             "path"
           ]
         }
+      ]
+    },
+    "WslDistribution": {
+      "type": "object",
+      "properties": {
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "isDefault"
+      ]
+    },
+    "WslInspectParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "WslInspectResult": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          }
+        },
+        "home": {
+          "description": "The user's home folder in the distribution, as a Windows path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "home",
+        "agents"
+      ]
+    },
+    "WslListResult": {
+      "type": "object",
+      "properties": {
+        "distributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WslDistribution"
+          }
+        }
+      },
+      "required": [
+        "distributions"
       ]
     }
   }

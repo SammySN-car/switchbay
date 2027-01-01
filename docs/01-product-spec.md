@@ -278,4 +278,4 @@ From D7, binding. Anything here is rejected in review.
 - Cloud services, accounts, telemetry, analytics, crash auto-upload.
 - An IDE: editor, LSP, diff editor with write-back.
 - Transcript conversion between agents.
-- In the MVP specifically (deferred to v0.6+ per D5): ACP structured mode, WSL sessions, local OTel receiver, guided installs, phone access, macOS and Linux builds. See [15 ADR-011 and ADR-024](15-risks-open-questions.md#4-architecture-decision-records) for why Gemini and Antigravity ACP approvals are deferred.
+- In the MVP specifically (deferred to v0.6+ per D5): ACP structured mode, local OTel receiver, guided installs, phone access, macOS and Linux builds. See [15 ADR-011 and ADR-024](15-risks-open-questions.md#4-architecture-decision-records) for why Gemini and Antigravity ACP approvals are deferred.

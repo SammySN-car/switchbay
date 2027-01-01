@@ -23,7 +23,11 @@ pub(crate) async fn list(cwd: &Path) -> Vec<WorktreeEntry> {
     .ok()
     .flatten()
     .unwrap_or_default();
-    parse_worktrees(&output)
+    let mut trees = parse_worktrees(&output);
+    for tree in &mut trees {
+        tree.path = crate::wsl::native(cwd, std::mem::take(&mut tree.path));
+    }
+    trees
 }
 
 pub(crate) async fn valid_branch(cwd: &Path, name: &str) -> bool {

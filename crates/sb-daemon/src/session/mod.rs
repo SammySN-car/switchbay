@@ -9,6 +9,7 @@ pub mod env;
 mod gemini;
 pub mod ids;
 pub mod launch;
+mod linux;
 pub mod manager;
 pub(crate) mod restore;
 pub mod runtime;

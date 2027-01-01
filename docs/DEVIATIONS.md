@@ -4,6 +4,14 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### WSL-1 — Agents inside WSL distributions
+
+- **Spec references.** `DECISIONS.md` D5, [03](03-ipc-protocol.md) §6.27, [04](04-session-host.md) §15.
+- **Current behavior.** Sessions run in WSL distributions as 04 §15 describes. D5 had planned this for v0.6 or later. The maintainer of this fork asked for it now.
+- **Codex.** Runs without its app-server in WSL, so its approvals are answered in the terminal and not in the inbox.
+- **Self-checks.** Results are kept per agent version and shared between Windows and WSL.
+- **Trust file.** Without `CLAUDE_CONFIG_DIR`, Claude Code keeps `.claude.json` in the home folder and not in `.claude`. SC-C08 now reads it there, on Windows too.
+
 ### UI-R1 — Native window in Rust (phase 1, in progress)
 
 - **Spec references.** `DECISIONS.md` D4, [02](02-architecture.md), [09](09-monitor-ui.md).

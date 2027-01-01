@@ -9,8 +9,8 @@ use std::ptr;
 
 use thiserror::Error;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, HLOCAL,
-    LocalFree,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, GetLastError,
+    HANDLE, HLOCAL, LocalFree,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
@@ -28,9 +28,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegGetValueW,
-    RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW,
+    RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_FORMAT,
@@ -690,6 +690,59 @@ pub fn read_hkcu_run_value(
     }
     let str_len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Ok(Some(String::from_utf16_lossy(&buf[..str_len])))
+}
+
+/// Names of the keys directly under `HKEY_CURRENT_USER\<subkey>`; empty if it does not exist.
+///
+/// # Errors
+/// Returns [`SecurityError::Win32Code`] on unexpected registry failure.
+pub fn hkcu_subkeys(subkey: &str) -> Result<Vec<String>, SecurityError> {
+    let subkey_w = to_wide_null(OsStr::new(subkey));
+    let mut hkey = HKEY::default();
+    // SAFETY: `subkey_w` is NUL-terminated and `hkey` is a valid out-pointer.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &raw mut hkey,
+        )
+    };
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if status.is_err() {
+        return Err(SecurityError::Win32Code(status.0, "RegOpenKeyExW"));
+    }
+    let key = RegKeyGuard(hkey);
+    let mut names = Vec::new();
+    for index in 0.. {
+        // A registry key name has at most 255 characters.
+        let mut name = [0_u16; 256];
+        let mut len = 256_u32;
+        // SAFETY: `key.0` is open for reading and `name` has room for `len` UTF-16 units.
+        let status = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                index,
+                Some(PWSTR(name.as_mut_ptr())),
+                &raw mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if status.is_err() {
+            return Err(SecurityError::Win32Code(status.0, "RegEnumKeyExW"));
+        }
+        names.push(String::from_utf16_lossy(&name[..len as usize]));
+    }
+    Ok(names)
 }
 
 /// Deletes an empty registry subkey under `HKEY_CURRENT_USER` (intended for test cleanup).

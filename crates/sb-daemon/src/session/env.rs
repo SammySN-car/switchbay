@@ -191,6 +191,15 @@ impl SessionEnv {
         self.vars.get(name)
     }
 
+    /// Points the readers of agent settings at another home than the one the agent is given.
+    pub(super) fn set(&mut self, name: &str, value: &Path) {
+        self.vars.set(name, value.as_os_str());
+    }
+
+    pub(super) fn remove(&mut self, name: &str) {
+        self.vars.remove(name);
+    }
+
     /// Variable names, sorted case-insensitively (step 10).
     #[must_use]
     pub fn names(&self) -> Vec<String> {

@@ -26,6 +26,7 @@ pub struct Model {
     pub quota: Vec<QuotaEntry>,
     pub profiles: Vec<Profile>,
     pub agents: Vec<AgentInfo>,
+    pub distros: Vec<crate::wsl::Distro>,
     pub handoffs: Vec<Handoff>,
     /// The daemon's settings by their dotted path in `config.toml`.
     pub config: Value,
@@ -138,6 +139,7 @@ impl Model {
                     self.agents = agents;
                 }
             }
+            "wsl.list" => self.load_distros(result),
             "handoff.list" => {
                 if let Some(HandoffListResult { handoffs }) = read(result) {
                     self.handoffs = handoffs;
@@ -366,13 +368,15 @@ pub fn repo(session: &SessionSummary) -> &str {
         .unwrap_or(path)
 }
 
-/// "Codex in switchbay, refactor/writer, 2 changed"
+/// "Codex in switchbay on Ubuntu, refactor/writer, 2 changed"
 pub fn place_line(session: &SessionSummary) -> String {
     let branch = session.branch.iter().map(|b| format!(", {b}"));
     let dirty = session.dirty_count.filter(|n| *n > 0);
     let dirty = dirty.iter().map(|n| format!(", {n} changed"));
+    let distro = crate::wsl::distro(&session.cwd).map(|name| format!(" on {name}"));
     let place = format!("{} in {}", agent_label(session.agent), repo(session));
-    std::iter::once(place).chain(branch).chain(dirty).collect()
+    let places = std::iter::once(place).chain(distro);
+    places.chain(branch).chain(dirty).collect()
 }
 
 /// A length of time to the precision a glance needs: "now", "12 min", "2 h 5 min", "3 d".

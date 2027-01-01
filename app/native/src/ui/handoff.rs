@@ -82,12 +82,13 @@ fn target(app: &App, form: &Handing, page: &Page) -> El {
     let targets = source.map(|s| app.model.targets(s, form.reason));
     let targets = targets.unwrap_or_default().into_iter();
     let agents = targets.map(|a| item(choice_id(a), a.display_name.clone()));
+    let none = source.map(|s| app.model.no_agent(&s.cwd));
     let agent = select(
         app,
         page,
         ("handoff-agent", "Next agent"),
         agents.collect(),
-        (form.target.as_ref(), "No agent to hand off to"),
+        (form.target.as_ref(), &none.unwrap_or_default()),
         |app, id, _| app.set_handoff_target(id),
     );
     // Antigravity CLI keeps one account for the whole computer.

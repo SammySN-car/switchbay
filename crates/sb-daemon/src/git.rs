@@ -27,7 +27,8 @@ async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
     tokio::time::timeout(POLL_PERIOD, async {
         let root = query(executable, cwd, &["rev-parse", "--show-toplevel"]).await?;
         let root = String::from_utf8(root).ok()?;
-        let repo_root = root.trim_end_matches(['\n', '\r']).replace('/', "\\");
+        let root = root.trim_end_matches(['\n', '\r']).replace('/', "\\");
+        let repo_root = crate::wsl::native(cwd, root);
         let linked_worktree = if Path::new(&repo_root).join(".git").is_file() {
             crate::worktree::list(Path::new(&repo_root))
                 .await
@@ -91,7 +92,16 @@ async fn collect_with(executable: &OsStr, cwd: &Path) -> Option<GitInfo> {
 }
 
 pub(crate) async fn query(executable: &OsStr, cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut command = Command::new(executable);
+    let mut command = if let Some(place) = crate::wsl::Place::of(cwd) {
+        // The distribution's own Git: Windows Git distrusts files it owns and reads them slowly.
+        let mut command = Command::new(crate::wsl::exe());
+        command.args(place.exec(&["env", "GIT_OPTIONAL_LOCKS=0", "git"]));
+        command
+    } else {
+        let mut command = Command::new(executable);
+        command.current_dir(cwd);
+        command
+    };
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let output = command
@@ -102,7 +112,6 @@ pub(crate) async fn query(executable: &OsStr, cwd: &Path, args: &[&str]) -> Opti
         .env_remove("GIT_COMMON_DIR")
         .args(["-c", "core.fsmonitor=false"])
         .args(args)
-        .current_dir(cwd)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
