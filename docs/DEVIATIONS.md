@@ -4,6 +4,13 @@ Each entry records the task ID, normative spec reference, what was done instead,
 
 ## Entries
 
+### UI-R1 — Native window in Rust (phase 1, in progress)
+
+- **Spec references.** `DECISIONS.md` D4, [02](02-architecture.md), [09](09-monitor-ui.md).
+- **Current behavior.** `app/native` draws the Fleet and one session in Rust with Rune, on sample data. The Tauri and Svelte app stays the shipped window until the native one matches it, and D4 changes only then.
+- **Layout differences from 09.** Screens are listed in the sidebar, not in title-bar tabs. The sidebar groups running sessions by repository. The status line sits at the foot of the sidebar. Ended sessions share one Fleet tile.
+- **Dependency.** Rune is not on crates.io, so it is pinned to one git commit and allowed by name in `deny.toml`. Its `rune-text-fonts` crate carries the Inter font, so that crate alone may use OFL-1.1. Icons come from Lucide 0.460.0.
+
 ### E2E-12 — Desktop accessibility audit (resolved)
 
 - Wave 12 pins `axe-core` 4.14.1 as an app dev dependency from the npm registry. Lockfile integrity is `sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==`.

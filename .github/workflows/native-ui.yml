@@ -1,0 +1,89 @@
+name: Native UI
+
+on:
+  push:
+    branches: ["feat/rune-ui"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # A software Vulkan driver, so the window renders without a GPU or a display.
+      - name: Install render libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev fonts-cascadia-code
+      - run: cargo fmt -p switchbay-native --check
+      - run: cargo clippy -p switchbay-native --all-targets --locked -- -D warnings
+      - run: cargo test -p switchbay-native --locked
+        if: ${{ !cancelled() }}
+      - name: Render every scene
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build -p switchbay-native --locked
+          mkdir -p shots
+          for scene in fleet-light fleet-dark fleet-contrast session-light session-dark session-contrast nav-dark empty-light; do
+            for size in 1440x900 375x812; do
+              ./target/debug/switchbay-native --scene "$scene" --size "$size" --scale 2 --settle --snap "shots/$scene-$size.png"
+            done
+          done
+          ./target/debug/switchbay-native --scene fleet-light --size 1440x1500 --settle --snap shots/fleet-light-whole.png
+          ./target/debug/switchbay-native --scene fleet-dark --size 800x1000 --settle --snap shots/fleet-dark-two-columns.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+
+  windows:
+    name: Windows test build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # The C runtime goes into the exe, so it starts on a machine without the VC++ package.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      # Release speed, with the sample sessions that a shipped build leaves out.
+      - run: cargo build -p switchbay-native --profile perf --locked
+      - name: Render one frame, then pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory build, shots | Out-Null
+          Copy-Item target/perf/switchbay-native.exe, LICENSE, THIRD_PARTY_NOTICES.md build
+          foreach ($scene in 'fleet-light', 'fleet-dark', 'session-light', 'session-dark') {
+            # The console stays open after a crash, so its message can be read.
+            Set-Content "build/$scene.cmd" "@`"%~dp0switchbay-native.exe`" --scene $scene`r`n@if errorlevel 1 pause"
+          }
+          ./build/switchbay-native.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path shots/windows-session-dark.png)) { throw 'The build did not render.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switchbay-native-windows
+          path: build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-windows
+          path: shots
