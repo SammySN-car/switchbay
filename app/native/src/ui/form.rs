@@ -1,7 +1,8 @@
 //! Form controls. What is typed lives in `App::fields`, under the key of its field.
 
 use rune::{
-    Align, El, HasPopup, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text, text_input,
+    Align, Color, El, HasPopup, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text,
+    text_input,
 };
 
 use super::dialog::floating;
@@ -62,7 +63,17 @@ pub fn input(app: &App, t: &Theme, key: &str, name: &str, placeholder: &str) -> 
 
 /// A field for several lines.
 pub fn area(app: &App, t: &Theme, key: &str, name: &str, placeholder: &str) -> El {
-    field(app, t, key, name, placeholder).h(76.0).py(8.0)
+    let field = field(app, t, key, name, placeholder)
+        .fill(Color::TRANSPARENT)
+        .border(0.0, Color::TRANSPARENT);
+    // It grows with its text, then scrolls, so it never covers what follows.
+    col()
+        .w_full()
+        .py(8.0)
+        .radius(CONTROL)
+        .fill(t.surface_2)
+        .border(1.0, t.line)
+        .child(rune::auto_grow(field, 3, 8))
 }
 
 /// Something that is on or off, on one line with its name.
