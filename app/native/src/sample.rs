@@ -17,9 +17,28 @@ pub fn model(now: i64) -> Model {
         approvals: parse(approvals(now)),
         quota: parse(quota(now)),
         profiles: parse(profiles(now)),
+        agents: parse(agents()),
         panes: panes(),
         ..Model::default()
     }
+}
+
+fn agents() -> Value {
+    let agent = |id: &str, name: &str, version: Option<&str>, supported: &str| {
+        json!({
+            "agent": id, "displayName": name, "version": version, "minVersion": "1.0.0",
+            "supported": supported, "capabilities": {}, "capabilityText": {},
+        })
+    };
+    let mut shell = agent("generic", "PowerShell", None, "yes");
+    shell["presetId"] = "powershell".into();
+    json!([
+        agent("claude", "Claude Code", Some("2.1.118"), "yes"),
+        agent("codex", "Codex CLI", Some("0.125.0"), "yes"),
+        agent("agy", "Antigravity CLI", Some("1.0.1"), "degraded"),
+        agent("gemini", "Gemini CLI", None, "not_installed"),
+        shell,
+    ])
 }
 
 fn sessions(now: i64) -> Value {

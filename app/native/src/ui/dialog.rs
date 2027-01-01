@@ -1,15 +1,17 @@
-//! What floats over the window: a question that waits for an answer, and news that does not.
+//! What floats over the window: a dialog that waits for a person, and news that does not.
 
-use rune::{Cx, El, LiveRegion, Tx, col, el, icon, row, text};
+use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, icon, row, text};
 use sb_protocol::NoticeLevel;
 
 use super::parts::{Look, button, icon_button};
-use super::{Page, icons};
+use super::{Page, icons, launch, palette};
 use crate::app::{App, Dialog, Notice};
-use crate::theme::{BODY, CONTROL, PANEL, TITLE};
+use crate::theme::{BODY, CONTROL, PANEL, TITLE, Theme};
 
-pub fn question(app: &App, dialog: &Dialog, page: &Page, cx: &Cx<App>) -> El {
+pub fn view(app: &App, dialog: &Dialog, page: &Page) -> El {
     let (title, detail, yes) = match dialog {
+        Dialog::Launch => return over(page, launch::view(app, page)),
+        Dialog::Palette => return over(page, palette::view(app, page)),
         Dialog::Paste { text, .. } => (
             "Paste this much text?".to_owned(),
             format!(
@@ -42,35 +44,44 @@ pub fn question(app: &App, dialog: &Dialog, page: &Page, cx: &Cx<App>) -> El {
         .key("dialog")
         .role("dialog")
         .label(title.clone())
-        .w((cx.window_width() - 32.0).min(400.0))
+        .w((page.window.0 - 32.0).min(400.0))
         .padding(24.0)
         .gap(24.0)
         .modal(true, |app: &mut App| app.dialog = None)
-        .child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    text(title)
-                        .role("heading")
-                        .font(TITLE)
-                        .color(page.t.text)
-                        .wrap(),
-                )
-                .child(text(detail).font(BODY).color(page.t.muted).wrap()),
-        )
+        .child(heading(&page.t, &title, &detail))
         .child(row().w_full().gap(8.0).justify_end().child(no).child(go));
-    over(cx, card)
+    over(page, card)
 }
 
-/// Dims the window and centres a card over it.
-pub fn over(cx: &Cx<App>, card: El) -> El {
-    el().absolute(0.0, 0.0)
-        .w(cx.window_width())
-        .h(cx.window_height())
-        .center()
+pub fn heading(t: &Theme, title: &str, detail: &str) -> El {
+    let title = text(title.to_owned()).role("heading").font(TITLE);
+    let detail = text(detail.to_owned()).font(BODY).color(t.muted).wrap();
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(title.color(t.text).wrap())
+        .child(detail)
+}
+
+/// Dims the window and centres a card over it. A card taller than the window scrolls.
+fn over(page: &Page, card: El) -> El {
+    let (width, height) = page.window;
+    el().key("scrim")
+        .absolute(0.0, 0.0)
+        .w(width)
+        .h(height)
         .fill(rune::Color::srgb_u8(0, 0, 0).alpha(0.4))
-        .child(card)
+        .scroll(ScrollSpec::default())
+        .child(
+            // Not stretched to the window, so a taller card scrolls from its top.
+            col()
+                .self_start()
+                .w(width)
+                .min_h(height)
+                .py(16.0)
+                .center()
+                .child(card),
+        )
 }
 
 pub fn floating(page: &Page) -> El {
@@ -83,7 +94,7 @@ pub fn floating(page: &Page) -> El {
         .shadow(12.0, 32.0, t.shadow)
 }
 
-pub fn notice(notice: &Notice, page: &Page, cx: &Cx<App>) -> El {
+pub fn notice(notice: &Notice, page: &Page) -> El {
     let t = &page.t;
     let (glyph, color, live) = match notice.level {
         NoticeLevel::Info => (&icons::CIRCLE_CHECK, t.muted, LiveRegion::Polite),
@@ -96,7 +107,7 @@ pub fn notice(notice: &Notice, page: &Page, cx: &Cx<App>) -> El {
     let pill = floating(page)
         .key("notice")
         .radius(CONTROL + 8.0)
-        .max_w((cx.window_width() - 32.0).min(560.0))
+        .max_w((page.window.0 - 32.0).min(560.0))
         .child(
             row()
                 .gap(12.0)

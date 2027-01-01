@@ -1,34 +1,72 @@
 //! One session: its terminal, and what it waits for.
 
-use rune::{Align, Drag, El, KeyEvent, Phase, Tx, WheelEvent, col, row, text, text_input};
-use sb_protocol::{Approval, SessionSummary};
+use rune::{Drag, El, HasPopup, KeyEvent, Phase, Tx, WheelEvent, col, row, text};
+use sb_protocol::SessionSummary;
 use serde_json::json;
 
+use super::approval::{Place, card};
+use super::form::{input, item, menu};
 use super::parts::{Look, button, icon_button};
-use super::{Page, SECOND, icons, parts, profile_of, tile};
-use crate::app::{App, terminal_key};
+use super::{Page, icons, parts, profile_of, tile};
+use crate::app::{App, MOST_BESIDE, find_key, terminal_key};
 use crate::commands::{Action, for_chord};
 use crate::keys;
-use crate::model::{place_line, request_line};
+use crate::model::place_line;
 use crate::pane::{Feed, Find, Pane};
 use crate::term::{self, Metrics};
-use crate::theme::{BODY, CONTROL, HEADING, LABEL, MONO, Theme};
+use crate::theme::{BODY, HEADING, TITLE, Theme};
 
-pub fn view(app: &App, s: &SessionSummary, page: &Page) -> El {
-    let request = app.model.request(&s.session_id);
+/// Below this width two terminals side by side are both too narrow to read.
+const SPLIT: f32 = 900.0;
+
+/// The open session, or it and the ones beside it, two in a row.
+pub fn view(app: &App, page: &Page) -> El {
+    let beside = app.on_screen();
+    let shown = if page.width < SPLIT || beside.len() < 2 {
+        app.open_session().into_iter().collect()
+    } else {
+        beside
+    };
+    let split = shown.len() > 1;
+    let shown: Vec<_> = shown
+        .into_iter()
+        .filter_map(|id| app.model.session(id))
+        .collect();
+    let rows = shown.chunks(2).map(|pair| {
+        let panes = pair.iter().map(|s| pane(app, s, split, page));
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(24.0)
+            .children(panes)
+    });
     col()
         .w_full()
         .h_full()
         .px(page.edge)
         .pt(12.0)
         .pb(page.edge)
-        .gap(16.0)
-        .child(header(app, s, page))
-        .child(terminal(app, s, page))
-        .children(request.map(|r| approval(r, page)))
+        .gap(24.0)
+        .children(rows)
 }
 
-fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
+fn pane(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
+    let requests = app.model.requests(page.now);
+    let request = requests.into_iter().find(|a| a.session_id == s.session_id);
+    let place = Place::Session { small: split };
+    col()
+        .key(format!("pane-{}", s.session_id))
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(if split { 12.0 } else { 16.0 })
+        .child(header(app, s, split, page))
+        .child(terminal(app, s, split, page))
+        .children(request.map(|r| card(app, r, page, &place)))
+}
+
+fn terminal(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
     let t = &page.t;
     let id = s.session_id.clone();
     let metrics = page.metrics;
@@ -48,19 +86,23 @@ fn terminal(app: &App, s: &SessionSummary, page: &Page) -> El {
             }
         });
     let mut shown = tile(t).w_full().grow(1.0).min_h(120.0).gap(12.0);
+    if split && app.open_session() == Some(id.as_str()) {
+        shown = shown.border(1.0, t.accent);
+    }
     if let Some(pane) = held {
         if let Some(find) = &pane.find {
             shown = shown.child(find_bar(app, &id, find, page));
         }
         room = room.child(screen(s, pane, t, metrics));
         if pane.scrolled() {
+            let key = format!("latest-{id}");
             let latest = move |app: &mut App, tx: &mut Tx| {
                 if let Some(pane) = app.model.panes.get_mut(&id) {
                     pane.show_latest();
                 }
                 tx.focus(terminal_key(&id), false);
             };
-            let latest = button(t, "latest", "Back to latest", &Look::Secondary, latest);
+            let latest = button(t, key, "Back to latest", &Look::Secondary, latest);
             room = room.child(latest.pin(None, None, Some(0.0), Some(0.0)));
         }
     }
@@ -109,7 +151,9 @@ fn screen(s: &SessionSummary, pane: &Pane, t: &Theme, metrics: Metrics) -> El {
 }
 
 fn key(app: &mut App, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if let Some(action) = keys::chord(event).and_then(|chord| for_chord(&chord, true)) {
+    app.turn_to(id);
+    let chord = keys::chord(event).filter(|chord| !app.model.passes_through(chord));
+    if let Some(action) = chord.and_then(|chord| for_chord(&chord, true)) {
         app.run_in(action, id, tx);
         return true;
     }
@@ -137,6 +181,9 @@ fn key(app: &mut App, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The mouse selects text, unless the program asked for it. Shift selects even then.
 fn drag(app: &mut App, id: &str, metrics: Metrics, event: &Drag, tx: &mut Tx) {
+    if event.phase == Phase::Down {
+        app.turn_to(id);
+    }
     let Some(pane) = app.model.panes.get_mut(id) else {
         return;
     };
@@ -190,20 +237,10 @@ fn find_bar(app: &App, id: &str, find: &Find, page: &Page) -> El {
         0 => "No matches".into(),
         all => format!("{} of {all}", find.at + 1),
     };
-    let field = text_input(&app.query, BODY)
-        .key("find")
-        .label("Find in this terminal")
-        .single_line()
-        .h(32.0)
-        .grow(1.0)
+    let name = "Find in this terminal";
+    let field = input(app, t, &find_key(id), name, name)
+        .shrink()
         .min_w(80.0)
-        .px(12.0)
-        .align_y(Align::Center)
-        .radius(CONTROL)
-        .fill(t.surface_2)
-        .color(t.text)
-        .placeholder("Find in this terminal", t.muted)
-        .on_edit(|app: &mut App| &mut app.query)
         .on_input_change(move |app: &mut App, _: &mut Tx| app.search(&typed))
         // Matches are counted from the latest, so Enter goes back through the history.
         .on_submit(step(false))
@@ -226,21 +263,21 @@ fn find_bar(app: &App, id: &str, find: &Find, page: &Page) -> El {
         )
         .child(icon_button(
             t,
-            "find-previous",
+            format!("find-previous-{id}"),
             "Previous match",
             &icons::CHEVRON_UP,
             step(false),
         ))
         .child(icon_button(
             t,
-            "find-next",
+            format!("find-next-{id}"),
             "Next match",
             &icons::CHEVRON_DOWN,
             step(true),
         ))
         .child(icon_button(
             t,
-            "find-close",
+            format!("find-close-{id}"),
             "Close",
             &icons::X,
             move |app, tx| {
@@ -249,12 +286,12 @@ fn find_bar(app: &App, id: &str, find: &Find, page: &Page) -> El {
         ))
 }
 
-fn header(app: &App, s: &SessionSummary, page: &Page) -> El {
+fn header(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
     let t = &page.t;
     let name = text(s.name.clone())
         .role("heading")
         .level(1)
-        .font(HEADING)
+        .font(if split { TITLE } else { HEADING })
         .color(t.text);
     let place = text(place_line(s))
         .font(BODY)
@@ -273,12 +310,18 @@ fn header(app: &App, s: &SessionSummary, page: &Page) -> El {
     if s.live {
         let stop = id.clone();
         actions = actions
-            .child(button(t, "stop", "Stop", &Look::Quiet, move |app, tx| {
-                app.run_in(Action::Stop, &stop, tx);
-            }))
             .child(button(
                 t,
-                "interrupt",
+                format!("stop-{id}"),
+                "Stop",
+                &Look::Quiet,
+                move |app, tx| {
+                    app.run_in(Action::Stop, &stop, tx);
+                },
+            ))
+            .child(button(
+                t,
+                format!("interrupt-{}", s.session_id),
                 "Interrupt",
                 &Look::Secondary,
                 move |app, _| {
@@ -289,7 +332,7 @@ fn header(app: &App, s: &SessionSummary, page: &Page) -> El {
         let remove = id.clone();
         actions = actions.child(button(
             t,
-            "remove",
+            format!("remove-{id}"),
             "Remove",
             &Look::Quiet,
             move |app, _| {
@@ -297,11 +340,26 @@ fn header(app: &App, s: &SessionSummary, page: &Page) -> El {
             },
         ));
         if s.resumable {
-            let resume = button(t, "resume", "Resume", &Look::Primary, move |app, _| {
-                app.resume(&id);
-            });
+            let resume = button(
+                t,
+                format!("resume-{id}"),
+                "Resume",
+                &Look::Primary,
+                move |app, _| {
+                    app.resume(&id);
+                },
+            );
             actions = actions.child(resume);
         }
+    }
+    if let Some(beside) = beside(app, s, page) {
+        actions = actions.child(beside);
+    }
+    if split {
+        let close = s.session_id.clone();
+        let close = move |app: &mut App, tx: &mut Tx| app.close_beside(&close, tx);
+        let key = format!("close-{}", s.session_id);
+        actions = actions.child(icon_button(t, key, "Take off the screen", &icons::X, close));
     }
     row()
         .w_full()
@@ -313,42 +371,29 @@ fn header(app: &App, s: &SessionSummary, page: &Page) -> El {
         .child(actions)
 }
 
-fn approval(request: &Approval, page: &Page) -> El {
-    let t = &page.t;
-    let (ask, subject) = request_line(request);
-    let left = request
-        .expires_at
-        .map(|at| (at - page.now).max(0) / SECOND)
-        .map(|s| format!("Moves to the terminal in {s} s"));
-    let content = request
-        .input
-        .as_ref()
-        .and_then(|input| input.get("content")?.as_str())
-        .map(|content| {
-            text(content.trim_end().to_owned())
-                .font(MONO)
-                .color(t.muted)
-                .max_lines(6)
-        });
-    let head = row()
-        .w_full()
-        .gaps(4.0, 16.0)
-        .flex_wrap()
-        .justify_between()
-        .child(text(ask).role("heading").level(2).font(LABEL).color(t.text))
-        .children(left.map(|left| {
-            text(left)
-                .font(BODY)
-                .color(t.muted)
-                .font_features([(*b"tnum", 1)])
-        }));
-    tile(t)
-        .key("approval")
-        .role("region")
-        .label("Waiting for your answer")
-        .w_full()
-        .gap(8.0)
-        .child(head)
-        .children(subject.map(|s| text(s.to_owned()).font(MONO).color(t.text)))
-        .children(content)
+/// Opens a list of the other running sessions, to show one beside this.
+fn beside(app: &App, s: &SessionSummary, page: &Page) -> Option<El> {
+    let shown = app.on_screen();
+    if page.width < SPLIT || shown.len() >= MOST_BESIDE {
+        return None;
+    }
+    let others = app.model.listed().into_iter();
+    let others = others.filter(|o| !shown.contains(&o.session_id.as_str()));
+    let others: Vec<_> = others
+        .map(|o| item(o.session_id.clone(), o.name.clone()))
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    let (key, name) = (
+        format!("beside-{}", s.session_id),
+        "Show another session beside this",
+    );
+    menu(app, page, (&key, name), others, None, |app, id, tx| {
+        app.open_beside(id, tx);
+    });
+    let own = key.clone();
+    let open = move |app: &mut App, _: &mut Tx| app.menu = Some(own.clone());
+    let button = icon_button(&page.t, key, name, &icons::COLUMNS_2, open);
+    Some(button.has_popup(HasPopup::Listbox))
 }

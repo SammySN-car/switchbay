@@ -4,9 +4,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod approvals;
 mod commands;
 mod daemon;
 mod keys;
+mod launch;
 mod model;
 mod pane;
 #[cfg(any(test, debug_assertions))]
@@ -19,7 +21,7 @@ use rune::{App as Window, AppSpec, Titlebar};
 
 pub use app::{App, Screen};
 #[cfg(debug_assertions)]
-use theme::Choice;
+use {app::Dialog, theme::Choice};
 
 /// A state of the window that can be rendered to an image by name.
 type Scene = (&'static str, fn(&mut App));
@@ -42,7 +44,49 @@ const SCENES: &[Scene] = &[
         scene(app, Choice::Dark, None);
         app.nav_open = true;
     }),
-    ("empty-light", |app| app.theme = Choice::Light),
+    ("split-dark", |app| {
+        scene(app, Choice::Dark, Some("ses_02"));
+        app.split = ["ses_01", "ses_02", "ses_04"].map(str::to_owned).into();
+        for (id, (cols, rows)) in [
+            ("ses_01", (88, 6)),
+            ("ses_02", (88, 6)),
+            ("ses_04", (180, 19)),
+        ] {
+            if let Some(pane) = app.model.panes.get_mut(id) {
+                pane.resized(cols, rows);
+            }
+        }
+    }),
+    ("inbox-light", |app| {
+        scene(app, Choice::Light, None);
+        app.screen = Screen::Inbox;
+    }),
+    ("inbox-dark", |app| {
+        scene(app, Choice::Dark, None);
+        app.screen = Screen::Inbox;
+        app.desk.refusing = Some("apr_1".into());
+    }),
+    ("launch-light", |app| {
+        scene(app, Choice::Light, None);
+        app.write("launch.folder", r"C:\work\switchbay");
+        app.launch.more = true;
+        app.dialog = Some(Dialog::Launch);
+    }),
+    ("launch-dark", |app| {
+        scene(app, Choice::Dark, None);
+        app.write("launch.folder", r"C:\work\switchbay");
+        app.dialog = Some(Dialog::Launch);
+        app.menu = Some("launch.agent".into());
+    }),
+    ("palette-dark", |app| {
+        scene(app, Choice::Dark, Some("ses_01"));
+        app.dialog = Some(Dialog::Palette);
+    }),
+    ("empty-light", |app| {
+        app.theme = Choice::Light;
+        app.model.daemon = Some("Daemon 0.2.0 running".into());
+    }),
+    ("offline-light", |app| app.theme = Choice::Light),
 ];
 #[cfg(not(debug_assertions))]
 const SCENES: &[Scene] = &[];

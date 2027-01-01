@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use sb_protocol::{
-    AgentId, Approval, ApprovalEventNotification, ApprovalKind, ApprovalListResult, ApprovalStatus,
-    ConfigResult, DaemonInfoResult, Profile, ProfileListResult, QuotaEntry, QuotaGetResult,
-    QuotaStatus, QuotaUpdatedNotification, QuotaWindow, SelfCheckStatus, SessionEventNotification,
+    AgentId, AgentInfo, AgentsListResult, AgentsUpdatedNotification, Approval,
+    ApprovalEventNotification, ApprovalKind, ApprovalListResult, ApprovalStatus, ConfigResult,
+    DaemonInfoResult, Profile, ProfileListResult, QuotaEntry, QuotaGetResult, QuotaStatus,
+    QuotaUpdatedNotification, QuotaWindow, SelfCheckStatus, SessionEventNotification,
     SessionExitedNotification, SessionListResult, SessionRemovedNotification,
     SessionStateChangedNotification, SessionSummary, StateName,
 };
@@ -24,6 +25,7 @@ pub struct Model {
     pub approvals: Vec<Approval>,
     pub quota: Vec<QuotaEntry>,
     pub profiles: Vec<Profile>,
+    pub agents: Vec<AgentInfo>,
     /// The daemon's settings by their dotted path in `config.toml`.
     pub config: Value,
     /// Why there is no daemon, in its client's own words.
@@ -78,6 +80,11 @@ impl Model {
                     }
                 }
             }
+            "agents.updated" => {
+                if let Some(AgentsUpdatedNotification { agents }) = read(params) {
+                    self.agents = agents;
+                }
+            }
             "quota.updated" => {
                 if let Some(QuotaUpdatedNotification { entry }) = read(params) {
                     let same =
@@ -120,6 +127,11 @@ impl Model {
                     self.profiles = profiles;
                 }
             }
+            "agents.list" => {
+                if let Some(AgentsListResult { agents }) = read(result) {
+                    self.agents = agents;
+                }
+            }
             "config.get" => {
                 if let Some(ConfigResult { config, .. }) = read(result) {
                     self.config = config;
@@ -156,6 +168,14 @@ impl Model {
             Some("backslash_cr") => "\\\r",
             _ => "\r",
         }
+    }
+
+    /// Whether an agent wants this chord for itself (docs/09 §8).
+    pub fn passes_through(&self, chord: &str) -> bool {
+        let list = self.setting("terminal.passthrough_chords");
+        let list = list.and_then(Value::as_array).into_iter().flatten();
+        list.filter_map(Value::as_str)
+            .any(|c| c.eq_ignore_ascii_case(chord))
     }
 
     pub fn put_session(&mut self, session: SessionSummary) {
