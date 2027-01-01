@@ -284,7 +284,8 @@ mod tests {
         let asked = Asked::default();
         let log = asked.clone();
         let mut app = App::default();
-        app.model = crate::sample::model(1_800_000_000_000);
+        // Ahead of the clock, so no request runs out while a test is busy.
+        app.model = crate::sample::model(crate::app::now() + 86_400_000);
         app.foreground = true;
         app.link = Link::new(move |ask| {
             log.borrow_mut().push(match ask {
@@ -470,8 +471,12 @@ mod tests {
     fn a_request_takes_no_answer_until_it_stood_still() {
         let (mut window, asked) = window(1440.0);
         press(&mut window, "nav-inbox");
+        // A slow machine may take longer over one press than a request has to stand still.
+        window.state.desk.settled += 60_000;
         press(&mut window, "allow-apr_1");
         assert!(answers(&asked).is_empty(), "it only just appeared");
+        // The window draws again only when asked to, and this is what asks for it.
+        press(&mut window, "nav-inbox");
         settle(&mut window);
         press(&mut window, "allow-apr_1");
         press(&mut window, "allow-apr_1");

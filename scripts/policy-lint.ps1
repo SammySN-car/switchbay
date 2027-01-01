@@ -40,7 +40,7 @@ function Get-ShippedLines([System.IO.FileInfo]$File) {
     $out
 }
 
-$shipped = @(Get-RepoFiles @('crates', 'app/src-tauri/src', 'app/src') @('.rs', '.ts', '.svelte') |
+$shipped = @(Get-RepoFiles @('crates', 'app/native/src') @('.rs') |
     Where-Object { -not (Test-IsTestPath (Get-RelPath $_.FullName)) })
 
 # Rule 2 / NFR-021: credential store names only in the denylist and existence checks.
@@ -63,8 +63,8 @@ foreach ($file in $shipped) {
 
 # Rule 6 / NFR-025: bypass flags only inside the forbidden-argument validators.
 $bypass = '--dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--yolo\b|--full-auto|--approve-for-me'
-# sb-config holds the normative list; the launch dialog mirrors it for inline errors.
-$bypassAllowed = @('crates/sb-config/src/lib.rs', 'app/src/lib/launch/validation.ts')
+# sb-config holds the normative list; the window reads it from there.
+$bypassAllowed = @('crates/sb-config/src/lib.rs')
 foreach ($file in $shipped) {
     $rel = Get-RelPath $file.FullName
     foreach ($line in Get-ShippedLines $file) {
@@ -75,7 +75,7 @@ foreach ($file in $shipped) {
 }
 
 # NFR-023: login wording.
-foreach ($file in @(Get-RepoFiles @('app/src') @('.svelte', '.ts'))) {
+foreach ($file in @(Get-RepoFiles @('app/native/src') @('.rs'))) {
     $hits = Select-String -LiteralPath $file.FullName -Pattern 'sign in with|log in with' -AllMatches
     foreach ($hit in $hits) {
         $violations.Add("$(Get-RelPath $file.FullName):$($hit.LineNumber): vendor sign-in wording")
@@ -85,7 +85,7 @@ foreach ($file in @(Get-RepoFiles @('app/src') @('.svelte', '.ts'))) {
 # NFR-026: no vendor names in product or package names.
 $vendor = 'claude|anthropic|openai|codex|chatgpt|gemini|google|antigravity'
 $manifests = @(Get-RepoFiles @('crates', 'app') @('.toml', '.json') |
-    Where-Object { $_.Name -in @('Cargo.toml', 'package.json', 'tauri.conf.json') -and -not (Test-IsTestPath (Get-RelPath $_.FullName)) })
+    Where-Object { $_.Name -in @('Cargo.toml', 'tauri.conf.json') -and -not (Test-IsTestPath (Get-RelPath $_.FullName)) })
 foreach ($file in $manifests) {
     $rel = Get-RelPath $file.FullName
     if ($rel -like 'crates/sb-testkit/*') { continue }

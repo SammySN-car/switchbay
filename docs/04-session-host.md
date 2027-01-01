@@ -166,8 +166,8 @@ The waiter thread (§1.2 step 12) reads the exit code, then waits up to 500 ms f
 ## 6. Ctrl+C and Ctrl+Break
 
 - **Startup Ctrl+C reset (normative):** `switchbayd` (and any host/test process spawning ConPTY children) MUST call `SetConsoleCtrlHandler(NULL, FALSE)` once at startup before any ConPTY spawn so an inherited `ignore Ctrl+C` flag (e.g. when launched by a parent created with `CREATE_NEW_PROCESS_GROUP` or detached from another runner) is never inherited by ConPTY children. The desktop UI must spawn `switchbayd.exe` without `CREATE_NEW_PROCESS_GROUP` (use `DETACHED_PROCESS | CREATE_NO_WINDOW`).
-- **Ctrl+C:** xterm.js emits `\x03`; the daemon writes the byte to the ConPTY input. With `ENABLE_PROCESSED_INPUT` (cooked mode) the host turns it into `CTRL_C_EVENT` for all processes on the console (measured: SIGINT in node, direct and through the npm shim, no batch prompt). TUIs in raw mode receive `0x03` as input and handle it themselves (Claude, Codex, Gemini, agy).
-- **Copy vs interrupt:** if the xterm.js selection is non-empty, Ctrl+C copies and sends nothing; otherwise it sends `\x03`. Ctrl+Shift+C always copies.
+- **Ctrl+C:** the window sends `\x03`; the daemon writes the byte to the ConPTY input. With `ENABLE_PROCESSED_INPUT` (cooked mode) the host turns it into `CTRL_C_EVENT` for all processes on the console (measured: SIGINT in node, direct and through the npm shim, no batch prompt). TUIs in raw mode receive `0x03` as input and handle it themselves (Claude, Codex, Gemini, agy).
+- **Copy vs interrupt:** if text is selected in the terminal, Ctrl+C copies and sends nothing; otherwise it sends `\x03`. Ctrl+Shift+C always copies.
 - **Ctrl+Break:** `session.interrupt{kind:"ctrl_break"}` spawns `switchbay-ctrl.exe --pid <direct child pid> --event break` with `DETACHED_PROCESS | CREATE_NO_WINDOW` (no console of its own) and a 5 s timeout. Normative helper body (crate `sb-ctrl`):
   ```
   FreeConsole();                                   // harmless if none
@@ -185,25 +185,25 @@ The waiter thread (§1.2 step 12) reads the exit code, then waits up to 500 ms f
 
 ## 7. Keyboard, IME and paste
 
-- The host writes exactly the bytes xterm.js produces (VT input). The host never sends win32-input-mode sequences except the one Codex fallback below. Conhost emits `CSI ? 9001 h` and `CSI ? 1004 h` itself at startup even without the flag; the VT pipeline drops `?9001h` and keeps `?1004h` (focus reports are consumed by the host, measured).
-- IME: handled by xterm.js composition in WebView2; committed text arrives via `onData` as UTF-8.
-- Paste: xterm.js `paste()` applies bracketed paste when the app enabled mode 2004. The UI confirms pastes > 5,000 chars or > 50 lines.
+- The host writes exactly the bytes the window sends (VT input). The host never sends win32-input-mode sequences except the one Codex fallback below. Conhost emits `CSI ? 9001 h` and `CSI ? 1004 h` itself at startup even without the flag; the VT pipeline drops `?9001h` and keeps `?1004h` (focus reports are consumed by the host, measured).
+- IME: the window takes part in Windows text input; committed text is sent as UTF-8.
+- Paste: the window applies bracketed paste when the program enabled mode 2004. The UI confirms pastes > 5,000 chars or > 50 lines.
 - **Shift+Enter (and Ctrl+Enter, Alt+Enter) per agent** — `terminal.shift_enter` map, defaults:
 
   | Agent | Bytes sent | Evidence |
   |---|---|---|
   | Claude | `0x0A` (LF = Ctrl+J, "works in every terminal with no setup"); `\` + `0x0D` when SC-C11 finds `ctrl+j` rebound | [claude-code-notes.md, newline key](../research_notes/Unknowns%20resolution/claude-code-notes.md#u-29-claude-part-newline-key) |
   | Codex | `ESC CR` (`\x1b\r`, read by the TUI as Alt+Enter = `editor.insert_newline`); self-check SC-X12 switches to the win32-input-mode pair or disables | [codex.md, newline insertion](../research_notes/Unknowns%20resolution/codex.md#u-29-codex-part-newline-insertion-what-should-shiftenter-send) |
-  | Gemini, agy, generic | `\r` (plain Enter, xterm.js default; identical to Windows Terminal before 1.25). No newline mapping is sent because none was verified for these TUIs; users use the agent's own newline key | — |
+  | Gemini, agy, generic | `\r` (plain Enter; identical to Windows Terminal before 1.25). No newline mapping is sent because none was verified for these TUIs; users use the agent's own newline key | — |
 
   Allowed values per agent: `lf`, `esc_cr`, `cr`, `backslash_cr`.
-- Backspace: xterm.js sends `\x7f`. Claude documents a `^H` quirk (`CLAUDE_CODE_BS_AS_CTRL_BACKSPACE`); we do not set it.
+- Backspace: the window sends `\x7f`. Claude documents a `^H` quirk (`CLAUDE_CODE_BS_AS_CTRL_BACKSPACE`); we do not set it.
 
 ## 8. Terminal query answering
 
 ### 8.1 Rule: answer only what reaches the daemon
 
-The daemon's VT pipeline is the **only** responder (UI swallows xterm.js replies, [03 §8.5](03-ipc-protocol.md#85-who-answers-terminal-queries)). The responder runs in the reader thread (§1.2 step 5) and answers a query **only if it appears in the output stream**, in stream order, before any later byte is processed. A host that answers a query itself never forwards it, so there are never double replies.
+The daemon's VT pipeline is the **only** responder (the UI never replies, [03 §8.5](03-ipc-protocol.md#85-who-answers-terminal-queries)). The responder runs in the reader thread (§1.2 step 5) and answers a query **only if it appears in the output stream**, in stream order, before any later byte is processed. A host that answers a query itself never forwards it, so there are never double replies.
 
 Measured on the inbox host: DA1, DA2, DA3, DSR, CPR, DECXCPR, DECRQM and `CSI 18 t` are answered **by conhost** and never reach the daemon; OSC 10/11/12/52 queries and XTGETTCAP are swallowed with no reply; `OSC 4 ; n ; ?`, `OSC 7501 ; ?`, `CSI 14 t`, `CSI ? u` and `CSI > q` are forwarded; every OSC the host writes to the input pipe (including OSC 7501 and OSC 11 replies) is **dropped** before the agent; CSI replies on input pass. The OpenConsole passthrough host forwards queries instead of answering them; VT-02 records its exact list per pinned version.
 

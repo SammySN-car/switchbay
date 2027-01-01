@@ -77,7 +77,7 @@ const NODE_HINT: &str = "Pass your NODE_OPTIONS through to the agent.";
 pub const SECTIONS: &[Section] = &[
     Section {
         title: "General",
-        blurb: "The background service and language.",
+        blurb: "The background service.",
         advanced: false,
         settings: &[
             set(
@@ -92,12 +92,6 @@ pub const SECTIONS: &[Section] = &[
                 "How long the service waits with nothing running before it exits.",
                 Number("seconds"),
             ),
-            set(
-                "general.language",
-                "Language",
-                "Interface language code.",
-                Text,
-            ),
         ],
     },
     Section {
@@ -106,12 +100,6 @@ pub const SECTIONS: &[Section] = &[
         advanced: false,
         settings: &[
             set(
-                "terminal.font_family",
-                "Font",
-                "A font installed on this computer, with fallbacks.",
-                Text,
-            ),
-            set(
                 "terminal.font_size",
                 "Font size",
                 "Between 6 and 72.",
@@ -119,9 +107,9 @@ pub const SECTIONS: &[Section] = &[
             ),
             set(
                 "terminal.theme",
-                "Color scheme",
-                "Use follow-app to match Switchbay, or a preset name.",
-                Text,
+                "Colors programs expect",
+                "What a program is told when it asks if the terminal is dark or light.",
+                Choice(&[("follow-app", "Dark"), ("light", "Light")]),
             ),
             set(
                 "terminal.scrollback_lines",
@@ -130,22 +118,10 @@ pub const SECTIONS: &[Section] = &[
                 Number("lines"),
             ),
             set(
-                "terminal.persist_scrollback",
-                "Keep scrollback after a session ends",
-                "Lets you read an old session. Costs disk space.",
-                Bool,
-            ),
-            set(
                 "terminal.raw_ring_bytes",
                 "Output buffer",
                 "Recent raw output kept per session so a window can reconnect and redraw.",
                 Number("bytes"),
-            ),
-            set(
-                "terminal.max_live_terminals",
-                "Most live terminals at once",
-                "Between 1 and 32.",
-                Number(""),
             ),
             set(
                 "terminal.confirm_paste_chars",
@@ -444,26 +420,12 @@ pub const SECTIONS: &[Section] = &[
         title: "Privacy",
         blurb: "What stays in Switchbay's own database on this computer.",
         advanced: true,
-        settings: &[
-            set(
-                "privacy.store_prompts",
-                "Remember prompts in the timeline",
-                "Off by default. Prompts are never sent anywhere.",
-                Bool,
-            ),
-            set(
-                "privacy.store_raw_payloads",
-                "Keep full hook payloads",
-                "For debugging only. Makes the database larger.",
-                Bool,
-            ),
-            set(
-                "privacy.redact_patterns",
-                "Extra patterns to redact",
-                "Regular expressions added to the built-in ones, one on each line.",
-                List,
-            ),
-        ],
+        settings: &[set(
+            "privacy.redact_patterns",
+            "Extra patterns to redact",
+            "Regular expressions added to the built-in ones, one on each line.",
+            List,
+        )],
     },
     Section {
         title: "Keeping history",
@@ -501,12 +463,6 @@ pub const SECTIONS: &[Section] = &[
                 "retention.removed_sessions_days",
                 "Removed sessions",
                 "How long a removed session can be restored.",
-                Number("days"),
-            ),
-            set(
-                "retention.scrollback_days",
-                "Saved scrollback",
-                "",
                 Number("days"),
             ),
         ],
@@ -730,10 +686,22 @@ impl App {
 mod tests {
     use super::*;
 
+    /// Keys the file may hold that nothing reads, so the page does not offer them.
+    const UNREAD: [&str; 7] = [
+        "general.language",
+        "terminal.font_family",
+        "terminal.persist_scrollback",
+        "terminal.max_live_terminals",
+        "privacy.store_prompts",
+        "privacy.store_raw_payloads",
+        "retention.scrollback_days",
+    ];
+
     fn leaves(at: &Value, path: &str, found: &mut Vec<String>) {
         let known = SECTIONS.iter().flat_map(|s| s.settings);
         if known.into_iter().any(|s| s.key == path) {
             found.push(path.into());
+        } else if UNREAD.contains(&path) {
         } else if let Some(object) = at.as_object() {
             for (name, value) in object {
                 let path = if path.is_empty() {

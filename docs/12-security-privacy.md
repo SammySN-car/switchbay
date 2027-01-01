@@ -16,7 +16,7 @@ Related: [03 IPC](03-ipc-protocol.md) · [04 session host](04-session-host.md) �
 
 ## 2. Trust boundaries and threat model
 
-Boundaries: (B1) user's Windows logon session ↔ other users/remote hosts; (B2) Switchbay processes ↔ other processes of the same user; (B3) daemon ↔ agent processes (agents run untrusted model output and tools); (B4) UI webview ↔ Tauri core; (B5) Switchbay ↔ the internet (update only).
+Boundaries: (B1) user's Windows logon session ↔ other users/remote hosts; (B2) Switchbay processes ↔ other processes of the same user; (B3) daemon ↔ agent processes (agents run untrusted model output and tools); (B4) chat windows (web pages) ↔ the rest of Switchbay; (B5) Switchbay ↔ the internet (update only).
 
 Attacker model: we defend against other local users, remote network attackers, web pages in any browser, and accidental misuse. We do **not** defend against malware running as the same user with full rights (it could read the agents' credentials directly); we limit its convenience (token, gesture checks) but make no claims.
 
@@ -29,9 +29,9 @@ Attacker model: we defend against other local users, remote network attackers, w
 | T5 | Agent (prompt-injected) calls the hook URL itself to fake events or answer approvals (S, T) | B3 | Hook receiver only **receives** agent events; approvals are answered by the daemon, not via inbound HTTP; nonce is in `hook.json` readable by the user (so readable by the agent's tools): a fake event can at most change displayed state, never approve. Documented residual risk. |
 | T6 | Agent reads `daemon.json` token and drives the pipe (E) | B3 | Agents run as the same user and can read `<data>`. Mitigation: `approval.respond` requires `clientKind: "ui"` + fresh `gestureAt`; `session.sendText` and TERM_INPUT are also UI-only. Residual risk documented: a malicious same-user process can impersonate the UI. Hardening option (v0.6): store the token with DPAPI + pass to UI via inherited handle. |
 | T7 | Command injection through `cmd.exe` shim launch (T, E) | B2 | Recognised npm shims bypass cmd.exe entirely (node-direct, [04 §3.3](04-session-host.md#33-npm-and-cmd-shim-launch)); cmd mode bans `"`, `%`, CR, LF, NUL, uses `/d /v:off /s /c` and the absolute `cmd.exe` path |
-| T8 | Hook payload injects markup into the UI (XSS) (T, E) | B4 | Plain-text rendering everywhere; Svelte text bindings only (no `{@html}`); CSP without remote origins; Tauri capabilities minimal (§3.5) |
+| T8 | Hook payload injects markup into the UI (T, E) | B3 | The window draws text as text. It has no HTML, script or markup of its own (§3.5) |
 | T9 | Secrets in stored data (I) | — | Redaction (§5), `store_prompts`/`store_raw_payloads` off by default, scrollback not persisted by default, user-only ACLs |
-| T10 | Malicious update (T, E) | B5 | Tauri updater signature (minisign key, public key embedded), HTTPS GitHub Releases, SHA256SUMS + GitHub build attestations on every release; Authenticode signing via SignPath Foundation once accepted (ADR-025) (§3.6) |
+| T10 | Malicious update (T, E) | B5 | Updater signature (minisign key, public key embedded), HTTPS GitHub Releases, SHA256SUMS + GitHub build attestations on every release; Authenticode signing via SignPath Foundation once accepted (ADR-025) (§3.6) |
 | T11 | DLL planting next to `switchbayd.exe` (`conpty.dll` sideload) (E) | B2 | Binaries live in `<data>\bin\<version>\` with user-only ACL; daemon verifies SHA-256 of `conpty.dll`/`OpenConsole.exe` against a manifest embedded at build time before starting sessions (SC-H08); `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 \| LOAD_LIBRARY_SEARCH_APPLICATION_DIR)`; `conpty.dll` loaded only by absolute path with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR \| LOAD_LIBRARY_SEARCH_SYSTEM32` ([04 §1.2](04-session-host.md#12-spawn-sequence-normative)); a missing or bad file falls back to inbox conhost, never to a search-path load |
 | T12 | Elevated agent sessions inherit admin rights (E) | — | Daemon refuses to run elevated (exit 4, [02](02-architecture.md)); UI warns if started elevated |
 | T13 | Switchbay silently weakens agent safety (bypass flags, persistent allow rules) (E) | B3 | Forbidden-argument list; session-only permission updates; footprint check ([11 §6](11-quota-inventory-profiles.md#6-zero-footprint-self-check)) |
@@ -71,18 +71,19 @@ Attacker model: we defend against other local users, remote network attackers, w
 - `SearchPath` of the current directory disabled (`SetSearchPathMode(BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE)`; we resolve ourselves, [04 §2](04-session-host.md#2-agent-executable-detection)).
 - Forbidden-argument list ([05 §1](05-agent-adapters.md#1-the-agentadapter-trait)).
 
-### 3.5 UI (Tauri)
+### 3.5 UI
 
-- Tauri 2 capabilities file `app/src-tauri/capabilities/main.json` grants only: `core:default`, `notification:default`, `dialog:allow-open` (folder picker), `global-shortcut:allow-register`/`unregister`, `updater:default`, `window-state:default`, `autostart:allow-enable`/`disable`/`is-enabled`, and the app's own commands (`rpc`, `attach_stream`, `detach_stream`, `open_path_readonly`). No `shell:allow-execute`, no `fs:*` scope.
-- `tauri-plugin-shell` is used only for `open` of a folder/URL from a fixed allowlist (`https://github.com/SammySN-car/switchbay/*`), via a Rust command, not exposed to JS.
-- CSP in `tauri.conf.json` as in [09 §1](09-monitor-ui.md#1-architecture-of-the-ui-process). `dangerousDisableAssetCspModification` not set.
-- Links in terminal output (web-links addon) open via a Rust command that allows only `http`/`https` and asks for confirmation.
+- The window is native code. It loads no HTML and runs no script, so there is no page that could reach the daemon, a file or a shell.
+- Terminal output is data for the parser in `sb-vt`. It can move the cursor and set colors; it cannot open a link, a file or a program.
+- A web address in a terminal opens in the default browser when a person clicks it. Only `http` and `https` addresses are links, and the address that opens is the text on the screen, never a hidden target.
+- The two chat windows are web pages in a process of their own that has no connection to the daemon ([09 §14](09-monitor-ui.md#14-claude-and-chatgpt-chat-windows)).
+- No `unsafe` in `app/native` (`#![forbid(unsafe_code)]`).
 
 ### 3.6 Updates and distribution
 
-- Tauri updater 2.14.1 checks `https://github.com/SammySN-car/switchbay/releases/latest/download/latest.json` (static file on GitHub Releases), verifies the minisign signature with the embedded public key, then runs the NSIS installer in `passive` mode.
+- The updater (`app/native/src/updates.rs`) checks `https://github.com/SammySN-car/switchbay/releases/latest/download/latest.json` (static file on GitHub Releases), verifies the minisign signature with the embedded public key, then runs the NSIS installer in `passive` mode.
 - Releases are built in GitHub Actions with provenance attestations (`actions/attest-build-provenance`), SHA-256 sums published.
-- Until Authenticode signing is live: unsigned, with SHA256SUMS, build attestations, the Tauri updater signature and the README SmartScreen text ([13 §9](13-repo-build-release.md#9-signing)). Application to SignPath Foundation (free for OSS) after v0.2 (ADR-025).
+- Until Authenticode signing is live: unsigned, with SHA256SUMS, build attestations, the minisign updater signature and the README SmartScreen text ([13 §9](13-repo-build-release.md#9-signing)). Application to SignPath Foundation (free for OSS) after v0.2 (ADR-025).
 - Update check can be disabled (`updates.check = false`); it is the only outbound connection (NFR-016).
 
 ## 4. Approval safety
@@ -124,8 +125,8 @@ Redaction is best effort and documented as such. Tests: table-driven positives a
 
 ## 6. Security checklist for releases
 
-- [ ] `cargo deny check` (licenses, advisories, bans) and `cargo audit` clean; `pnpm audit --prod` clean or waived with reason.
-- [ ] No new Tauri capability without review.
+- [ ] `cargo deny check` (licenses, advisories, bans) clean.
+- [ ] No new site or host in the allow-list of `chat.rs` without review.
 - [ ] Hook receiver tests: wrong nonce, Origin present, wrong Host, oversize body, non-JSON → rejected.
 - [ ] Pipe tests: bad token, no hello, oversized frame, second pipe instance squat.
 - [ ] Footprint test passes on CI with fake agents.

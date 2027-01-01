@@ -12,10 +12,28 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Self-checks.** Results are kept per agent version and shared between Windows and WSL.
 - **Trust file.** Without `CLAUDE_CONFIG_DIR`, Claude Code keeps `.claude.json` in the home folder and not in `.claude`. SC-C08 now reads it there, on Windows too.
 
-### UI-R1 — Native window in Rust (phase 1, in progress)
+### UI-R6 — The native window is the only window
+
+- **Spec references.** `DECISIONS.md` D4, ADR-027 in [15](15-risks-open-questions.md), [09](09-monitor-ui.md), [13](13-repo-build-release.md).
+- **Current behavior.** The Tauri and Svelte window is gone, with its npm packages and its WebDriver suite. Entries below that name `app/src`, `app/src-tauri` or WebDriver describe v0.1.0.
+- **Node.** Still used twice: `npx @tauri-apps/cli` packs and signs the installers, and `it_pty_09` runs a node program in a terminal.
+- **Tests.** The journeys E2E-01 to E2E-12 have no WebDriver run any more. Unit tests press the same controls, and the Window workflow installs and works the real app once.
+- **Settings that did nothing.** Seven keys are read by no code: `general.language`, `terminal.font_family`, `terminal.persist_scrollback`, `terminal.max_live_terminals`, `privacy.store_prompts`, `privacy.store_raw_payloads` and `retention.scrollback_days`. The settings page no longer offers them. The file may still hold them.
+- **Release workflow.** Changed for the native window and checked by `scripts/test-release-workflow.py`. It has not published a release yet.
+
+### UI-R5 — Tray, notifications, updates, installer and chat windows in the native window
+
+- **Spec references.** [09](09-monitor-ui.md) §9, §14, [02](02-architecture.md) §5.4, [12](12-security-privacy.md) §3.6, [13](13-repo-build-release.md) §7.
+- **Current behavior.** The native window has its tray icon, toasts, updater and installer, and opens the Claude and ChatGPT chat windows.
+- **Tray badge.** The icon has no number on it. Its tooltip says how many sessions wait.
+- **Chat windows.** Each runs in a process of its own, so a page has no connection to the daemon at all.
+- **Updates.** Same feed and same key as v0.1.0, so an installed v0.1.0 can update to this window. A build of a fork follows that feed too.
+- **Links in a terminal.** Open without a question. The address that opens is the text on the screen, so there is no hidden target to confirm.
+
+### UI-R1 — Native window in Rust (first phase)
 
 - **Spec references.** `DECISIONS.md` D4, [02](02-architecture.md), [09](09-monitor-ui.md).
-- **Current behavior.** `app/native` draws the Fleet and one session in Rust with Rune, on sample data. The Tauri and Svelte app stays the shipped window until the native one matches it, and D4 changes only then.
+- **Current behavior.** `app/native` draws the window in Rust with Rune. It replaced the Tauri and Svelte app in UI-R6.
 - **Layout differences from 09.** Screens are listed in the sidebar, not in title-bar tabs. The sidebar groups running sessions by repository. The status line sits at the foot of the sidebar. Ended sessions share one Fleet tile.
 - **Dependency.** Rune is not on crates.io, so it is pinned to one git commit and allowed by name in `deny.toml`. Its `rune-text-fonts` crate carries the Inter font, so that crate alone may use OFL-1.1. Icons come from Lucide 0.460.0.
 

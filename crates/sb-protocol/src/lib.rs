@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Switchbay IPC protocol types, JSON-RPC messages, and TS/JSON Schema generation.
+//! Switchbay IPC protocol types, JSON-RPC messages, and JSON Schema generation.
 
 pub mod error;
 pub mod notify;

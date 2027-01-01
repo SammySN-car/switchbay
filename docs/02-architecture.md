@@ -35,10 +35,10 @@ Switchbay never talks to vendor APIs. Agents talk to their vendors themselves wi
 
 ```mermaid
 flowchart TB
-  subgraph UIproc["Switchbay.exe (Tauri 2, per user, 0..n windows, 1 process)"]
-    web["WebView2: Svelte 5 + xterm.js 6<br/>(app/src)"]
-    tauri["Rust shell (app/src-tauri)<br/>pipe client, toasts, updater, hotkeys"]
-    web <-- Tauri commands/events --> tauri
+  subgraph UIproc["Switchbay.exe (Rust + Rune, per user, 1 window, 1 process)"]
+    view["Screens and terminals<br/>(app/native/src/ui, pane.rs)"]
+    link["Line to the daemon (daemon.rs)<br/>tray, toasts, updater, hotkeys (shell.rs, …)"]
+    view <-- asks / updates --> link
   end
   subgraph D["switchbayd.exe (per user, single instance)"]
     ipc[IPC server<br/>\\.\pipe\switchbay-SID]
@@ -59,7 +59,7 @@ flowchart TB
   ctrl["switchbay-ctrl.exe<br/>(spawned on demand: Ctrl+Break)"]
   con["OpenConsole.exe<br/>(console host per session; inbox conhost fallback)"]
   cas["codex app-server<br/>(one per Codex pane, in the session's server job)"]
-  tauri <-- named pipe: JSON-RPC + binary terminal frames --> ipc
+  link <-- named pipe: JSON-RPC + binary terminal frames --> ipc
   relay -- HTTP POST loopback --> hk
   ad -- WebSocket JSON-RPC via app-server proxy / ws loopback --> cas
   pty -- pseudoconsole pipes --> con
@@ -71,7 +71,7 @@ flowchart TB
 
 | Container | Binary | Language | Lifetime | Owns |
 |---|---|---|---|---|
-| UI | `Switchbay.exe` | Rust (Tauri 2.13) + TypeScript/Svelte 5 + xterm.js 6 | While a window is open (closing the last window exits the process unless "keep in tray" is on) | Nothing durable; view state cached in daemon (`ui_state` table) |
+| UI | `Switchbay.exe` | Rust with Rune (`app/native`) | While the window is open. The tray icon lives as long as the window | Window place, theme and shortcuts in `<data>\ui.json`; other view state cached in daemon (`ui_state` table) |
 | Daemon | `switchbayd.exe` | Rust (tokio 1.54) | Started by the UI or at login; exits after `daemon.idle_exit_s` with no sessions and no clients | ConPTYs, Job Objects, hook listeners, SQLite, per-session runtime files |
 | Hook relay | `switchbay-hook.exe` | Rust (no tokio; blocking `ureq`-free minimal HTTP over `std::net`) | One process per hook/statusline invocation | Nothing |
 | Ctrl helper | `switchbay-ctrl.exe` | Rust | Milliseconds; spawned to deliver `CTRL_BREAK_EVENT` / `CTRL_C_EVENT` | Nothing |
@@ -135,9 +135,9 @@ flowchart LR
 
 ### 4.2 UI
 
-- `Switchbay.exe` is a normal Tauri 2 app installed per user (NSIS `currentUser`). Single instance via `tauri-plugin-single-instance` 2.5.5: a second launch focuses the existing window and forwards CLI args (e.g. `Switchbay.exe --focus ses_…` from a toast click).
+- `Switchbay.exe` is one Rust binary installed per user (NSIS `currentUser`). A second launch brings the first window to the front and ends.
 - It contains no session logic. All state comes from the daemon via `daemon.subscribe` notifications.
-- Multiple windows are supported (detach a pane into its own window); all windows share one pipe connection in the Rust shell.
+- There is one window. Up to four sessions share it side by side. The Claude and ChatGPT chat windows are separate processes of the same binary ([09 §14](09-monitor-ui.md#14-claude-and-chatgpt-chat-windows)).
 
 ### 4.3 Hook relay
 
@@ -147,7 +147,7 @@ flowchart LR
 
 ### 5.1 First run
 
-1. Installer puts `Switchbay.exe`, `switchbayd.exe`, `switchbay-hook.exe`, `switchbay-ctrl.exe`, `conpty.dll`, `OpenConsole.exe` in `%LOCALAPPDATA%\Programs\Switchbay\` (NSIS default for per-user Tauri).
+1. Installer puts `Switchbay.exe`, `switchbayd.exe`, `switchbay-hook.exe`, `switchbay-ctrl.exe`, `conpty.dll`, `OpenConsole.exe` in `%LOCALAPPDATA%\Programs\Switchbay\` (the per-user default of the installer).
 2. On first UI start: create `<data>` tree ([10 §6](10-data-model.md#6-file-locations)); copy the four Rust binaries + `conpty.dll` + `OpenConsole.exe` into `<data>\bin\<version>\` (verify SHA-256 against a manifest embedded in the UI binary); write default `config.toml` if absent; start the daemon from the versioned dir.
 3. UI shows the onboarding card: detected agents and versions, the zero-footprint statement, and "Take a footprint baseline now" (recommended).
 
@@ -170,7 +170,7 @@ Problem: the installer cannot replace a running `switchbayd.exe`, and ConPTY han
 Design:
 
 1. The daemon always runs from `<data>\bin\<daemonVersion>\`, never from the install dir. The installer only replaces files in `%LOCALAPPDATA%\Programs\Switchbay\`, which no daemon locks.
-2. Tauri updater (NSIS, passive mode) updates and restarts only the UI.
+2. The updater (NSIS, passive mode) updates and restarts only the UI.
 3. New UI starts, copies its bundled binaries into `<data>\bin\<newVersion>\`, connects to the running (old) daemon and calls `daemon.hello`.
 4. Compatibility: the UI supports daemon protocol majors `[current, current-1]` ([03 §9](03-ipc-protocol.md#9-versioning)). If compatible, it uses the old daemon and shows "Daemon update pending (N live sessions)". New sessions still run on the old daemon.
 5. When the old daemon has zero live sessions, the UI calls `daemon.shutdown{reason:"upgrade"}` and starts the new daemon. If the user clicks **Restart daemon now**, the UI shows the list of live sessions, and on confirm: each session is gracefully stopped, then marked resumable; the new daemon starts; the UI offers **Resume all** (native resume, FR-108).
@@ -218,13 +218,13 @@ sequenceDiagram
 
 ### 7.1 Terminal output
 
-`Agent → ConPTY → reader thread → vt::Pipeline (answer queries; extract OSC; mirror; ring) → term::Fanout → pipe frame 0x10 TERM_OUTPUT → UI Rust shell → Tauri event (Uint8Array) → xterm.js write()`.
+`Agent → ConPTY → reader thread → vt::Pipeline (answer queries; extract OSC; mirror; ring) → term::Fanout → pipe frame 0x10 TERM_OUTPUT → sb_ipc::client → pane.rs (vt100) → next frame`.
 
-UI-side coalescing: the shell batches frames per session per animation frame (≤ 16 ms) before emitting to the webview.
+UI-side coalescing: everything that arrived since the last frame is drawn once.
 
 ### 7.2 Keystrokes and paste
 
-`xterm.js onData/onBinary → Tauri command term_input → pipe frame 0x11 TERM_INPUT → daemon writer channel → WriteFile`. Ctrl+C arrives as byte `0x03` from xterm.js and is written as-is ([04 §6](04-session-host.md#6-ctrlc-and-ctrlbreak)). Paste goes through xterm.js `paste()`, which wraps in bracketed-paste markers when the app enabled mode 2004.
+`key event → keys.rs → sb_ipc::client → pipe frame 0x11 TERM_INPUT → daemon writer channel → WriteFile`. Ctrl+C arrives as byte `0x03` from the window and is written as-is ([04 §6](04-session-host.md#6-ctrlc-and-ctrlbreak)). A paste is wrapped in bracketed-paste markers when the program enabled mode 2004.
 
 ### 7.3 Claude hook (non-blocking event, e.g. `Stop`)
 

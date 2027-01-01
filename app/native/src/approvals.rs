@@ -23,7 +23,7 @@ const HISTORY_PAGE: usize = 100;
 #[derive(Default)]
 pub struct Desk {
     /// When the requests on screen last changed or moved.
-    settled: i64,
+    pub(crate) settled: i64,
     sending: HashSet<String>,
     /// Requests whose wide session rule a person has looked at.
     reviewed: HashSet<String>,

@@ -16,11 +16,10 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
+      # One terminal test (IT-PTY-09) runs a Node program.
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: pnpm
       - name: Format check
         run: cargo fmt --check
       - name: Build workspace
@@ -62,18 +61,6 @@ jobs:
             }
           }
           exit $testExit
-      - name: Install UI dependencies
-        run: pnpm -C app install --frozen-lockfile
-      - name: UI dependency audit (12 §6)
-        run: pnpm -C app audit --prod
-      - name: UI lint and typecheck
-        run: |
-          pnpm -C app lint
-          pnpm -C app check
-      - name: UI unit tests
-        run: pnpm -C app test
-      - name: UI build
-        run: pnpm -C app build
 
   conpty-golden:
     strategy:

@@ -13,7 +13,11 @@ try {
   $payload = & (Join-Path $PSScriptRoot 'stage-release-payload.ps1')
   $env:SWITCHBAY_BUILD_PAYLOAD_MANIFEST = $payload.Manifest
   $env:CARGO_NET_OFFLINE = 'true'
-  pnpm -C app tauri build --bundles nsis --config $payload.Config
+  cargo build --release --offline -p switchbay-native
+  if ($LASTEXITCODE -ne 0) { throw 'Window build failed' }
+  Push-Location app/native
+  npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis --no-binary-patching --config $payload.Config
+  Pop-Location
   if ($LASTEXITCODE -ne 0) { throw 'NSIS bundle build failed' }
   & (Join-Path $PSScriptRoot 'test-nsis-bundle.ps1')
 } finally {

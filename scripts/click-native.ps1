@@ -1,6 +1,6 @@
 # Opens the native window for real and uses it with real mouse and keyboard input, which the
-# in-process tests cannot do. First with sample sessions, then with a daemon of its own: it starts
-# a command prompt from the form and types a command into it. Needs a build with debug assertions
+# in-process tests cannot do. First with sample sessions, then with a daemon of its own: it opens
+# the folder picker, starts a command prompt from the form and types a command into it. Needs a build with debug assertions
 # and the daemon's payload beside it. Everything the daemon writes goes to a temporary folder.
 param([Parameter(Mandatory)] [string] $Exe, [Parameter(Mandatory)] [string] $Shots)
 
@@ -16,6 +16,7 @@ public static class Native {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
@@ -117,6 +118,20 @@ try {
     Save-Window $window '3-connected' | Out-Null
     Send-Keys '^+n'
     Send-Keys '{TAB}'
+    # Browse opens the system's folder picker.
+    Invoke-Press $window 840 373
+    $picker = [IntPtr]::Zero
+    for ($i = 0; $i -lt 150 -and $picker -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 100
+        $picker = [Native]::FindWindowW('#32770', "Choose the session's folder")
+    }
+    if ($picker -eq [IntPtr]::Zero) {
+        Save-Window $window 'no-picker' | Out-Null
+        throw 'Browse did not open the folder picker.'
+    }
+    Send-Keys '{ESC}'
+    # The click left the focus on Browse.
+    Send-Keys '+{TAB}'
     # SendKeys reads some characters as commands. Braces make them plain.
     Send-Keys ($work -replace '[+^%~(){}\[\]]', '{$0}')
     Save-Window $window '4-form' | Out-Null

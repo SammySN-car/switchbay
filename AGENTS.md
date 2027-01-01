@@ -3,7 +3,7 @@
 ## What this project is
 Switchbay is a free (Apache-2.0), Windows-first desktop **monitor and connector** for coding-agent CLIs: Claude Code, Codex CLI, Antigravity CLI (`agy`), Gemini CLI and generic CLIs. It hosts the user's own installed CLIs in terminal panes (ConPTY), shows live status for each session, gathers approval prompts into one inbox, manages handoffs between agents, and shows quotas. It integrates **only** through each agent's official mechanisms: hooks, plugins, `--settings` files, documented env vars, and the Codex app-server. It never adds its own AI features, never calls vendor APIs and never handles credentials.
 
-Architecture: a Rust daemon `switchbayd.exe` (tokio, a custom DirectConptyBackend on ConPTY/OpenConsole, SQLite, named-pipe JSON-RPC), a Tauri 2 + Svelte + xterm.js UI `Switchbay.exe`, and the helpers `switchbay-hook.exe` and `switchbay-ctrl.exe`.
+Architecture: a Rust daemon `switchbayd.exe` (tokio, a custom DirectConptyBackend on ConPTY/OpenConsole, SQLite, named-pipe JSON-RPC), a native window `Switchbay.exe` in Rust with Rune (`app/native`), and the helpers `switchbay-hook.exe` and `switchbay-ctrl.exe`.
 
 ## The spec is binding
 - `DECISIONS.md`: product decisions D1–D8.
@@ -24,7 +24,6 @@ Use exact names, IDs, paths, JSON shapes, argv templates, error codes and config
   - `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings)
   - `cargo deny --offline check`
   - `cargo test --workspace --offline --no-fail-fast -- --test-threads=1`, run from **both PowerShell and Git Bash**. A suite that passes only in one shell is not passing.
-  - `pnpm -C app test`
 - **Minimum gate for every commit, even when told to skip full verification:** `cargo build --workspace --all-targets --offline` succeeds, `cargo clippy --workspace --all-targets --offline -- -D warnings` is clean, and the tests of the crates you touched pass (`cargo test -p <crate> --offline -- --test-threads=1`). Never commit code that does not compile. Wave 8 was committed unbuilt and needed a repair commit (b0b86ae).
 - The authoritative test run is unsandboxed: registry, process-group and ConPTY timing tests don't run reliably inside an agent sandbox.
 - Report after each wave: tasks and commits, test commands with pass/fail/ignored counts for both shells, warnings, new deviations, and what's next.
@@ -40,8 +39,8 @@ Use exact names, IDs, paths, JSON shapes, argv templates, error codes and config
 - No local-model routes: do not use Ollama or any local LLM (for example Codex `--oss`) in tests, docs, presets or code. The maintainer decided this on 2026-12-21; it does not touch anything installed on their machine.
 
 ## Environment (Windows 11)
-Installed: Rust 1.100.1 (rustup, MSVC target, rustfmt, clippy), cargo-deny, VS 2022 Build Tools (C++ and Windows 11 SDK), Node 22, pnpm 12.26.0 (via corepack), Python 3.13, .NET, and git.
-Pre-approved downloads: the Microsoft.Windows.Console.ConPTY 1.25.261109001 NuGet package from nuget.org (verify SHA-512 and never commit the binaries), WebdriverIO, and `tauri-driver` 2.2.0 at the versions pinned in doc 13, from official registries only. `jsdom` 31.0.1 is installed as the vitest DOM environment for component tests (approved by the user).
+Installed: Rust 1.100.1 (rustup, MSVC target, rustfmt, clippy), cargo-deny, VS 2022 Build Tools (C++ and Windows 11 SDK), Node 22, Python 3.13, .NET, and git.
+Pre-approved downloads: the Microsoft.Windows.Console.ConPTY 1.25.261109001 NuGet package from nuget.org (verify SHA-512 and never commit the binaries), and the Tauri CLI 2.13.0 from npm (it packs and signs the installers).
 
 ## Known gotchas (learned the hard way)
 - The Windows "ignore Ctrl+C" flag is inherited by child processes. The daemon and the sb-pty spawn path call `SetConsoleCtrlHandler(NULL, FALSE)` before any ConPTY spawn, and the UI never spawns the daemon with `CREATE_NEW_PROCESS_GROUP`. Regression test: `vt05_recovers_from_inherited_ctrl_c_ignore`.

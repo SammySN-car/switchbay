@@ -2,7 +2,7 @@
 
 Related: [02 architecture](02-architecture.md) · [04 session host](04-session-host.md) · [12 security](12-security-privacy.md) · [10 data model](10-data-model.md)
 
-Protocol version: **1.0**. The protocol is implemented in crate `sb-protocol` (Rust types, `serde`) and exported to TypeScript with `ts-rs` 12.0.1 into `app/src/lib/protocol/generated/`. The Rust types are normative; this document mirrors them.
+Protocol version: **1.0**. The protocol is implemented in crate `sb-protocol` (Rust types, `serde`), with a JSON Schema generated from them for other clients. The Rust types are normative; this document mirrors them.
 
 ## 1. Transport
 
@@ -33,7 +33,7 @@ Every message is a frame:
 | `0x01` | `JSON` | both | One UTF-8 JSON-RPC 2.0 message (request, response, or notification). No batches. |
 | `0x10` | `TERM_OUTPUT` | daemon → UI | `stream_id: u32 LE`, `seq: u64 LE` (byte offset of the first payload byte in the session's output stream), `bytes` |
 | `0x11` | `TERM_INPUT` | UI → daemon | `stream_id: u32 LE`, `bytes` (max 64 KiB per frame) |
-| `0x12` | `TERM_ACK` | UI → daemon | `stream_id: u32 LE`, `acked_seq: u64 LE` (all output bytes `< acked_seq` were consumed by xterm.js) |
+| `0x12` | `TERM_ACK` | UI → daemon | `stream_id: u32 LE`, `acked_seq: u64 LE` (all output bytes `< acked_seq` were consumed by the terminal) |
 | `0x13` | `TERM_SNAPSHOT` | daemon → UI | `stream_id: u32 LE`, `seq: u64 LE` (output offset the snapshot corresponds to), `bytes` (VT byte stream that reproduces scrollback + screen + modes, see §8.3) |
 
 - `stream_id` is allocated by the daemon in `term.attach` and is unique per connection.
@@ -592,13 +592,13 @@ Up to 32 streams per connection; multiple streams MAY target the same session (e
 ### 8.2 Flow control
 
 - Per stream, the daemon tracks `sent_seq` and `acked_seq`. It stops sending `TERM_OUTPUT` when `sent_seq - acked_seq > 2 MiB` (window). It resumes when acked.
-- The UI acks after xterm.js `write(data, callback)` completes, batched at most every 50 ms.
+- The UI acks after its terminal has taken the bytes, batched at most every 50 ms.
 - While a stream is paused, output continues into the daemon ring (the agent is never blocked by a slow UI). If the stream falls more than the ring size behind, the daemon drops pending output for that stream and sends a fresh `TERM_SNAPSHOT` (resync), followed by live output.
 - Background thumbnails SHOULD attach with a low-rate mode: `term.attach{..., mode:"thumbnail"}` sends a UTF-8 plain-text snapshot of up to the last eight populated screen rows in `TERM_SNAPSHOT`. Updates occur at most once per two seconds, with no `TERM_OUTPUT` frames. Live attachments receive VT snapshots as described below.
 
 ### 8.3 Snapshot format (scrollback replay)
 
-The snapshot is a VT byte stream generated from the daemon's `vt100` mirror that, written into a fresh xterm.js terminal of the same size, reproduces:
+The snapshot is a VT byte stream generated from the daemon's `vt100` mirror that, written into a fresh terminal of the same size, reproduces:
 
 1. `ESC c` (RIS) then `ESC [ ? 1049 l` (ensure primary screen).
 2. Scrollback lines (oldest first, up to `term.replay_lines`, default 5000), each rendered with SGR attributes (`vt100::Screen::rows_formatted` over the scrollback), separated by `\r\n`.
@@ -608,48 +608,21 @@ The snapshot is a VT byte stream generated from the daemon's `vt100` mirror that
 6. Cursor position (`CUP`) and SGR state (`attributes_formatted`).
 7. Title via `OSC 0` (sanitized).
 
-The snapshot MUST NOT contain any query sequence (DA, DSR, OSC `?`), so replaying it into xterm.js cannot trigger replies (and the UI swallows replies anyway, §8.5).
+The snapshot MUST NOT contain any query sequence (DA, DSR, OSC `?`), so replaying it cannot trigger replies (and the UI never answers anyway, §8.5).
 
 ### 8.4 Resize policy
 
-ConPTY has one size. Policy: **last focused attachment wins**. The UI sends `term.resize` only from the focused pane (or when a pane becomes focused). Thumbnails never resize. When a pane is focused at a different size, xterm.js is resized locally first, then `term.resize` is sent.
+ConPTY has one size. Policy: **last focused attachment wins**. The UI sends `term.resize` only from the focused pane (or when a pane becomes focused). Thumbnails never resize. When a pane is focused at a different size, its terminal is resized locally first, then `term.resize` is sent.
 
 ### 8.5 Who answers terminal queries
 
-Exactly one component answers terminal queries: the **daemon's VT pipeline** ([04 §8](04-session-host.md#8-terminal-query-answering)). The UI MUST suppress xterm.js's built-in replies by registering parser handlers that swallow query sequences:
+Exactly one component answers terminal queries: the **daemon's VT pipeline** ([04 §8](04-session-host.md#8-terminal-query-answering)). A client MUST NOT answer them. A terminal library with built-in replies (xterm.js, for example) needs those replies suppressed. The window reads output with the `vt100` crate, which parses and never replies, so there is nothing to suppress.
 
-```ts
-// app/src/lib/term/suppressReplies.ts (normative; verbatim from spikes/xterm-suppress, verified against @xterm/xterm 6.0.0)
-import type { Terminal, IDisposable } from '@xterm/xterm';
-export function suppressReplies(term: Terminal): IDisposable {
-  const p = term.parser;
-  const swallow = () => true;
-  const ds: IDisposable[] = [
-    p.registerCsiHandler({ final: 'c' }, swallow),                                   // DA1
-    p.registerCsiHandler({ prefix: '>', final: 'c' }, swallow),                      // DA2
-    p.registerCsiHandler({ prefix: '=', final: 'c' }, swallow),                      // DA3
-    p.registerCsiHandler({ final: 'n' }, swallow),                                   // DSR 5n, CPR 6n
-    p.registerCsiHandler({ prefix: '?', final: 'n' }, swallow),                      // DECXCPR, ?996n
-    p.registerCsiHandler({ intermediates: '$', final: 'p' }, swallow),               // DECRQM (ANSI)
-    p.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, swallow),  // DECRQM (private)
-    p.registerCsiHandler({ prefix: '>', final: 'q' }, swallow),                      // XTVERSION
-    p.registerCsiHandler({ prefix: '?', final: 'u' }, swallow),                      // kitty keyboard query
-    p.registerCsiHandler({ final: 't' }, (ps) => [11, 13, 14, 15, 16, 18, 19, 20, 21].includes(ps[0] as number)),
-    p.registerCsiHandler({ prefix: '?', final: 'h' }, (ps) => ps.length === 1 && ps[0] === 2031),
-    p.registerDcsHandler({ intermediates: '$', final: 'q' }, swallow),               // DECRQSS
-    p.registerDcsHandler({ intermediates: '+', final: 'q' }, swallow),               // XTGETTCAP
-    ...[4, 10, 11, 12, 17, 19].map((id) => p.registerOscHandler(id, (d) => d.split(';').includes('?'))),
-    p.registerOscHandler(52, (d) => d.split(';')[1] === '?'),
-  ];
-  return { dispose: () => ds.forEach((d) => d.dispose()) };
-}
-```
-
-Rules that go with it: never set the xterm.js `windowOptions` option (window-report replies stay off); keep `vtExtensions.kittyKeyboard` off; register **no** OSC 7501 handler in the UI (OSC 7501 is consumed by the daemon; xterm.js ignores unknown OSCs). The theme reaches agents through `COLORFGBG` ([04 §4](04-session-host.md#4-environment-construction)) and the daemon's OSC 10/11 answers. Regression test VT-07 (`suppressReplies.test.ts`, port of `spikes/xterm-suppress/s23-test.ts`) asserts that `onData` emits nothing for every query in the matrix. Evidence: [windows-conpty.md, xterm.js reply suppression](../research_notes/Unknowns%20resolution/windows-conpty.md#s-23--u-25-suppressing-xtermjs-6-replies).
+The UI also ignores OSC 7501, which the daemon consumes. The theme reaches agents through `COLORFGBG` ([04 §4](04-session-host.md#4-environment-construction)) and the daemon's OSC 10/11 answers.
 
 ### 8.6 Input encoding
 
-Bytes from xterm.js `onData` (UTF-8 string → bytes) and `onBinary` (latin1 → bytes) are sent verbatim in `TERM_INPUT`. The daemon does not translate keys (win32-input-mode is not used by the host, except the Codex Shift+Enter fallback of SC-X12; see [04 §7](04-session-host.md#7-keyboard-ime-and-paste)). Shift+Enter / Ctrl+Enter / Alt+Enter are mapped by the UI per agent (`terminal.shift_enter`, [04 §7](04-session-host.md#7-keyboard-ime-and-paste)) before sending.
+The UI turns keys and text into bytes (`app/native/src/keys.rs`, UTF-8) and sends them in `TERM_INPUT`. The daemon does not translate keys (win32-input-mode is not used by the host, except the Codex Shift+Enter fallback of SC-X12; see [04 §7](04-session-host.md#7-keyboard-ime-and-paste)). Shift+Enter / Ctrl+Enter / Alt+Enter are mapped by the UI per agent (`terminal.shift_enter`, [04 §7](04-session-host.md#7-keyboard-ime-and-paste)) before sending.
 
 ## 9. Versioning
 

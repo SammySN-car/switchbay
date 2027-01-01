@@ -37,7 +37,6 @@ jobs:
           toolchain: 1.100.1
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -46,12 +45,10 @@ jobs:
         env:
           SWITCHBAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
-          $cfg = Get-Content -Raw app/src-tauri/tauri.conf.json | ConvertFrom-Json
-          $package = Get-Content -Raw app/package.json | ConvertFrom-Json
-          if ($cfg.version -ne $package.version) { throw 'Tauri and npm versions differ' }
+          $cfg = Get-Content -Raw app/native/tauri.conf.json | ConvertFrom-Json
           $rustVersion = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"$' |
             Select-Object -First 1
-          if ($cfg.version -ne $rustVersion.Matches[0].Groups[1].Value) { throw 'Tauri and Cargo versions differ' }
+          if ($cfg.version -ne $rustVersion.Matches[0].Groups[1].Value) { throw 'The bundler and Cargo versions differ' }
           if ($env:SWITCHBAY_DRY_RUN -ne 'true') {
             if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -ne "v$($cfg.version)") {
               throw 'Create a tag matching the workspace version before requesting a release'
@@ -61,11 +58,9 @@ jobs:
             }
           }
           "version=$($cfg.version)" >> $env:GITHUB_OUTPUT
-      - name: Install pinned UI dependencies
-        run: pnpm install --frozen-lockfile
       - name: Fetch the pinned Microsoft ConPTY payload
         run: ./scripts/fetch-conpty.ps1
-      - name: Workspace and UI checks
+      - name: Workspace checks
         id: tests
         env:
           # Hosted runners run elevated and the daemon refuses that; debug builds only (same as ci.yml).
@@ -75,8 +70,6 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace --no-fail-fast -- --test-threads=1
-          pnpm -C app test
-          pnpm -C app check
           ./scripts/test-nsis-uninstall.ps1
       - name: Workspace tests in Git Bash
         shell: bash
@@ -86,6 +79,9 @@ jobs:
         run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
       - name: Build the daemon and helper executables
         id: build_helpers
+        env:
+          # The C runtime goes into the exe, so it starts on a machine without the VC++ package.
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release --locked -p sb-daemon -p sb-hook -p sb-ctrl
       - name: Sign the daemon and helper executables
         id: sign_helpers
@@ -102,15 +98,17 @@ jobs:
           policy: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           artifact-configuration: ${{ vars.SIGNPATH_HELPERS_CONFIGURATION }}
           token: ${{ secrets.SIGNPATH_API_TOKEN }}
-      - name: Embed the final payload hashes and build the UI without bundling
+      - name: Embed the final payload hashes and build the window
         id: build_ui
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
           $payload = ./scripts/stage-release-payload.ps1
           $env:SWITCHBAY_BUILD_PAYLOAD_MANIFEST = $payload.Manifest
-          pnpm -C app tauri build --no-bundle --config $payload.Config -- --locked
+          cargo build --release --locked -p switchbay-native
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "config=$($payload.Config)" >> $env:GITHUB_OUTPUT
-      - name: Sign the UI executable
+      - name: Sign the window
         id: sign_ui
         if: vars.SIGNPATH_ENABLED == 'true'
         uses: ./.github/actions/sign-switchbay
@@ -127,7 +125,9 @@ jobs:
         env:
           SWITCHBAY_BUNDLE_CONFIG: ${{ steps.build_ui.outputs.config }}
         run: |
-          pnpm -C app tauri bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
+          Push-Location app/native
+          npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
+          Pop-Location
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/test-nsis-bundle.ps1
           ./scripts/test-msi-bundle.ps1
@@ -164,9 +164,9 @@ jobs:
           }
           $installer = (Get-ChildItem target/release-artifacts -Filter '*-setup.exe').FullName
           # Suppress signer stdout because only the signature file is used.
-          pnpm -C app tauri signer sign --app-version $env:SWITCHBAY_VERSION $installer | Out-Null
+          npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version $env:SWITCHBAY_VERSION $installer | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path -LiteralPath "$installer.sig")) { throw 'Expected a Tauri signature for the final NSIS installer' }
+          if (!(Test-Path -LiteralPath "$installer.sig")) { throw 'Expected an updater signature for the final NSIS installer' }
           'signed=true' >> $env:GITHUB_OUTPUT
       - name: Write latest.json for the signed NSIS installer
         id: update_feed

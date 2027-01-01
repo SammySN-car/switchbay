@@ -1,15 +1,16 @@
-name: Native UI
+name: Window
 
 on:
   push:
-    branches: ["feat/rune-ui", "native/**"]
+    branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-ui-${{ github.ref }}
+  group: window-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,11 +42,11 @@ jobs:
           mkdir -p shots
           for scene in $(grep -oE '^    \("[a-z-]+"' app/native/src/main.rs | grep -oE '[a-z-]+'); do
             for size in 1440x900 375x812; do
-              ./target/debug/switchbay-native --scene "$scene" --size "$size" --scale 2 --settle --snap "shots/$scene-$size.png"
+              ./target/debug/Switchbay --scene "$scene" --size "$size" --scale 2 --settle --snap "shots/$scene-$size.png"
             done
           done
-          ./target/debug/switchbay-native --scene fleet-light --size 1440x1500 --settle --snap shots/fleet-light-whole.png
-          ./target/debug/switchbay-native --scene fleet-dark --size 800x1000 --settle --snap shots/fleet-dark-two-columns.png
+          ./target/debug/Switchbay --scene fleet-light --size 1440x1500 --settle --snap shots/fleet-light-whole.png
+          ./target/debug/Switchbay --scene fleet-dark --size 800x1000 --settle --snap shots/fleet-dark-two-columns.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -87,7 +88,7 @@ jobs:
           cargo build --release -p switchbay-native --locked
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory build/payload, shots | Out-Null
-          Copy-Item target/release/switchbay-native.exe build/Switchbay.exe
+          Copy-Item target/release/Switchbay.exe build
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md build
           Copy-Item target/release/switchbay-payload/* build/payload -Exclude tauri.bundle.json
       # The same bundler as the released versions, so the setup file upgrades them in place.
@@ -95,11 +96,11 @@ jobs:
         shell: pwsh
         working-directory: app/native
         run: |
-          Copy-Item ../../target/release/switchbay-native.exe ../../target/release/Switchbay.exe
           npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis,msi --no-binary-patching --config ../../target/release/switchbay-payload/tauri.bundle.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ../../scripts/test-nsis-bundle.ps1
           ../../scripts/test-msi-bundle.ps1
+          ../../scripts/test-nsis-uninstall.ps1
       - name: Upgrade the released version with it, then uninstall
         shell: pwsh
         run: |
@@ -109,11 +110,11 @@ jobs:
       - name: Render one frame
         shell: pwsh
         run: |
-          ./target/perf/switchbay-native.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
+          ./target/perf/Switchbay.exe --scene session-dark --size 1440x900 --settle --snap shots/windows-session-dark.png
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path shots/windows-session-dark.png)) { throw 'The build did not render.' }
       - name: Use the real window with a real mouse and keyboard
         shell: pwsh
-        run: ./scripts/click-native.ps1 -Exe target/perf/switchbay-native.exe -Shots shots
+        run: ./scripts/click-native.ps1 -Exe target/perf/Switchbay.exe -Shots shots
       - uses: actions/upload-artifact@v4
         with:
           name: switchbay-native-windows

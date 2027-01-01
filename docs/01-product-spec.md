@@ -203,7 +203,7 @@ Priority: **M** = MVP (v0.1 to v0.5, see [14](14-implementation-plan.md)), **L**
 | FR-1103 | Light, dark and high-contrast themes; follow Windows theme by default. | M |
 | FR-1104 | Settings UI edits `config.toml`; invalid values are rejected with the key name. | M |
 | FR-1105 | An **About / Diagnostics** page shows versions, console host, agent capability table (auto-generated from probes and the runtime self-checks of [16](16-runtime-self-checks.md)), daemon status and log path, and offers **Copy diagnostics** (manual crash report). | M |
-| FR-1106 | Update check against GitHub Releases (Tauri updater), on by default, can be turned off; nothing else contacts the network. | M |
+| FR-1106 | Update check against GitHub Releases (minisign-signed updates), on by default, can be turned off; nothing else contacts the network. | M |
 
 ## 5. Non-functional requirements
 
@@ -213,7 +213,7 @@ Measured on the reference machine: Windows 11 24H2, 4 performance cores, 16 GB R
 |---|---|---|---|
 | NFR-001 | Daemon idle RAM (no sessions) | ≤ 30 MB private working set | `tests/perf/ram.ps1` |
 | NFR-002 | Daemon RAM per session (10k lines scrollback, idle) | ≤ 15 MB incremental | same |
-| NFR-003 | UI RAM with 8 visible terminals | ≤ 300 MB total for `Switchbay.exe` + its WebView2 processes | same |
+| NFR-003 | UI RAM with 8 visible terminals | ≤ 300 MB for `Switchbay.exe` | same |
 | NFR-004 | Daemon CPU, 8 idle sessions | ≤ 0.5% of one core averaged over 60 s | `typeperf` |
 | NFR-005 | Sessions surviving UI exit/crash/update | 100% | e2e test E2E-07 |
 | NFR-006 | UI cold start to interactive fleet grid (daemon already running) | ≤ 1.5 s p95 | e2e timing |
@@ -227,7 +227,7 @@ Measured on the reference machine: Windows 11 24H2, 4 performance cores, 16 GB R
 | NFR-014 | Daemon crash recovery | UI shows "daemon restarted", previous live sessions offered for native resume within 3 s | e2e E2E-09 |
 | NFR-015 | Installer size (NSIS) | ≤ 25 MB | CI artifact check |
 | NFR-016 | Zero network traffic except update check | 0 other connections | CI test with a firewall log or `netstat` diff |
-| NFR-017 | Accessibility | All interactive elements reachable by keyboard; names exposed via UIA through WebView2; WCAG 2.2 AA contrast | manual audit + axe in e2e |
+| NFR-017 | Accessibility | All interactive elements reachable by keyboard; names exposed via UIA; WCAG 2.2 AA contrast | manual audit + unit tests of names, focus and contrast in `app/native` |
 | NFR-018 | Unicode | Correct rendering of CJK wide chars and emoji (Unicode 11 widths) | golden screenshot tests |
 | NFR-019 | Hook relay overhead | `switchbay-hook.exe` process start to exit ≤ 50 ms p95 for non-blocking events | benchmark |
 | NFR-020 | SQLite write latency | ≤ 5 ms p95 per event batch; WAL mode | benchmark |
