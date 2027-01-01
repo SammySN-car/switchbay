@@ -1,0 +1,9 @@
+{
+  "name": "switchbay-bundler",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pins the installer packer and updater signer (Tauri CLI). Nothing of it ships in the app.",
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

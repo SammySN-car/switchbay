@@ -16,7 +16,7 @@ try {
   cargo build --release --offline -p switchbay-native
   if ($LASTEXITCODE -ne 0) { throw 'Window build failed' }
   Push-Location app/native
-  npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis --no-binary-patching --config $payload.Config
+  & (Join-Path $PSScriptRoot 'tauri-cli.ps1') bundle --bundles nsis --no-binary-patching --config $payload.Config
   Pop-Location
   if ($LASTEXITCODE -ne 0) { throw 'NSIS bundle build failed' }
   & (Join-Path $PSScriptRoot 'test-nsis-bundle.ps1')

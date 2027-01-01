@@ -9,7 +9,7 @@ Related: [02 architecture](02-architecture.md) · [12 security](12-security-priv
 | Rust | 1.100.1 stable (`rust-toolchain.toml`, components rustfmt, clippy; target `x86_64-pc-windows-msvc`; `aarch64-pc-windows-msvc` from v0.5) | |
 | MSVC | Visual Studio 2022 Build Tools, "Desktop development with C++", Windows 11 SDK | |
 | Node.js | 22 LTS | `.nvmrc` = `22`. Runs the packager and one ConPTY test (`it_pty_09`) |
-| Tauri CLI | 2.13.0 (`npx @tauri-apps/cli`) | packs the installers and signs them; nothing of it is in the app |
+| Tauri CLI | 2.13.0 (`scripts/tauri-cli.ps1`, locked in `tools/bundler/package-lock.json`) | packs the installers and signs them; nothing of it is in the app |
 | WebView2 | Evergreen runtime (preinstalled on Windows 11) | used by the two chat windows only; installer uses `embedBootstrapper` for Windows 10 |
 | NSIS | bundled by Tauri CLI | |
 | git | ≥ 2.40 | runtime dependency for worktree features |
@@ -197,7 +197,7 @@ To run the window on sample data: `cargo run -p switchbay-native -- --scene flee
 
 ## 9. Signing
 
-- **Updater signature:** `npx @tauri-apps/cli@2.13.0 signer generate`; private key in GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (+ password); public key in `app/native/tauri.conf.json` `plugins.updater.pubkey` for the signer, and as `KEY` in `app/native/src/updates.rs` for the window. Mandatory for every release.
+- **Updater signature:** `./scripts/tauri-cli.ps1 signer generate`; private key in GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (+ password); public key in `app/native/tauri.conf.json` `plugins.updater.pubkey` for the signer, and as `KEY` in `app/native/src/updates.rs` for the window. Mandatory for every release.
 - Before the first signed release, a maintainer runs `npx @tauri-apps/cli@2.13.0 signer generate -w <private-key-path-outside-the-repo>`. Store that private key in the repository's `TAURI_SIGNING_PRIVATE_KEY` Actions secret and its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Put the generated public key in both places. Changing it cuts off every installed version, which accepts only its own key. Release signatures must include `--app-version` so the installer signature authenticates the version advertised by `latest.json`.
 - **Until Authenticode is live (v0.1 onward):** releases are unsigned and ship `SHA256SUMS`, GitHub build attestations (`actions/attest-build-provenance`) and the updater signature; the README contains the text below. Never sign with a self-signed certificate.
 - **SignPath Foundation (primary, free for OSS):** apply after v0.2, once there are ≥ 2 tagged releases, a public download page and ≥ 2 independent mentions (article, listing, forum thread, awesome-list). Requirements to meet before applying: release builds only on **GitHub-hosted runners**; **no cache** in the release workflow (no `Swatinem/rust-cache`, never the self-hosted perf box); a **code-signing policy page** (`CODE_SIGNING.md`, linked as "Code signing policy" from the README and every release page); **MFA** on GitHub for all maintainers; **roles** (Author, Approver; a Reviewer once there are outside committers); a ruleset protecting `main` and `v*` tags; an artifact configuration that signs only Switchbay's own PE files and excludes Microsoft's `conpty.dll`/`OpenConsole.exe` (they keep Microsoft's signatures). Evidence: [signing-and-terms.md §1](../research_notes/Unknowns%20resolution/signing-and-terms.md#1-u-21--s-15-authenticode-signing).

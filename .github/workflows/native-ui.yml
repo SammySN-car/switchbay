@@ -96,7 +96,7 @@ jobs:
         shell: pwsh
         working-directory: app/native
         run: |
-          npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis,msi --no-binary-patching --config ../../target/release/switchbay-payload/tauri.bundle.json
+          ../../scripts/tauri-cli.ps1 bundle --bundles nsis,msi --no-binary-patching --config ../../target/release/switchbay-payload/tauri.bundle.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ../../scripts/test-nsis-bundle.ps1
           ../../scripts/test-msi-bundle.ps1

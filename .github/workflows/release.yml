@@ -126,7 +126,7 @@ jobs:
           SWITCHBAY_BUNDLE_CONFIG: ${{ steps.build_ui.outputs.config }}
         run: |
           Push-Location app/native
-          npx --yes @tauri-apps/cli@2.13.0 bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
+          ../../scripts/tauri-cli.ps1 bundle --bundles nsis,msi --no-binary-patching --config $env:SWITCHBAY_BUNDLE_CONFIG
           Pop-Location
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/test-nsis-bundle.ps1
@@ -164,7 +164,7 @@ jobs:
           }
           $installer = (Get-ChildItem target/release-artifacts -Filter '*-setup.exe').FullName
           # Suppress signer stdout because only the signature file is used.
-          npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version $env:SWITCHBAY_VERSION $installer | Out-Null
+          ./scripts/tauri-cli.ps1 signer sign --app-version $env:SWITCHBAY_VERSION $installer | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path -LiteralPath "$installer.sig")) { throw 'Expected an updater signature for the final NSIS installer' }
           'signed=true' >> $env:GITHUB_OUTPUT

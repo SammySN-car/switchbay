@@ -16,7 +16,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Window build failed' }
   Push-Location app/native
   # The bundler downloads the WiX 3 toolset on first use.
-  npx --yes @tauri-apps/cli@2.13.0 bundle --bundles msi --no-binary-patching --config $payload.Config
+  & (Join-Path $PSScriptRoot 'tauri-cli.ps1') bundle --bundles msi --no-binary-patching --config $payload.Config
   Pop-Location
   if ($LASTEXITCODE -ne 0) { throw 'MSI bundle build failed' }
   & (Join-Path $PSScriptRoot 'test-msi-bundle.ps1')
