@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::accounts::Accounts;
+use crate::alerts::Alerts;
 use crate::approvals::{Desk, request_key};
 use crate::commands::Action;
 use crate::daemon::{Answer, Ask, Failure, Link, Stream};
@@ -23,7 +24,9 @@ use crate::pane::{Feed, Find, Mode, Pane};
 use crate::prefs::Prefs;
 use crate::presets::PresetForm;
 use crate::settings::{Draft, Tab};
+use crate::shell::Shell;
 use crate::timeline::Log;
+use crate::updates::{Renewal, Update};
 
 /// What the daemon serves one connection, less room for the session a person opens.
 const MOST_THUMBNAILS: usize = 24;
@@ -89,6 +92,10 @@ pub enum Dialog {
     },
     /// Scans the inventory again, this time starting every configured server.
     CheckServers,
+    /// Ends every session and the daemon with them.
+    Quit,
+    /// Ends every session to start the newer daemon.
+    Restart,
 }
 
 #[derive(Default)]
@@ -129,6 +136,14 @@ pub struct App {
     /// Points added to the terminal's font size setting.
     pub zoom: f32,
     pub link: Link,
+    pub shell: Shell,
+    pub alerts: Alerts,
+    pub update: Update,
+    pub renewal: Renewal,
+    /// The sessions a person ended to start the newer daemon.
+    pub brought_down: HashSet<String>,
+    /// The keys that work from any app, as Windows was last told.
+    pub hotkey: String,
     pub foreground: bool,
     /// The connection everything here came from, or `None` without a daemon.
     generation: Option<u64>,
@@ -166,16 +181,6 @@ pub fn find_key(session: &str) -> String {
 }
 
 impl App {
-    /// A window that follows the daemon at the other end of `link`.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    #[must_use]
-    pub fn linked(link: Link) -> App {
-        App {
-            link,
-            ..App::default()
-        }
-    }
-
     /// What a person typed into a field, without the space around it.
     #[must_use]
     pub fn written(&self, field: &str) -> String {
@@ -358,6 +363,7 @@ impl App {
         }
         self.arrive();
         self.tell_focus();
+        self.show_tray();
     }
 
     /// Asks for a whole list again.
@@ -374,6 +380,11 @@ impl App {
                 if refill {
                     app.open_settings();
                 }
+                if method == "config.get" {
+                    app.configured();
+                }
+                app.show_tray();
+                app.renew();
                 app.settle();
                 app.sync();
             }
@@ -390,6 +401,7 @@ impl App {
         self.checkup.hashing = false;
         self.stock.scan = None;
         self.model.disconnected(why);
+        self.show_tray();
     }
 
     pub fn notified(&mut self, method: &str, params: Value, tx: &mut Tx) {
@@ -420,7 +432,7 @@ impl App {
             "timeline.appended" => return self.logged(params),
             "inventory.updated" => return self.scanned(params),
             "footprint.completed" => return self.footprint_done(),
-            _ => self.model.apply(method, params),
+            _ => self.hear(method, params, tx),
         }
         if method.starts_with("approval.") {
             self.settle();
@@ -428,6 +440,7 @@ impl App {
         if !method.starts_with("session.") {
             return;
         }
+        self.renew();
         let gone = self
             .open_session()
             .is_some_and(|id| self.model.session(id).is_none());
@@ -630,8 +643,37 @@ impl App {
             Some(Dialog::RemoveProfile { profile }) => self.remove_profile(&profile),
             Some(Dialog::RemovePreset { preset }) => self.remove_preset(&preset),
             Some(Dialog::CheckServers) => self.scan(true),
+            Some(Dialog::Quit) => self.shut_down(),
+            Some(Dialog::Restart) => self.restart_daemon(),
             _ => {}
         }
+    }
+
+    /// Ends Switchbay altogether, after a question when sessions still run.
+    pub fn quit(&mut self, tx: &mut Tx) {
+        if self.model.daemon.is_none() {
+            tx.quit();
+        } else if self.model.live().is_empty() {
+            self.shut_down();
+        } else {
+            self.dialog = Some(Dialog::Quit);
+        }
+    }
+
+    fn shut_down(&self) {
+        let params = json!({ "force": true, "reason": "user" });
+        self.ask("daemon.shutdown", params, |app, answer, tx| match answer {
+            Err(refused) if refused.code.is_some() => app.warn(refused.message),
+            // The connection may end before the answer comes. At once, or the window would start
+            // the daemon again.
+            _ => tx.quit(),
+        });
+    }
+
+    /// Wakes when a pause of the notifications ends.
+    pub fn poll(&mut self, _: f64, _: &mut Tx) -> bool {
+        self.show_tray();
+        false
     }
 
     pub fn interrupt(&mut self, session: &str) {

@@ -274,6 +274,8 @@ mod tests {
     use crate::app::Dialog;
     use crate::commands::Action;
     use crate::daemon::{Ask, Link};
+    use crate::shell::{Order, Shell};
+    use crate::updates::{Renewal, Update};
 
     /// What the window asked the daemon for, in order.
     type Asked = Rc<RefCell<Vec<String>>>;
@@ -299,6 +301,12 @@ mod tests {
                 Ask::Ack(..) => "ack".into(),
                 Ask::Resize { cols, rows, .. } => format!("resize {cols}x{rows}"),
             });
+        });
+        let log = asked.clone();
+        app.shell = Shell::new(move |order| match order {
+            Order::Tray { .. } => {}
+            Order::Toast { title, .. } => log.borrow_mut().push(format!("toast {title}")),
+            order => log.borrow_mut().push(format!("{order:?}")),
         });
         let mut window = Runtime::new(app, view, (width, 900.0), Env::new(true, 1.0));
         window.frame(0.0);
@@ -725,5 +733,109 @@ mod tests {
         assert!(window.state.checkup.hashing);
         let sent = |a: &String| a.starts_with("footprint.check");
         assert!(asked.borrow().iter().any(sent));
+    }
+
+    fn sent(asked: &Asked, what: &str) -> bool {
+        asked.borrow().iter().any(|a| a.starts_with(what))
+    }
+
+    #[test]
+    fn a_session_that_waits_out_of_sight_sends_a_toast() {
+        let (mut window, asked) = window(1440.0);
+        let wait = |window: &mut Runtime<App>, id: &str| {
+            window.update(|app, tx| {
+                let session = app.model.session(id).expect("a session");
+                let mut before = session.state.clone();
+                before.state = sb_protocol::StateName::Working;
+                let mut after = before.clone();
+                after.state = sb_protocol::StateName::NeedsYou;
+                after.since += 1;
+                let news = serde_json::json!({
+                    "sessionId": id, "state": after, "previous": before,
+                    "claim": {
+                        "state": "needsYou", "source": "hook", "at": after.since, "accepted": true,
+                    },
+                });
+                app.notified("session.stateChanged", news, tx);
+            });
+        };
+        press(&mut window, "tile-ses_01");
+        wait(&mut window, "ses_01");
+        assert!(!sent(&asked, "toast"), "it is on screen");
+        wait(&mut window, "ses_02");
+        assert!(sent(&asked, "toast"));
+        asked.borrow_mut().clear();
+        window.update(App::pause_alerts);
+        wait(&mut window, "ses_04");
+        assert!(!sent(&asked, "toast"), "paused");
+    }
+
+    #[test]
+    fn quitting_asks_before_it_ends_sessions() {
+        let (mut window, asked) = window(1440.0);
+        window.update(App::quit);
+        window.frame(1.0);
+        assert!(matches!(window.state.dialog, Some(Dialog::Quit)));
+        press(&mut window, "dialog-no");
+        assert!(!sent(&asked, "daemon.shutdown"));
+        window.update(App::quit);
+        window.frame(1.0);
+        window.frame(1.0);
+        press(&mut window, "dialog-yes");
+        assert!(sent(&asked, "daemon.shutdown"));
+    }
+
+    #[test]
+    fn an_older_daemon_hands_over_once_nothing_runs() {
+        let (mut window, asked) = window(1440.0);
+        window.update(|app, _| {
+            app.model.info["daemonVersion"] = "0.1.0".into();
+            app.renewal = Renewal::Due;
+            app.renew();
+        });
+        window.frame(1.0);
+        assert!(!sent(&asked, "daemon.shutdown"), "sessions still run");
+        press(&mut window, "daemon-restart");
+        press(&mut window, "dialog-no");
+        window.update(|app, _| {
+            app.model.sessions.retain(|s| !s.live);
+            app.renew();
+            app.renew();
+        });
+        let asked = asked.borrow();
+        let times = asked.iter().filter(|a| a.starts_with("daemon.shutdown"));
+        assert_eq!(times.count(), 1);
+    }
+
+    #[test]
+    fn an_update_is_installed_only_when_a_person_says_so() {
+        let (mut window, asked) = window(1440.0);
+        let release = crate::sample::release();
+        window.update(|app, _| app.checked(Ok(Some(release.clone()))));
+        window.frame(1.0);
+        window.frame(1.0);
+        assert!(!sent(&asked, "Install"));
+        press(&mut window, "update-install");
+        assert!(sent(&asked, "Install"));
+        window.update(|app, tx| app.installed(Err("It broke.".into()), tx));
+        assert_eq!(window.state.update, Update::Ready(release));
+        window.frame(1.0);
+        press(&mut window, "update-later");
+        window.frame(1.0);
+        assert!(window.find("update-install").is_none());
+    }
+
+    #[test]
+    fn project_context_is_described_from_the_open_session() {
+        let (mut window, asked) = window(1440.0);
+        window.update(|app, tx| app.run(Action::CopyProject, tx));
+        assert!(!sent(&asked, "Describe"), "no session is open");
+        press(&mut window, "tile-ses_01");
+        window.update(|app, tx| {
+            app.run(Action::CopyProject, tx);
+            app.run(Action::CopyScreen, tx);
+        });
+        assert!(sent(&asked, "Describe"));
+        assert!(sent(&asked, "term.snapshotText ses_01"));
     }
 }

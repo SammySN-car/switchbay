@@ -35,6 +35,7 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode != 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SwitchbayDaemon"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
     ${If} ${Silent}
       ${un.GetParameters} $1
       ClearErrors

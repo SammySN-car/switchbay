@@ -1,4 +1,5 @@
-//! News that waits for a person: a spent limit, and sessions a stopped daemon left behind.
+//! News that waits for a person: a spent limit, a newer version, and sessions a stopped daemon
+//! left behind.
 
 use sb_protocol::{DaemonNoticeNotification, SessionExitReason, SessionSummary};
 
@@ -31,7 +32,8 @@ impl App {
         let lost = |s: &&SessionSummary| {
             let exit = s.exit.as_ref();
             !s.live
-                && exit.is_some_and(|exit| exit.reason == SessionExitReason::DaemonLost)
+                && (exit.is_some_and(|exit| exit.reason == SessionExitReason::DaemonLost)
+                    || self.brought_down.contains(&s.session_id))
                 && !self.let_go.contains(&run_key(s))
         };
         self.model.sessions.iter().filter(lost).collect()

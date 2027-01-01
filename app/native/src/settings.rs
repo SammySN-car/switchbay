@@ -717,6 +717,7 @@ impl App {
                 Ok(result) => {
                     app.model.config = result.config;
                     app.open_settings();
+                    app.configured();
                     app.say("Saved. Some settings take effect after the daemon restarts.");
                 }
                 Err(why) => app.draft.error = Some(why),

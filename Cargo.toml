@@ -86,6 +86,8 @@ tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-window-state = "2.5.1"
 # Native UI. Not on crates.io, so pinned to one commit.
 rune = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "04a5e74c69afd775953856a795c2a9fa5dd2139c", default-features = false }
 # dev
 proptest = "1.12.0"
 tempfile = "=3.27.0"

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use rune::KeyEvent;
+use rune::{KeyEvent, WindowPlacement};
 use serde::{Deserialize, Serialize};
 
 use crate::app::App;
@@ -10,12 +10,53 @@ use crate::commands::{Action, chord_of, for_chord};
 use crate::keys;
 use crate::theme::Choice;
 
+/// Where the window was, in physical pixels.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    position: (i32, i32),
+    content_position: (i32, i32),
+    content_size: (u32, u32),
+    scale: f64,
+    maximized: bool,
+    /// The frame a maximized window goes back to.
+    restore: Option<((i32, i32), (u32, u32))>,
+}
+
+impl From<WindowPlacement> for Place {
+    fn from(at: WindowPlacement) -> Place {
+        Place {
+            position: at.position,
+            content_position: at.content_position,
+            content_size: at.content_size,
+            scale: at.scale,
+            maximized: at.maximized,
+            restore: at.restore,
+        }
+    }
+}
+
+impl From<Place> for WindowPlacement {
+    fn from(at: Place) -> WindowPlacement {
+        WindowPlacement {
+            position: at.position,
+            content_position: at.content_position,
+            content_size: at.content_size,
+            scale: at.scale,
+            maximized: at.maximized,
+            restore: at.restore,
+            ..WindowPlacement::default()
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub theme: Choice,
     /// Shortcuts that are not the usual ones.
     pub keys: Vec<(Action, String)>,
+    pub window: Option<Place>,
     /// Where all this is kept, or `None` when it is not.
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -46,6 +87,13 @@ impl App {
     pub fn remember(&mut self) {
         if let Err(why) = self.prefs.save() {
             self.warn(why);
+        }
+    }
+
+    /// The window moved. Where to is written down when it closes.
+    pub fn moved(&mut self, at: WindowPlacement) {
+        if !at.minimized && !at.full_screen {
+            self.prefs.window = Some(at.into());
         }
     }
 
@@ -108,10 +156,18 @@ mod tests {
         let mut prefs = Prefs::read(path.clone());
         prefs.theme = Choice::Dark;
         prefs.keys.push((Action::New, "Ctrl+J".into()));
+        let at = WindowPlacement {
+            position: (-1500, 40),
+            content_size: (1280, 820),
+            scale: 1.5,
+            ..WindowPlacement::default()
+        };
+        prefs.window = Some(at.into());
         prefs.save().expect("the file is written");
         let read = Prefs::read(path.clone());
         std::fs::remove_file(path).expect("the file is there");
         assert_eq!(read.theme, Choice::Dark);
+        assert_eq!(read.window.map(WindowPlacement::from), Some(at));
         assert_eq!(for_chord(&read.keys, "Ctrl+J", false), Some(Action::New));
         assert_eq!(for_chord(&read.keys, "Ctrl+Shift+N", false), None);
     }

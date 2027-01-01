@@ -58,11 +58,13 @@ function Invoke-Press([IntPtr] $Window, [double] $X, [double] $Y) {
 function Open-Window([string[]] $Arguments) {
     $start = @{ FilePath = $Exe; PassThru = $true }
     if ($Arguments) { $start.ArgumentList = $Arguments }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process @start
-    for ($i = 0; $i -lt 60 -and $app.MainWindowTitle -ne 'Switchbay'; $i++) {
-        Start-Sleep -Milliseconds 500
+    for ($i = 0; $i -lt 300 -and $app.MainWindowTitle -ne 'Switchbay'; $i++) {
+        Start-Sleep -Milliseconds 100
         $app.Refresh()
     }
+    Write-Host "opened after $($clock.ElapsedMilliseconds) ms"
     Write-Host "title=$($app.MainWindowTitle) responding=$($app.Responding)"
     [Native]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
     Start-Sleep -Seconds 2
@@ -128,6 +130,8 @@ try {
     $typed = Join-Path $work 'typed.txt'
     if (-not (Test-Path $typed)) { throw 'The command typed into the session did not run.' }
     Write-Host "typed.txt: $(Get-Content $typed)"
+    $app.Refresh()
+    Write-Host "memory: $([int]($app.PrivateMemorySize64 / 1MB)) MB private, $([int]($app.WorkingSet64 / 1MB)) MB working set"
 } finally {
     Get-ChildItem $data -Recurse -Filter '*.log*' | ForEach-Object {
         Write-Host "--- $($_.Name)"
