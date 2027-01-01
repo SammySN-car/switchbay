@@ -119,15 +119,18 @@ try {
     Send-Keys '^+n'
     Send-Keys '{TAB}'
     # Browse opens the system's folder picker.
-    Send-Keys '{TAB}'
-    Send-Keys '{ENTER}'
-    Start-Sleep -Seconds 2
-    $picker = [Native]::FindWindowW('#32770', "Choose the session's folder")
+    Invoke-Press $window 840 373
+    $picker = [IntPtr]::Zero
+    for ($i = 0; $i -lt 150 -and $picker -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 100
+        $picker = [Native]::FindWindowW('#32770', "Choose the session's folder")
+    }
     if ($picker -eq [IntPtr]::Zero) {
         Save-Window $window 'no-picker' | Out-Null
         throw 'Browse did not open the folder picker.'
     }
     Send-Keys '{ESC}'
+    # The click left the focus on Browse.
     Send-Keys '+{TAB}'
     # SendKeys reads some characters as commands. Braces make them plain.
     Send-Keys ($work -replace '[+^%~(){}\[\]]', '{$0}')
