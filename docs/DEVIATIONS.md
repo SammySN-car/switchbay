@@ -19,6 +19,16 @@ Each entry records the task ID, normative spec reference, what was done instead,
 - **Terminal size.** Every session on screen is resized to the room it has. No other window can hold it at another size.
 - **`terminal.font_family`.** Not read. The window draws with the fixed-width font it finds on the machine.
 
+### UI-R4 — Handoffs, timeline, profiles, inventory, settings and diagnostics in the native window
+
+- **Spec references.** [09](09-monitor-ui.md) §3, §6, §7, [08](08-handoff.md) §3, [11](11-quota-inventory-profiles.md).
+- **Current behavior.** The native window hands tasks over, follows a session's timeline, and edits profiles, presets and settings.
+- **Settings.** Only changed values are sent to the daemon. The theme and the shortcuts are kept in `<data>\ui.json`, because no other client needs them.
+- **Screen reader mode.** Has no setting. The window always describes itself to screen readers.
+- **Handoff board.** Filters by all, open and finished instead of by each state.
+- **Global shortcut.** Set through `notifications.global_jump_hotkey` alone. An empty value turns it off.
+- **Signing in.** "Open Claude" on a profile opens the new session form for that profile, so the agent's own sign-in runs in a normal session.
+
 ### UI-R3 — Inbox, new session, commands and split view in the native window
 
 - **Spec references.** [09](09-monitor-ui.md) §2, §4, §5, §8.

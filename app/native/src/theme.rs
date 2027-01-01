@@ -1,6 +1,7 @@
 //! Colour, type and spacing tokens. `DESIGN.md` at the repo root says why each value was chosen.
 
 use rune::{Color, Cx, TextStyle, oklch, oklcha};
+use serde::{Deserialize, Serialize};
 
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 pub const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
@@ -13,7 +14,7 @@ pub const CARD: f32 = 18.0;
 pub const PANEL: f32 = 24.0;
 
 /// Which theme the user asked for. `System` follows Windows, contrast themes included.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Choice {
     #[default]
     System,

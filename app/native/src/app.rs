@@ -1,17 +1,29 @@
 //! What the window holds, and how it follows the daemon. Presses and keys end in methods here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{TextEdit, Tx};
-use sb_protocol::{DaemonNoticeNotification, NoticeLevel, TermClosedNotification};
+use sb_protocol::{
+    DaemonNoticeNotification, HandoffChainResult, HandoffUpdatedNotification, NoticeLevel,
+    TermClosedNotification,
+};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::accounts::Accounts;
 use crate::approvals::{Desk, request_key};
+use crate::commands::Action;
 use crate::daemon::{Answer, Ask, Failure, Link, Stream};
+use crate::diagnostics::Checkup;
+use crate::handoff::{Handing, Which};
+use crate::inventory::Stock;
 use crate::launch::Launch;
 use crate::model::Model;
 use crate::pane::{Feed, Find, Mode, Pane};
-use crate::theme::Choice;
+use crate::prefs::Prefs;
+use crate::presets::PresetForm;
+use crate::settings::{Draft, Tab};
+use crate::timeline::Log;
 
 /// What the daemon serves one connection, less room for the session a person opens.
 const MOST_THUMBNAILS: usize = 24;
@@ -28,6 +40,9 @@ pub enum Screen {
     #[default]
     Fleet,
     Inbox,
+    Handoffs,
+    Inventory,
+    Settings(Tab),
     Session(String),
 }
 
@@ -42,15 +57,45 @@ pub struct Notice {
 pub enum Dialog {
     Launch,
     Palette,
-    Paste { session: String, text: String },
-    Stop { session: String },
+    Paste {
+        session: String,
+        text: String,
+    },
+    Stop {
+        session: String,
+    },
+    Handoff,
+    Chain(HandoffChainResult),
+    Package {
+        text: String,
+    },
+    /// `report` asks for a package that tells the source agent what happened since, and `dirty`
+    /// says its folder has uncommitted changes to accept.
+    ResumeSource {
+        handoff: String,
+        report: bool,
+        dirty: bool,
+    },
+    DeletePackage {
+        handoff: String,
+    },
+    Profile,
+    RemoveProfile {
+        profile: String,
+    },
+    Preset,
+    RemovePreset {
+        preset: String,
+    },
+    /// Scans the inventory again, this time starting every configured server.
+    CheckServers,
 }
 
 #[derive(Default)]
 pub struct App {
     pub model: Model,
     pub screen: Screen,
-    pub theme: Choice,
+    pub prefs: Prefs,
     /// The sidebar, opened over the page in a window too narrow to keep it beside the page.
     pub nav_open: bool,
     pub notice: Option<Notice>,
@@ -63,6 +108,22 @@ pub struct App {
     pub split: Vec<String>,
     pub desk: Desk,
     pub launch: Launch,
+    pub handing: Option<Handing>,
+    /// Which handoffs the board lists.
+    pub which: Which,
+    /// The timeline beside the open session.
+    pub log: Option<Log>,
+    /// News that stays until a person deals with it.
+    pub banners: Vec<DaemonNoticeNotification>,
+    /// Runs a person decided not to bring back, by session and run.
+    pub let_go: HashSet<String>,
+    pub stock: Stock,
+    pub draft: Draft,
+    /// The command whose shortcut is being chosen.
+    pub recording: Option<Action>,
+    pub accounts: Accounts,
+    pub preset: PresetForm,
+    pub checkup: Checkup,
     /// The marked line in the command palette.
     pub pick: usize,
     /// Points added to the terminal's font size setting.
@@ -82,6 +143,15 @@ pub fn now() -> i64 {
         .ok()
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or_default()
+}
+
+/// What the daemon answered, or why there is nothing to show for it.
+pub fn read<T: DeserializeOwned>(answer: Answer) -> Result<T, String> {
+    let result = answer.map_err(|failure| failure.message)?;
+    serde_json::from_value(result).map_err(|_| {
+        "The daemon's answer could not be read. The window and the daemon may be different versions."
+            .into()
+    })
 }
 
 /// What the key of every terminal starts with. The session's id follows.
@@ -121,7 +191,9 @@ impl App {
         self.screen = screen;
         self.nav_open = false;
         self.menu = None;
+        self.recording = None;
         self.settle();
+        self.arrive();
         if self.screen == Screen::Inbox {
             let first = self
                 .shown_requests(now())
@@ -141,15 +213,29 @@ impl App {
                 self.tell("session.markSeen", json!({ "sessionId": id }));
             }
         }
+        self.follow_timeline();
         self.tell_focus();
         self.sync();
+    }
+
+    /// Asks for what only the screen just opened shows.
+    fn arrive(&mut self) {
+        match self.screen {
+            Screen::Inventory => self.take_stock(),
+            Screen::Settings(Tab::Profiles) => self.load("profile.list"),
+            Screen::Settings(Tab::Diagnostics) => {
+                self.load("daemon.info");
+                self.list_footprints();
+            }
+            _ => {}
+        }
     }
 
     #[must_use]
     pub fn open_session(&self) -> Option<&str> {
         match &self.screen {
             Screen::Session(id) => Some(id),
-            Screen::Fleet | Screen::Inbox => None,
+            _ => None,
         }
     }
 
@@ -192,6 +278,7 @@ impl App {
     pub fn turn_to(&mut self, id: &str) {
         if self.open_session() != Some(id) {
             self.screen = Screen::Session(id.to_owned());
+            self.follow_timeline();
             self.tell_focus();
         }
     }
@@ -233,6 +320,10 @@ impl App {
         });
     }
 
+    pub fn say(&mut self, text: &str) {
+        self.notify(NoticeLevel::Info, text.into());
+    }
+
     pub fn warn(&mut self, text: String) {
         self.notify(NoticeLevel::Error, text);
     }
@@ -261,17 +352,28 @@ impl App {
             "approval.list",
             "quota.get",
             "agents.list",
+            "handoff.list",
         ] {
             self.load(method);
         }
+        self.arrive();
         self.tell_focus();
     }
 
     /// Asks for a whole list again.
     pub fn load(&mut self, method: &'static str) {
-        self.ask(method, json!({}), move |app, answer, _| match answer {
+        let params = match method {
+            "handoff.list" => json!({ "limit": 500 }),
+            _ => json!({}),
+        };
+        self.ask(method, params, move |app, answer, _| match answer {
             Ok(result) => {
+                // What a person is still typing on the settings page stays.
+                let refill = method == "config.get" && app.unsaved().is_empty();
                 app.model.load(method, result);
+                if refill {
+                    app.open_settings();
+                }
                 app.settle();
                 app.sync();
             }
@@ -284,6 +386,9 @@ impl App {
         for pane in self.model.panes.values_mut() {
             pane.close();
         }
+        // Their ends would have come over the lost connection.
+        self.checkup.hashing = false;
+        self.stock.scan = None;
         self.model.disconnected(why);
     }
 
@@ -302,10 +407,19 @@ impl App {
             }
             "daemon.notice" => {
                 if let Ok(notice) = serde_json::from_value::<DaemonNoticeNotification>(params) {
-                    self.notify(notice.level, notice.message);
+                    self.heard(notice);
                 }
                 return;
             }
+            "handoff.updated" => {
+                if let Ok(event) = serde_json::from_value::<HandoffUpdatedNotification>(params) {
+                    self.handoff_changed(event.handoff);
+                }
+                return;
+            }
+            "timeline.appended" => return self.logged(params),
+            "inventory.updated" => return self.scanned(params),
+            "footprint.completed" => return self.footprint_done(),
             _ => self.model.apply(method, params),
         }
         if method.starts_with("approval.") {
@@ -505,7 +619,18 @@ impl App {
             Some(Dialog::Stop { session }) => {
                 self.tell("session.stop", json!({ "sessionId": session }));
             }
-            Some(Dialog::Launch | Dialog::Palette) | None => {}
+            Some(Dialog::ResumeSource {
+                handoff,
+                report,
+                dirty,
+            }) => self.resume_source(handoff, report, dirty),
+            Some(Dialog::DeletePackage { handoff }) => {
+                self.change_handoff("handoff.deletePackage", &handoff);
+            }
+            Some(Dialog::RemoveProfile { profile }) => self.remove_profile(&profile),
+            Some(Dialog::RemovePreset { preset }) => self.remove_preset(&preset),
+            Some(Dialog::CheckServers) => self.scan(true),
+            _ => {}
         }
     }
 

@@ -1,12 +1,15 @@
 //! What a person can do by name or by key.
 
 use rune::Tx;
+use sb_protocol::HandoffReason;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::app::{App, Dialog, Screen};
 use crate::keys;
+use crate::settings::Tab;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     New,
     Inbox,
@@ -17,6 +20,12 @@ pub enum Action {
     Previous,
     Stop,
     Seen,
+    HandOff,
+    Handoffs,
+    Timeline,
+    Inventory,
+    Settings,
+    Diagnostics,
     FullScreen,
     /// A session by its place in the sidebar, from 1.
     Session(usize),
@@ -41,6 +50,8 @@ const EVERYWHERE: &[(&str, Action)] = &[
     ("Ctrl+Shift+Tab", Action::Previous),
     ("Ctrl+Shift+W", Action::Stop),
     ("Ctrl+Shift+M", Action::Seen),
+    ("Ctrl+Shift+H", Action::HandOff),
+    ("Ctrl+Shift+E", Action::Timeline),
     ("F11", Action::FullScreen),
     ("Ctrl+=", Action::Bigger),
     ("Ctrl++", Action::Bigger),
@@ -63,6 +74,16 @@ const COMMANDS: &[(Action, &str, bool)] = &[
     (Action::Waiting, "Go to the next session that waits", false),
     (Action::Inbox, "Open the inbox", false),
     (Action::Fleet, "Show all sessions", false),
+    (Action::Handoffs, "Show handoffs", false),
+    (Action::HandOff, "Hand this task to another agent", true),
+    (Action::Timeline, "Show or hide the timeline", true),
+    (
+        Action::Inventory,
+        "Show what each agent has installed",
+        false,
+    ),
+    (Action::Settings, "Open settings", false),
+    (Action::Diagnostics, "About and diagnostics", false),
     (Action::Next, "Next session", false),
     (Action::Previous, "Previous session", false),
     (Action::Seen, "Mark this session as seen", true),
@@ -77,10 +98,37 @@ const COMMANDS: &[(Action, &str, bool)] = &[
     (Action::FullScreen, "Full screen on or off", false),
 ];
 
+/// Commands whose shortcut a person can change.
+pub const REBINDABLE: &[Action] = &[
+    Action::New,
+    Action::Waiting,
+    Action::Inbox,
+    Action::Palette,
+    Action::Fleet,
+    Action::Next,
+    Action::Previous,
+    Action::HandOff,
+    Action::Timeline,
+    Action::Seen,
+    Action::Stop,
+    Action::FullScreen,
+];
+
+/// Shortcuts a person chose in place of the usual ones.
+pub type Own = [(Action, String)];
+
+pub fn name_of(action: Action) -> &'static str {
+    let known = COMMANDS.iter().find(|(a, ..)| *a == action);
+    known.map_or("Commands", |(_, name, _)| name)
+}
+
 /// The first chord that does this, to show beside its name.
-pub fn chord_of(action: Action) -> Option<String> {
+pub fn chord_of(own: &Own, action: Action) -> Option<String> {
     if let Action::Session(nth @ 1..=9) = action {
         return Some(format!("Ctrl+Shift+{nth}"));
+    }
+    if let Some((_, chord)) = own.iter().find(|(a, _)| *a == action) {
+        return Some(chord.clone());
     }
     let mut known = EVERYWHERE.iter().chain(TERMINAL);
     let known = known.find(|(_, a)| *a == action);
@@ -96,9 +144,14 @@ fn matches(name: &str, query: &str) -> bool {
         .all(|wanted| letters.any(|letter| letter == wanted))
 }
 
-pub fn for_chord(chord: &str, in_terminal: bool) -> Option<Action> {
-    let own = if in_terminal { TERMINAL } else { &[] };
-    let known = own.iter().chain(EVERYWHERE).find(|(c, _)| *c == chord);
+pub fn for_chord(own: &Own, chord: &str, in_terminal: bool) -> Option<Action> {
+    if let Some((action, _)) = own.iter().find(|(_, c)| c == chord) {
+        return Some(*action);
+    }
+    let terminal = if in_terminal { TERMINAL } else { &[] };
+    let moved = |action: &Action| own.iter().any(|(a, _)| a == action);
+    let mut known = terminal.iter().chain(EVERYWHERE);
+    let known = known.find(|(c, action)| *c == chord && !moved(action));
     known.map(|(_, action)| *action).or_else(|| {
         let nth = chord.strip_prefix("Ctrl+Shift+")?.parse().ok()?;
         (1..=9).contains(&nth).then_some(Action::Session(nth))
@@ -114,7 +167,11 @@ impl App {
         if self.dialog.is_some() {
             return false;
         }
-        let action = keys::chord(event).and_then(|chord| for_chord(&chord, false));
+        if self.record(event) {
+            return true;
+        }
+        let action = keys::chord(event);
+        let action = action.and_then(|chord| for_chord(&self.prefs.keys, &chord, false));
         if let Some(action) = action {
             self.run(action, tx);
         }
@@ -139,6 +196,10 @@ impl App {
                 self.dialog = Some(Dialog::Palette);
             }
             Action::Fleet => self.go(Screen::Fleet, tx),
+            Action::Handoffs => self.go(Screen::Handoffs, tx),
+            Action::Inventory => self.go(Screen::Inventory, tx),
+            Action::Settings => self.go(Screen::Settings(Tab::Settings), tx),
+            Action::Diagnostics => self.go(Screen::Settings(Tab::Diagnostics), tx),
             Action::Next => self.step(1, tx),
             Action::Previous => self.step(-1, tx),
             Action::Session(nth) => {
@@ -154,6 +215,8 @@ impl App {
             Action::ResetSize => self.zoom = 0.0,
             Action::Stop
             | Action::Seen
+            | Action::HandOff
+            | Action::Timeline
             | Action::Interrupt
             | Action::CopyOrInterrupt
             | Action::Copy
@@ -177,6 +240,8 @@ impl App {
             // An ended session has nothing to stop.
             Action::Stop => {}
             Action::Seen => self.tell("session.markSeen", json!({ "sessionId": id })),
+            Action::HandOff => self.open_handoff(id, HandoffReason::Manual),
+            Action::Timeline => self.toggle_timeline(id),
             Action::Interrupt => self.interrupt(id),
             Action::CopyOrInterrupt => {
                 if !self.copy(id, tx) {
@@ -264,14 +329,20 @@ mod tests {
     #[test]
     fn a_chord_means_the_terminals_own_action_only_inside_it() {
         assert_eq!(
-            for_chord("Ctrl+C", true),
+            for_chord(&[], "Ctrl+C", true),
             Some(Action::CopyOrInterrupt),
             "the terminal copies or interrupts"
         );
-        assert_eq!(for_chord("Ctrl+C", false), None);
-        assert_eq!(for_chord("Ctrl+Shift+J", true), Some(Action::Waiting));
-        assert_eq!(for_chord("Ctrl+Shift+3", false), Some(Action::Session(3)));
-        assert_eq!(for_chord("Ctrl+Shift+0", false), None);
+        assert_eq!(for_chord(&[], "Ctrl+C", false), None);
+        assert_eq!(for_chord(&[], "Ctrl+Shift+J", true), Some(Action::Waiting));
+        assert_eq!(
+            for_chord(&[], "Ctrl+Shift+3", false),
+            Some(Action::Session(3))
+        );
+        assert_eq!(for_chord(&[], "Ctrl+Shift+0", false), None);
+        let own = [(Action::New, "Ctrl+J".to_owned())];
+        assert_eq!(for_chord(&own, "Ctrl+J", true), Some(Action::New));
+        assert_eq!(for_chord(&own, "Ctrl+Shift+N", true), None, "it moved");
     }
 
     #[test]
@@ -279,9 +350,9 @@ mod tests {
         assert!(matches("New session", "nses"));
         assert!(matches("New session", "NEW S"));
         assert!(!matches("New session", "snew"));
-        assert_eq!(chord_of(Action::New).as_deref(), Some("Ctrl+Shift+N"));
+        assert_eq!(chord_of(&[], Action::New).as_deref(), Some("Ctrl+Shift+N"));
         assert_eq!(
-            chord_of(Action::Session(3)).as_deref(),
+            chord_of(&[], Action::Session(3)).as_deref(),
             Some("Ctrl+Shift+3")
         );
     }

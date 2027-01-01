@@ -1,59 +1,63 @@
 //! Where to go, and every running session one press away.
 
-use rune::{El, ScrollSpec, Tx, col, icon, row, text};
+use rune::{El, Icon, ScrollSpec, Tx, col, icon, row, text};
 use sb_protocol::SessionSummary;
 
 use super::{Page, icons, parts};
 use crate::commands::{Action, chord_of};
 use crate::model::state_label;
+use crate::settings::Tab;
 use crate::theme::{BODY, LABEL, Theme};
 use crate::{App, Screen};
 
 pub fn view(app: &App, page: &Page) -> El {
     let t = &page.t;
     let model = &app.model;
-    let fleet = item(t, "nav-fleet", |app, tx| app.go(Screen::Fleet, tx))
-        .label("Fleet")
-        .child(icon(&icons::LAYOUT_GRID, 16.0).color(t.muted).a11y_hidden())
-        .child(text("Fleet").font(LABEL).color(t.text).nowrap());
+    let to = |key: &str, name: &str, glyph: &'static Icon, screen: Screen| {
+        let here = match (&app.screen, &screen) {
+            (Screen::Settings(_), Screen::Settings(_)) => true,
+            (open, screen) => open == screen,
+        };
+        let go = move |app: &mut App, tx: &mut Tx| app.go(screen.clone(), tx);
+        let entry = item(t, key, go)
+            .label(name.to_owned())
+            .child(icon(glyph, 16.0).color(t.muted).a11y_hidden())
+            .child(
+                text(name.to_owned())
+                    .font(LABEL)
+                    .color(t.text)
+                    .grow(1.0)
+                    .nowrap(),
+            );
+        marked(t, entry, here)
+    };
     let waiting = model.requests(page.now).len();
-    let count = (waiting > 0).then(|| waiting.to_string());
-    let inbox = item(t, "nav-inbox", |app, tx| app.go(Screen::Inbox, tx))
-        .label(match waiting {
-            0 => "Inbox".into(),
-            n => format!("Inbox, {n} waiting"),
-        })
-        .child(icon(&icons::INBOX, 16.0).color(t.muted).a11y_hidden())
-        .child(text("Inbox").font(LABEL).color(t.text).grow(1.0).nowrap())
-        .children(count.map(|n| {
-            text(n)
-                .font(LABEL)
-                .color(t.text)
-                .font_features([(*b"tnum", 1)])
-        }));
-    let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
-        .label("New session")
-        .fill(t.surface_2)
-        .border(1.0, t.line)
-        .child(icon(&icons::PLUS, 16.0).color(t.text).a11y_hidden())
-        .child(text("New session").font(LABEL).color(t.text).nowrap());
-    let find = item(t, "find-or-run", |app, tx| app.run(Action::Palette, tx))
-        .label("Find or run")
-        .child(icon(&icons::SEARCH, 16.0).color(t.muted).a11y_hidden())
-        .child(
-            text("Find or run")
-                .font(LABEL)
-                .color(t.text)
-                .grow(1.0)
-                .nowrap(),
-        )
-        .children(chord_of(Action::Palette).map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+    let mut inbox = to("nav-inbox", "Inbox", &icons::INBOX, Screen::Inbox);
+    if waiting > 0 {
+        let count = text(waiting.to_string()).font(LABEL).color(t.text);
+        inbox = inbox
+            .label(format!("Inbox, {waiting} waiting"))
+            .child(count.font_features([(*b"tnum", 1)]));
+    }
+    let (new, find) = starts(app, t);
     let screens = col()
         .role("navigation")
         .gap(4.0)
         .child(find)
-        .child(marked(t, inbox, app.screen == Screen::Inbox))
-        .child(marked(t, fleet, app.screen == Screen::Fleet));
+        .child(inbox)
+        .child(to("nav-fleet", "Fleet", &icons::LAYOUT_GRID, Screen::Fleet))
+        .child(to(
+            "nav-handoffs",
+            "Handoffs",
+            &icons::ARROW_RIGHT_LEFT,
+            Screen::Handoffs,
+        ))
+        .child(to(
+            "nav-inventory",
+            "Inventory",
+            &icons::PACKAGE,
+            Screen::Inventory,
+        ));
 
     let repos = model.by_repo().into_iter().map(|(repo, sessions)| {
         let name = text(repo.to_owned()).font(LABEL).color(t.muted).truncate();
@@ -89,7 +93,40 @@ pub fn view(app: &App, page: &Page) -> El {
                 .scroll(ScrollSpec::default())
                 .children(repos),
         )
-        .child(row().px(12.0).pb(4.0).children(foot))
+        .child(
+            col()
+                .gap(8.0)
+                .child(to(
+                    "nav-settings",
+                    "Settings",
+                    &icons::SETTINGS,
+                    Screen::Settings(Tab::Settings),
+                ))
+                .child(row().px(12.0).pb(4.0).children(foot)),
+        )
+}
+
+/// What starts something: a new session, or the list of commands.
+fn starts(app: &App, t: &Theme) -> (El, El) {
+    let new = item(t, "new-session", |app, tx| app.run(Action::New, tx))
+        .label("New session")
+        .fill(t.surface_2)
+        .border(1.0, t.line)
+        .child(icon(&icons::PLUS, 16.0).color(t.text).a11y_hidden())
+        .child(text("New session").font(LABEL).color(t.text).nowrap());
+    let chord = chord_of(&app.prefs.keys, Action::Palette);
+    let find = item(t, "find-or-run", |app, tx| app.run(Action::Palette, tx))
+        .label("Find or run")
+        .child(icon(&icons::SEARCH, 16.0).color(t.muted).a11y_hidden())
+        .child(
+            text("Find or run")
+                .font(LABEL)
+                .color(t.text)
+                .grow(1.0)
+                .nowrap(),
+        )
+        .children(chord.map(|c| text(c).font(BODY).color(t.muted).nowrap()));
+    (new, find)
 }
 
 fn item(t: &Theme, key: impl Into<String>, press: impl Fn(&mut App, &mut Tx) + 'static) -> El {

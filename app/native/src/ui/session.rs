@@ -1,13 +1,13 @@
 //! One session: its terminal, and what it waits for.
 
 use rune::{Drag, El, HasPopup, KeyEvent, Phase, Tx, WheelEvent, col, row, text};
-use sb_protocol::SessionSummary;
+use sb_protocol::{HandoffReason, SessionSummary};
 use serde_json::json;
 
 use super::approval::{Place, card};
 use super::form::{input, item, menu};
 use super::parts::{Look, button, icon_button};
-use super::{Page, icons, parts, profile_of, tile};
+use super::{Page, icons, parts, profile_of, tile, timeline};
 use crate::app::{App, MOST_BESIDE, find_key, terminal_key};
 use crate::commands::{Action, for_chord};
 use crate::keys;
@@ -18,11 +18,20 @@ use crate::theme::{BODY, HEADING, TITLE, Theme};
 
 /// Below this width two terminals side by side are both too narrow to read.
 const SPLIT: f32 = 900.0;
+/// The timeline's width.
+const LOG: f32 = 340.0;
 
 /// The open session, or it and the ones beside it, two in a row.
 pub fn view(app: &App, page: &Page) -> El {
     let beside = app.on_screen();
-    let shown = if page.width < SPLIT || beside.len() < 2 {
+    let log = app.log.as_ref();
+    let log_beside = page.width >= SPLIT;
+    if let Some(log) = log.filter(|_| !log_beside) {
+        return screen_room(page).child(timeline::view(app, log, page).w_full());
+    }
+    let log = log.map(|log| timeline::view(app, log, page).w(LOG));
+    let left = page.width - if log.is_some() { LOG + 24.0 } else { 0.0 };
+    let shown = if left < SPLIT || beside.len() < 2 {
         app.open_session().into_iter().collect()
     } else {
         beside
@@ -41,14 +50,18 @@ pub fn view(app: &App, page: &Page) -> El {
             .gap(24.0)
             .children(panes)
     });
-    col()
+    let panes = col().grow(1.0).min_w(0.0).h_full().gap(24.0).children(rows);
+    screen_room(page).child(panes).children(log)
+}
+
+fn screen_room(page: &Page) -> El {
+    row()
         .w_full()
         .h_full()
         .px(page.edge)
         .pt(12.0)
         .pb(page.edge)
         .gap(24.0)
-        .children(rows)
 }
 
 fn pane(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
@@ -153,7 +166,7 @@ fn screen(s: &SessionSummary, pane: &Pane, t: &Theme, metrics: Metrics) -> El {
 fn key(app: &mut App, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
     app.turn_to(id);
     let chord = keys::chord(event).filter(|chord| !app.model.passes_through(chord));
-    if let Some(action) = chord.and_then(|chord| for_chord(&chord, true)) {
+    if let Some(action) = chord.and_then(|chord| for_chord(&app.prefs.keys, &chord, true)) {
         app.run_in(action, id, tx);
         return true;
     }
@@ -305,8 +318,24 @@ fn header(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
         .child(parts::state(t, s.state.state))
         .child(place)
         .child(profile_of(t, &app.model, s));
-    let mut actions = row().gap(8.0).center_y();
     let id = s.session_id.clone();
+    let (log, source) = (id.clone(), id.clone());
+    let timeline = icon_button(
+        t,
+        format!("timeline-{id}"),
+        "Timeline",
+        &icons::HISTORY,
+        move |app, tx| app.run_in(Action::Timeline, &log, tx),
+    );
+    let hand = button(
+        t,
+        format!("handoff-{id}"),
+        "Hand off",
+        &Look::Secondary,
+        move |app, _| app.open_handoff(&source, HandoffReason::Manual),
+    );
+    let mut actions = row().gaps(8.0, 8.0).flex_wrap().center_y();
+    actions = actions.child(timeline.expanded(app.log.is_some()));
     if s.live {
         let stop = id.clone();
         actions = actions
@@ -352,6 +381,7 @@ fn header(app: &App, s: &SessionSummary, split: bool, page: &Page) -> El {
             actions = actions.child(resume);
         }
     }
+    actions = actions.child(hand);
     if let Some(beside) = beside(app, s, page) {
         actions = actions.child(beside);
     }

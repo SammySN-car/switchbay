@@ -65,6 +65,45 @@ pub fn area(app: &App, t: &Theme, key: &str, name: &str, placeholder: &str) -> E
     field(app, t, key, name, placeholder).h(76.0).py(8.0)
 }
 
+/// Something that is on or off, on one line with its name.
+pub fn switch(
+    t: &Theme,
+    key: impl Into<String>,
+    name: &str,
+    hint: Option<&str>,
+    on: bool,
+    set: impl Fn(&mut App, bool, &mut Tx) + 'static,
+) -> El {
+    let knob = el().size(16.0, 16.0).radius(8.0);
+    let track = row().size(36.0, 20.0).radius(10.0).padding(2.0);
+    let track = if on {
+        let knob = knob.fill(t.on_accent);
+        track.fill(t.accent).justify_end().child(knob)
+    } else {
+        track.fill(t.muted).child(knob.fill(t.surface))
+    };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .child(text(name.to_owned()).font(LABEL).color(t.text).wrap())
+        .children(hint.map(|hint| text(hint.to_owned()).font(BODY).color(t.muted).wrap()));
+    row()
+        .key(key.into())
+        .role("switch")
+        .label(name.to_owned())
+        .checked(on)
+        .focusable(true)
+        .radius(CONTROL)
+        .w_full()
+        .min_h(ROW)
+        .gap(24.0)
+        .center_y()
+        .child(words)
+        .child(track.a11y_hidden())
+        .on_press(move |app: &mut App, tx: &mut Tx| set(app, !on, tx))
+}
+
 /// A few choices side by side, one of them taken.
 pub fn segmented<T: Copy + PartialEq + 'static>(
     t: &Theme,
@@ -103,6 +142,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .label(name.to_owned())
         .focus_group()
         .self_start()
+        .flex_wrap()
         .gap(2.0)
         .padding(2.0)
         .radius(CONTROL)

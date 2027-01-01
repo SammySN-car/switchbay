@@ -1,20 +1,29 @@
 //! The window: a title bar, the sidebar, and one screen.
 
+mod accounts;
 mod approval;
+mod banner;
+mod diagnostics;
 mod dialog;
 mod fleet;
 mod form;
+mod handoff;
+mod handoffs;
 mod icons;
 mod inbox;
+mod inventory;
 mod launch;
 mod palette;
 mod parts;
+mod presets;
 mod session;
+mod settings;
 mod sidebar;
+mod timeline;
 
 use std::cell::RefCell;
 
-use rune::{Align, Cx, El, Ime, Tx, col, el, row, text};
+use rune::{Align, Cx, El, Ime, ScrollSpec, Tx, col, el, row, text};
 use sb_protocol::SessionSummary;
 
 use crate::app::{App, Screen, TERMINAL};
@@ -44,7 +53,7 @@ struct Page {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let t = Theme::resolve(app.theme, cx);
+    let t = Theme::resolve(app.prefs.theme, cx);
     cx.focus_ring(2.0, 2.0, t.focus);
     cx.foreground(t.text);
     let now = cx.unix_ms();
@@ -82,6 +91,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             empty(&t, "Not connected to the daemon", hint, None)
         }
         (Screen::Inbox, _) => inbox::view(app, &page),
+        (Screen::Handoffs, _) => handoffs::view(app, &page),
+        (Screen::Inventory, _) => inventory::view(app, &page),
+        (Screen::Settings(tab), _) => settings::view(app, &page, *tab),
         (_, Some(_)) => session::view(app, &page),
         _ if app.model.sessions.is_empty() => empty(
             &t,
@@ -106,7 +118,13 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     if wide {
         body = body.child(sidebar::view(app, &page).w(SIDEBAR));
     }
-    let main = col().role("main").grow(1.0).min_w(0.0).h_full();
+    let main = col()
+        .role("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .children(banner::view(app, &page));
+    let screen = col().w_full().grow(1.0).min_h(0.0).child(screen);
     let root = col()
         .w_full()
         .h_full()
@@ -203,6 +221,33 @@ fn empty(t: &Theme, title: &'static str, hint: String, action: Option<El>) -> El
         .children(action.map(|a| row().pt(12.0).child(a)))
 }
 
+/// A screen that reads as one column: what it is, what narrows it down, and the tiles.
+fn sheet(page: &Page, key: &str, title: &str, lead: Option<El>, tiles: Vec<El>) -> El {
+    /// Lines longer than this are tiring to read, and buttons drift away from what they act on.
+    const WIDTH: f32 = 880.0;
+    let title = text(title.to_owned())
+        .role("heading")
+        .level(1)
+        .font(HEADING);
+    let head = col().w_full().gap(12.0).child(title.color(page.t.text));
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec::default())
+        .px(page.edge)
+        .pt(12.0)
+        .pb(24.0)
+        .child(
+            col()
+                .w_full()
+                .max_w(WIDTH)
+                .gap(24.0)
+                .child(head.children(lead))
+                .child(col().w_full().gap(16.0).children(tiles)),
+        )
+}
+
 /// A tile: the card every screen builds from.
 fn tile(t: &Theme) -> El {
     col()
@@ -272,6 +317,7 @@ mod tests {
 
     fn strike(window: &mut Runtime<App>, key: Key, mods: Mods) {
         window.key(KeyEvent { key, mods });
+        window.frame(1.0);
         window.frame(1.0);
     }
 
@@ -533,5 +579,151 @@ mod tests {
         assert_eq!(window.state.open_session(), Some("ses_01"));
         press(&mut window, "close-ses_01");
         assert_eq!(window.state.on_screen(), [split[1].as_str()]);
+    }
+
+    #[test]
+    fn a_task_goes_to_another_agent_once_the_changes_are_accepted() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "tile-ses_01");
+        press(&mut window, "handoff-ses_01");
+        assert!(matches!(window.state.dialog, Some(Dialog::Handoff)));
+        assert_eq!(
+            asked.borrow().last().map(String::as_str),
+            Some("handoff.prepare -")
+        );
+        let now = window.state.model.sessions[0].last_activity_at;
+        let made = serde_json::from_value(crate::sample::draft(now)).expect("a draft");
+        window.state.write("handoff.prompt", "Read the package.");
+        window.state.take_draft(Ok(made));
+        window.frame(1.0);
+        let sent = |what: &str| asked.borrow().iter().any(|a| a.starts_with(what));
+        press(&mut window, "dialog-yes");
+        assert!(!sent("handoff.update"), "two changes are not accepted yet");
+        press(&mut window, "handoff-dirty");
+        press(&mut window, "dialog-yes");
+        assert!(sent("handoff.update"));
+        window.state.close_handoff();
+        assert!(sent("handoff.cancel"), "an unused draft is dropped");
+    }
+
+    #[test]
+    fn the_timeline_follows_the_open_session() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "tile-ses_01");
+        press(&mut window, "timeline-ses_01");
+        press(&mut window, "open-ses_05");
+        press(&mut window, "timeline-close");
+        assert!(window.state.log.is_none());
+        let asked = asked.borrow();
+        let read = asked.iter().filter(|a| a.starts_with("session.timeline"));
+        let read: Vec<_> = read.collect();
+        assert_eq!(read, ["session.timeline ses_01", "session.timeline ses_05"]);
+    }
+
+    #[test]
+    fn sessions_a_stopped_daemon_left_behind_come_back_together() {
+        let (mut window, asked) = window(1440.0);
+        window.update(|app, _| {
+            for session in app.model.sessions.iter_mut().filter(|s| !s.live).take(2) {
+                session.exit = Some(crate::sample::lost());
+            }
+        });
+        window.frame(1.0);
+        press(&mut window, "restore");
+        assert!(window.find("restore").is_none());
+        let resumed = asked.borrow();
+        let resumed = resumed.iter().filter(|a| a.starts_with("session.resume"));
+        assert_eq!(resumed.count(), 2);
+    }
+    #[test]
+    fn a_changed_setting_is_saved_or_put_back() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-settings");
+        assert!(window.find("settings-save").is_none(), "nothing to save");
+        for (button, sent) in [("settings-discard", false), ("settings-save", true)] {
+            window.update(|app, _| {
+                let on = app.chosen("notifications.enabled") == Some(&true.into());
+                app.draft
+                    .chosen
+                    .insert("notifications.enabled", (!on).into());
+            });
+            window.frame(1.0);
+            press(&mut window, button);
+            let asked = asked.borrow();
+            assert_eq!(asked.iter().any(|a| a.starts_with("config.set")), sent);
+        }
+    }
+
+    #[test]
+    fn a_shortcut_is_changed_by_pressing_it() {
+        let (mut window, _) = window(1440.0);
+        press(&mut window, "nav-settings");
+        press(&mut window, "key-0");
+        assert_eq!(window.state.recording, Some(Action::New));
+        strike(&mut window, Key::Command('j'), ctrl());
+        assert_eq!(window.state.recording, None);
+        assert_eq!(window.state.prefs.keys, [(Action::New, "Ctrl+J".into())]);
+        press(&mut window, "key-reset-0");
+        assert_eq!(window.state.prefs.keys.len(), 0);
+    }
+
+    #[test]
+    fn a_profile_is_removed_only_after_a_yes_and_never_its_folders() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-settings");
+        press(&mut window, "settings-tab-1");
+        assert!(window.find("profile-remove-prf_default").is_none());
+        let removed = |asked: &Asked| {
+            let asked = asked.borrow();
+            asked.iter().any(|a| a.starts_with("profile.delete"))
+        };
+        press(&mut window, "profile-remove-prf_work");
+        assert!(!removed(&asked));
+        press(&mut window, "dialog-yes");
+        assert!(removed(&asked));
+    }
+
+    #[test]
+    fn a_new_preset_can_start_from_a_known_command() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-settings");
+        press(&mut window, "settings-tab-2");
+        press(&mut window, "preset-new");
+        press(&mut window, "preset-new-item-0");
+        assert_eq!(window.state.written("preset.command"), "opencode");
+        // The first field has the focus, and Enter there saves.
+        strike(&mut window, Key::Enter, Mods::default());
+        let sent = |a: &String| a.starts_with("config.set");
+        assert!(asked.borrow().iter().any(sent));
+    }
+
+    #[test]
+    fn configured_servers_are_started_only_after_a_yes() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-inventory");
+        press(&mut window, "stock-servers");
+        let scans = |asked: &Asked| {
+            let asked = asked.borrow();
+            asked
+                .iter()
+                .filter(|a| a.starts_with("inventory.scan"))
+                .count()
+        };
+        assert_eq!(scans(&asked), 0);
+        press(&mut window, "dialog-yes");
+        assert_eq!(scans(&asked), 1);
+    }
+
+    #[test]
+    fn diagnostics_say_what_agents_changed_and_check_again() {
+        let (mut window, asked) = window(1440.0);
+        press(&mut window, "nav-settings");
+        press(&mut window, "settings-tab-3");
+        window.update(|app, _| app.checkup.results = crate::sample::footprints(0));
+        window.frame(1.0);
+        window.update(|app, _| app.footprint("footprint.check"));
+        assert!(window.state.checkup.hashing);
+        let sent = |a: &String| a.starts_with("footprint.check");
+        assert!(asked.borrow().iter().any(sent));
     }
 }
